@@ -1,13 +1,13 @@
 [
   {
-    "id": "picorv32-m06",
-    "name": "Jump target",
-    "summary": "2 of 7 tests fail (68 failing checks)",
-    "file": "data/picorv32-m06.json",
-    "store": "stores/picorv32-m06.rl",
+    "id": "picorv32-m01",
+    "name": "Branch decode",
+    "summary": "1 of 7 tests fails (37 failing checks)",
+    "file": "data/picorv32-m01.json",
+    "store": "stores/picorv32-m01.rl",
     "design": "PicoRV32 RISC-V CPU",
-    "tagline": "The branch and loop programs disagree with the reference on the memory address bus.",
-    "why_relate": "Start at the first address mismatch and follow the data inputs to the register write that supplied the address. Compare its cause chain with those of later failures.",
+    "tagline": "Only the conditional-branch program fails. The trap pin asserts several cycles after instruction decode.",
+    "why_relate": "Only one program fails, raising trap several cycles into execution. Follow control and data dependencies backward from trap to inspect which register writes gated the pin.",
     "walkthrough_question": "What is the data path of this error?",
     "suggested_questions": [
       "What is the data path of this error?",
@@ -50,14 +50,14 @@
     }
   },
   {
-    "id": "picorv32-m01",
-    "name": "Branch decode",
-    "summary": "1 of 7 tests fails (37 failing checks)",
-    "file": "data/picorv32-m01.json",
-    "store": "stores/picorv32-m01.rl",
+    "id": "picorv32-m06",
+    "name": "Jump target",
+    "summary": "2 of 7 tests fail (68 failing checks)",
+    "file": "data/picorv32-m06.json",
+    "store": "stores/picorv32-m06.rl",
     "design": "PicoRV32 RISC-V CPU",
-    "tagline": "Only the conditional-branch program fails. The trap pin asserts several cycles after instruction decode.",
-    "why_relate": "Only one program fails, raising trap several cycles into execution. Follow control and data dependencies backward from trap to inspect which register writes gated the pin.",
+    "tagline": "The branch and loop programs disagree with the reference on the memory address bus.",
+    "why_relate": "Start at the first address mismatch and follow the data inputs to the register write that supplied the address. Compare its cause chain with those of later failures.",
     "walkthrough_question": "What is the data path of this error?",
     "suggested_questions": [
       "What is the data path of this error?",

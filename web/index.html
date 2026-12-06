@@ -2,6 +2,7 @@
 <html lang="en" data-type="software" data-radius="soft" data-ground="sand" data-buttons="tonal" data-motion data-surface="landing">
 <head>
 <meta charset="utf-8">
+<script>(function(){var p=new URLSearchParams(location.search);if(p.get('app')==='1'||p.has('view')||p.has('obs')||p.has('obsId')||p.has('handoff')||p.has('case')){document.documentElement.dataset.surface='workspace';}})();</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>RTL Causal Graph: Verilog debugger in Relate WASM</title>
 <meta name="description" content="DV regression triage and RTL causal debugging in browser Relate WASM, with reproducible DV-to-RTL evidence handoffs.">
@@ -15,9 +16,14 @@
 <!-- <link rel="canonical" href="https://rtl-causal-graph.local/"> -->
 <meta name="site-kind" content="software">
 <meta name="page-type" content="software">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Funnel+Display:wght@400..700&family=Funnel+Sans:wght@400..600&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+@font-face { font-family: 'Geist'; src: url('fonts/geist-sans-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Geist'; src: url('fonts/geist-sans-latin-500-normal.woff2') format('woff2'); font-weight: 500; font-display: swap; }
+@font-face { font-family: 'Geist'; src: url('fonts/geist-sans-latin-600-normal.woff2') format('woff2'); font-weight: 600; font-display: swap; }
+@font-face { font-family: 'Geist Mono'; src: url('fonts/geist-mono-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Geist Mono'; src: url('fonts/geist-mono-latin-500-normal.woff2') format('woff2'); font-weight: 500; font-display: swap; }
+@font-face { font-family: 'Geist Mono'; src: url('fonts/geist-mono-latin-600-normal.woff2') format('woff2'); font-weight: 600; font-display: swap; }
+</style>
 <link rel="stylesheet" href="assets/system.css" data-landing-css>
 <link rel="stylesheet" href="assets/ui/cards.css" data-landing-css>
 <link rel="stylesheet" href="assets/motion/motion.css" data-landing-css>
@@ -30,9 +36,9 @@
   --p-accent: #2563eb; --p-accent-ink: #ffffff; --p-action: #2563eb; --p-action-ink: #ffffff;
   --p-inv-bg: #0a2540; --p-inv-surface: #1a324c; --p-inv-ink: #ffffff; --p-inv-muted: #9aa6b3;
   --p-inv-accent: #ffffff; --p-inv-accent-ink: #0a2540; --p-inv-action: #ffffff; --p-inv-action-ink: #0a2540;
-  --font-display: "Funnel Display", system-ui, sans-serif;
-  --font-text: "Funnel Sans", system-ui, sans-serif;
-  --font-mono: "DM Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --font-display: "Geist", system-ui, -apple-system, sans-serif;
+  --font-text: "Geist", system-ui, -apple-system, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   --display-weight: 400;
   --display-tracking: -0.03em;
   --display-tracking-xl: -0.04em;
@@ -619,10 +625,10 @@
   </div>
 </footer>
 
+<script type="module" src="assets/launch-workbench.js"></script>
 <script type="module" src="assets/system.js"></script>
 <script type="module" src="assets/motion/motion.js"></script>
 <script type="module" src="assets/layout/layout.js"></script>
 <script type="module" src="assets/diagrams/mount.js"></script>
-<script type="module" src="assets/launch-workbench.js"></script>
 </body>
 </html>

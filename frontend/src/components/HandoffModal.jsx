@@ -248,6 +248,8 @@ export function HandoffModal({
 
   const isProbe = Boolean(packet?.generated_probe);
   const provenancePending = effectiveStimulusStatus === 'loading';
+  const sessionTainted = Boolean(store.sessionTainted);
+  const exportBlocked = provenancePending || sessionTainted;
   const suggestedChecks = [
     'Confirmed failing program and earliest recorded external mismatch',
     'Reviewed reference oracle gating (valid_when) and pre-posedge sampling phase',
@@ -280,7 +282,29 @@ export function HandoffModal({
           </div>
         </div>
 
-        {tab === 'export' && packet && (
+        {tab === 'export' && sessionTainted && (
+          <div className="handoff-body">
+            <div
+              id="handoff-tainted-banner"
+              role="alert"
+              style={{
+                padding: '12px 14px', borderRadius: 8, fontSize: 13,
+                display: 'flex', gap: 10, alignItems: 'flex-start',
+                background: 'var(--wrong-tint)', color: 'var(--wrong-ink)',
+              }}
+            >
+              <ShieldAlert size={18} style={{ flexShrink: 0, marginTop: 1 }} />
+              <div>
+                <strong>Export blocked — session graph was modified.</strong>
+                <div style={{ marginTop: 4, fontSize: 12 }}>
+                  {store.sessionTaintReason || 'A direct write altered the in-tab Relate graph.'} Reload the page to restore the immutable base evidence before exporting a verified investigation packet.
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === 'export' && !sessionTainted && packet && (
           <div className="handoff-body">
             {/* Immutable recorded facts preview */}
             <section className="handoff-section immutable">
@@ -472,32 +496,32 @@ export function HandoffModal({
               ) : (
                 <div className="handoff-url-row">
                   <input type="text" readOnly className="mono" value={shareUrl} aria-label="Handoff deep-link URL" />
-                  <button type="button" className="btn sm primary" id="handoff-copy-url" onClick={() => copy(shareUrl, 'url')}>
+                  <button type="button" className="btn sm primary" id="handoff-copy-url" disabled={exportBlocked} onClick={() => copy(shareUrl, 'url')}>
                     {copiedKey === 'url' ? <><Check size={13} /> Copied link</> : <><Link2 size={13} /> Copy link</>}
                   </button>
                 </div>
               )}
 
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                <button type="button" className="btn sm" id="handoff-copy-json" disabled={provenancePending} onClick={() => copy(jsonText, 'json')}>
+                <button type="button" className="btn sm" id="handoff-copy-json" disabled={exportBlocked} onClick={() => copy(jsonText, 'json')}>
                   {copiedKey === 'json' ? <><Check size={13} /> Copied JSON</> : <><FileJson size={13} /> {provenancePending ? 'Loading provenance…' : 'Copy JSON packet'}</>}
                 </button>
                 <button
                   type="button"
                   className="btn sm"
                   id="handoff-download-json"
-                  disabled={provenancePending}
+                  disabled={exportBlocked}
                   onClick={() => downloadFile(jsonText, `investigation-${packet.artifact.case_id}-${obs?.test || 'suite'}.json`, 'application/json')}
                 >
                   <Download size={13} /> Download JSON
                 </button>
-                <button type="button" className="btn sm" id="handoff-copy-md" disabled={provenancePending} onClick={() => copy(markdown, 'md')}>
+                <button type="button" className="btn sm" id="handoff-copy-md" disabled={exportBlocked} onClick={() => copy(markdown, 'md')}>
                   {copiedKey === 'md' ? <><Check size={13} /> Copied Markdown</> : <><FileText size={13} /> Copy Markdown report</>}
                 </button>
                 <button
                   type="button"
                   className="btn sm"
-                  disabled={provenancePending}
+                  disabled={exportBlocked}
                   onClick={() => downloadFile(markdown, `report-${packet.artifact.case_id}-${obs?.test || 'suite'}.md`, 'text/markdown')}
                 >
                   <Download size={13} /> Download .md

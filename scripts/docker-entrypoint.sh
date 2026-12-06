@@ -4,6 +4,9 @@ set -euo pipefail
 APP_DIR="/opt/rtl-causal-graph"
 cd "$APP_DIR"
 
+SELFTEST_STATUS_FILE="${RTL_SELFTEST_STATUS_FILE:-/tmp/rtl-selftest-status.json}"
+SELFTEST_LOG_FILE="/tmp/rtl-selftest.log"
+
 banner() {
   echo ""
   echo "========================================================================"
@@ -17,6 +20,25 @@ banner() {
   printf "  %-12s : %s\n" "node" "$(node -v)"
   echo "========================================================================"
   echo ""
+}
+
+write_status() {
+  python3 - "$SELFTEST_STATUS_FILE" "$1" "${2:-}" "${3:-}" "${4:-}" <<'PY'
+import json, os, sys, tempfile, time
+path, state, cur_step, failed_step, err_msg = sys.argv[1:6]
+payload = {
+    'state': state,
+    'current_step': cur_step or None,
+    'failed_step': failed_step or None,
+    'error': err_msg or None,
+    'updated_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+}
+d = os.path.dirname(path) or '/tmp'
+fd, tmp = tempfile.mkstemp(prefix='.st-', dir=d)
+with os.fdopen(fd, 'w') as f:
+    json.dump(payload, f)
+os.replace(tmp, path)
+PY
 }
 
 run_selftest() {
@@ -38,13 +60,53 @@ run_selftest() {
   echo "ALL LIVE CHECKS PASSED."
 }
 
+run_selftest_background() {
+  set +e
+  : > "$SELFTEST_LOG_FILE"
+  if [ "${RTL_GRAPH_FORCE_SELFTEST_FAIL:-0}" = "1" ]; then
+    write_status "failed" "" "forced_check" "Simulated self-test failure (RTL_GRAPH_FORCE_SELFTEST_FAIL=1)"
+    echo "[self-test] FAILED (forced_check)" >> "$SELFTEST_LOG_FILE"
+    return 0
+  fi
+
+  write_status "running" "1/3 Relate WASM queries" "" ""
+  if ! node tests/test_web_queries.mjs >> "$SELFTEST_LOG_FILE" 2>&1; then
+    ERR="$(tail -n 3 "$SELFTEST_LOG_FILE" | tr '\n' ' ' | cut -c1-240)"
+    write_status "failed" "" "test_web_queries.mjs" "$ERR"
+    return 0
+  fi
+
+  write_status "running" "2/3 Python unit tests" "" ""
+  if ! python3 -m unittest discover -s tests -v >> "$SELFTEST_LOG_FILE" 2>&1; then
+    ERR="$(tail -n 3 "$SELFTEST_LOG_FILE" | tr '\n' ' ' | cut -c1-240)"
+    write_status "failed" "" "python unittest" "$ERR"
+    return 0
+  fi
+
+  write_status "running" "3/3 Witness & counterfactual gate" "" ""
+  if [ -f tests/witness_gate.py ]; then
+    if ! python3 tests/witness_gate.py quick >> "$SELFTEST_LOG_FILE" 2>&1; then
+      ERR="$(tail -n 3 "$SELFTEST_LOG_FILE" | tr '\n' ' ' | cut -c1-240)"
+      write_status "failed" "" "witness_gate.py quick" "$ERR"
+      return 0
+    fi
+  else
+    if ! python3 pipeline/mcp_blind.py stores/picorv32-m06.rl --check-only >> "$SELFTEST_LOG_FILE" 2>&1; then
+      ERR="$(tail -n 3 "$SELFTEST_LOG_FILE" | tr '\n' ' ' | cut -c1-240)"
+      write_status "failed" "" "mcp_blind.py" "$ERR"
+      return 0
+    fi
+  fi
+
+  write_status "passed" "" "" ""
+}
+
 CMD="${1:-serve}"
 shift || true
 
 case "$CMD" in
   serve|demo)
     banner
-    # Optional: --repo <git-url> clones a repo into /tmp/cloned-repo and scans it with rtl-graph init
     REPO_URL=""
     PORT="8000"
     SKIP_TEST="${RTL_GRAPH_SKIP_SELFTEST:-0}"
@@ -64,13 +126,18 @@ case "$CMD" in
       rtl-graph init /tmp/cloned-repo --out /tmp/cloned-repo/rtl-graph.config.json || true
     fi
 
+    export RTL_SELFTEST_STATUS_FILE="$SELFTEST_STATUS_FILE"
     if [ "$SKIP_TEST" != "1" ]; then
-      run_selftest
+      write_status "running" "starting" "" ""
+      run_selftest_background &
+    else
+      write_status "skipped" "" "" ""
     fi
 
     echo "------------------------------------------------------------------------"
-    echo "  Interactive Debugger + Guided Tour : http://localhost:${PORT}/"
-    echo "  Read-only Blind MCP (stdio)        : docker exec -i rtl-causal-graph rtl-graph mcp stores/picorv32-m06.rl"
+    echo "  Interactive Workbench (m01 default) : http://localhost:${PORT}/"
+    echo "  Read-only Blind MCP (stdio)         : docker exec -i rtl-causal-graph rtl-graph mcp stores/picorv32-m06.rl"
+    echo "  Background self-test status         : http://localhost:${PORT}/api/status"
     echo "------------------------------------------------------------------------"
     exec python3 agent/server.py --host 0.0.0.0 --port "$PORT"
     ;;

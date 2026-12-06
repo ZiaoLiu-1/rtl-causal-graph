@@ -11,7 +11,10 @@ import time
 from contextlib import ExitStack
 from pathlib import Path
 
-import relate
+try:
+    import relate
+except ImportError:
+    relate = None
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'pipeline'))
@@ -46,6 +49,8 @@ class CaseGraph:
     """One case store, opened read-only, plus the log of every query run against it in this request."""
 
     def __init__(self, path):
+        if relate is None:
+            raise RuntimeError('The Python relate-db package is required for native graph queries.')
         self.path = str(path)
         with ExitStack() as resources:
             snapshot = resources.enter_context(blind_snapshot(path))
@@ -145,10 +150,11 @@ SPECS = [
 
 # --------------------------------------------------------------------------------------------------- tool bodies
 class Tools:
-    def __init__(self, graph, case_id=''):
+    def __init__(self, graph, case_id='', on_probe_persisted=None):
         self.g = graph
         self.case_id = case_id or graph.q('Case identifier', 'MATCH (m:CaseMeta) RETURN m.id AS id')[0]['id']
         self.actions = []
+        self._on_probe_persisted = on_probe_persisted
 
     def call(self, name, args):
         f = getattr(self, 't_' + name, None)
@@ -304,16 +310,31 @@ class Tools:
         max_obs = self.g.q('Next obs id', 'MATCH (o:Obs) RETURN coalesce(max(o.n), -1) + 1 AS next_n')[0]['next_n']
         max_ev = self.g.q('Next event id', 'MATCH (e:Event) RETURN coalesce(max(e.n), -1) + 1 AS next_n')[0]['next_n']
         res = run_pico_testcase(
-            case_id=self.case_id or 'picorv32-m06',
+            case_id=self.case_id or 'picorv32-m01',
             name=name,
             description=description,
             asm_text=asm,
-            next_obs_n=int(max_obs) + 500,  # safe offset above any prior generated tests in this session
-            next_event_n=int(max_ev) + 5000,
+            next_obs_n=int(max_obs),
+            next_event_n=int(max_ev),
         )
+        res['asm'] = asm
+        res['description'] = description
+        ws_counts = None
+        if callable(self._on_probe_persisted) and res.get('delta'):
+            persisted = self._on_probe_persisted(res)
+            if isinstance(persisted, dict):
+                if persisted.get('delta'):
+                    res['delta'] = persisted['delta']
+                if persisted.get('first_fail') is not None:
+                    res['first_fail'] = persisted['first_fail']
+                ws_counts = persisted.get('counts')
         self.actions.append({'type': 'add_testcase', 'result': res})
         if not res['passed'] and res.get('first_fail'):
-            self.actions.append({'type': 'select', 'obs': res['first_fail']['obs']})
+            self.actions.append({
+                'type': 'select',
+                'obs': res['first_fail']['obs'],
+                'obs_id': res['first_fail'].get('id'),
+            })
         return {
             'test': res['test'],
             'passed': res['passed'],
@@ -322,6 +343,7 @@ class Tools:
             'first_fail': res['first_fail'],
             'causal_lines': res['causal_lines'][:20],
             'elapsed_s': res['elapsed_s'],
+            'workspace_counts': ws_counts,
         }
 
     def t_read_source(self, start, end):
@@ -339,9 +361,11 @@ class Tools:
 
     # ---- page actions: recorded here, performed by the web page in order
     def t_show_failure(self, obs):
-        self.root(obs)
-        self.actions.append({'type': 'select', 'obs': int(obs)})
-        return {'ok': True}
+        r = self.g.q('Failure observation id', 'MATCH (o:Obs {n: $n})-[:ROOT_EVENT]->(:Event) RETURN o.id AS id', n=int(obs))
+        if not r:
+            raise ValueError(f'no observation {obs}')
+        self.actions.append({'type': 'select', 'obs': int(obs), 'obs_id': r[0].get('id')})
+        return {'ok': True, 'obs': int(obs), 'obs_id': r[0].get('id')}
 
     def t_show_path(self, obs, events):
         events = [int(e) for e in events]

@@ -657,6 +657,7 @@ export function shader(el, spec) {
 
   function init() {
     if (fallbackOn) return;
+    if (document.documentElement.dataset.surface === 'workspace') return;
     if (config.forceFallback) return useFallback('forced');
     enforceBudget(inst, 1);
     if (liveGL.size + 1 > glCap()) return useFallback('gl-budget');   // the page already holds its WebGL contexts: the CSS fallback
@@ -921,6 +922,7 @@ function parseJSON(s) {
 */
 export async function mountAll(root, palette) {
   if (!HAS_DOM) return [];
+  if (document.documentElement.dataset.surface === 'workspace') return [];
   root = root || document;
   const els = [...root.querySelectorAll('[data-fx]')];
   if (root.matches && root.matches('[data-fx]')) els.unshift(root);

@@ -252,6 +252,9 @@ export function buildInvestigationPacket({
 }) {
   const activeCase = store.activeCase;
   if (!activeCase) throw new Error('No active case loaded.');
+  if (store.sessionTainted) {
+    throw new Error(`SESSION_TAINTED: Cannot export verified investigation packet after direct graph modification (${store.sessionTaintReason || 'graph modified'}). Reload the page to restore immutable evidence.`);
+  }
 
   const obs = observation || (store.sel != null ? store.failByN.get(store.sel) : null);
   const probeRecord = obs ? store.generatedTests.get(obs.test) : null;
@@ -492,6 +495,7 @@ export function buildHandoffUrl(packet, baseHref = window.location.href) {
   url.hash = '';
   const p = url.searchParams;
   p.set('app', '1');
+  p.set('handoff', '1');
   p.set('view', 'debug');
   p.set('case', packet.artifact.case_id);
   if (packet.artifact.export_sha256) p.set('sha', packet.artifact.export_sha256);

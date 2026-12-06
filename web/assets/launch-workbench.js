@@ -75,6 +75,7 @@ function returnToLanding({ push = true } = {}) {
   }
   setLandingSheetsDisabled(false);
   setLandingDomHidden(false);
+  if (typeof window.__rtlInitLandingSystem === 'function') window.__rtlInitLandingSystem();
   if (rootEl) rootEl.style.display = 'none';
   if (push) {
     const url = new URL(window.location.href);

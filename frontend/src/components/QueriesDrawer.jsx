@@ -78,7 +78,7 @@ export function QueriesDrawer({ open, onClose, store, highlightIndex }) {
               <div>
                 <h2 id="queries-title">Live Relate Cypher Receipts</h2>
                 <span style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>
-                  In-tab Relate WASM · {fmt(store.qbuild.length)} write + {fmt(store.qlog.length)} read queries
+                  Read-only in-tab Relate WASM console · {fmt(store.qbuild.length)} build + {fmt(store.qlog.length)} read queries
                 </span>
               </div>
               <button type="button" className="btn xs" onClick={onClose} aria-label="Close queries drawer">
@@ -149,6 +149,19 @@ export function QueriesDrawer({ open, onClose, store, highlightIndex }) {
               ))}
             </ol>
 
+            {store.sessionTainted && (
+              <div
+                id="console-tainted-banner"
+                role="alert"
+                style={{
+                  margin: '8px 14px 0', padding: '8px 12px', borderRadius: 8, fontSize: 12,
+                  background: 'var(--wrong-tint)', color: 'var(--wrong-ink)', border: '1px solid var(--wrong-border, var(--wrong-ink))',
+                }}
+              >
+                <strong>Session graph modified:</strong> {store.sessionTaintReason || 'A direct write mutated the in-tab graph.'} Handoff export is blocked until you reload.
+              </div>
+            )}
+
             <div className="q-console">
               <textarea
                 id="qinput"
@@ -157,7 +170,7 @@ export function QueriesDrawer({ open, onClose, store, highlightIndex }) {
                 value={input}
                 onChange={e => setInput(e.target.value)}
                 onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); store.runCustomQuery(input); } }}
-                placeholder="Type a Cypher query…"
+                placeholder="Type a read-only Cypher query (MATCH … RETURN …)…"
               />
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <button type="button" className="btn sm primary" onClick={() => store.runCustomQuery(input)}>

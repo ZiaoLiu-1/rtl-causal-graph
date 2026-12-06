@@ -5,7 +5,10 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
 import { initSync, RelateDb } from '../web/vendor/relate/relate.js';
-import { loadCore, loadRest, appendTestcaseToGraph, makeRunner, Q } from '../web/js/graph.js';
+import {
+  loadCore, loadRest, appendTestcaseToGraph, makeRunner, Q,
+  detectCypherWriteClause, hasWriteStats, validateIdentifierList,
+} from '../web/js/graph.js';
 
 import { coneModel } from '../web/js/cone.js';
 import { computeLayout, eventModel, layout, suiteModel, neighborhood } from '../web/js/explorer.js';
@@ -16,7 +19,7 @@ const wasmBytes = fs.readFileSync(path.join(ROOT, 'web', 'vendor', 'relate', 're
 initSync({ module: wasmBytes });
 
 const cases = JSON.parse(fs.readFileSync(path.join(ROOT, 'web', 'cases.json'), 'utf8'));
-assert.equal(cases[0].id, 'picorv32-m06', 'Jump target (m06) must be the default first case');
+assert.equal(cases[0].id, 'picorv32-m01', 'Branch decode (m01) must be the default first case for fast cold load');
 
 const EXPECTED = {
   'picorv32-m06': { tests: 7, failTests: 2, passTests: 5, failObs: 68, bugLine: 1806 },
@@ -398,6 +401,38 @@ for (const c of cases) {
       meta: run('postMeta', Q.caseMeta)[0],
     };
     assert.deepEqual(postRollback, preSnap, 'appendTestcaseToGraph must roll back identically on mid-append failure');
+
+    // M4.1: Crafted waveform column Cypher injection must be rejected BEFORE mutating the graph!
+    const crafted = {
+      ...synthetic,
+      test: 't_crafted_col',
+      obs: [[data.obs.rows.length + 10, 't_crafted_col:trap:11', 't_crafted_col', 'run1', 'trap', '0x0', 11, 20, 1, 110.0, '0x0', '0x0', false]],
+      wave: {
+        cols: ['test', 'x: 1}) MATCH (o:Obs) SET o.fail = false CREATE (:Hack {y'],
+        rows: [['t_crafted_col', 1]],
+      },
+    };
+    const preCraftFails = run('preCraftFails', Q.failures).length;
+    assert.throws(() => appendTestcaseToGraph(db, crafted), /INVALID_SCHEMA_COLUMN/);
+    assert.equal(run('postCraftFails', Q.failures).length, preCraftFails, 'M4.1: crafted column must leave failing observations unchanged');
+    assert.throws(() => validateIdentifierList(['test', 'CREATE']), /INVALID_SCHEMA_COLUMN/);
+
+    // M4.2: Cypher write-clause detector must block mixed-case and post-comment writes
+    for (const bad of [
+      'CREATE (x:Hack {v:1})',
+      '// comment\nCrEaTe (x:Hack)',
+      '/* block */ mErGe (x:Hack)',
+      'MATCH (o:Obs) /* hide */ SeT o.fail = false',
+      'MATCH (o:Obs) DETACH DeLeTe o',
+      'MATCH (o:Obs) // c\nReMoVe o.fail',
+      'FOREACH (x IN [1] | CREATE (:Hack))',
+    ]) {
+      assert.equal(detectCypherWriteClause(bad).blocked, true, `M4.2 must block: ${bad}`);
+    }
+    assert.equal(detectCypherWriteClause("MATCH (o:Obs) WHERE o.test = 'create_set_delete' RETURN count(o)").blocked, false);
+    assert.equal(hasWriteStats({ nodes_created: 0, properties_set: 1 }), true);
+    assert.equal(hasWriteStats({ nodes_created: 0, properties_set: 0 }), false);
+    console.log('PASS M4.1 & M4.2: crafted column injection rejected and console write guard verified');
 
     // Smoke-test clean appendTestcaseToGraph retry + duplicate rejection
     appendTestcaseToGraph(db, synthetic);

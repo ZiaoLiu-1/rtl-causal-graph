@@ -581,7 +581,14 @@ async function moments() {
   await m.ready;
 }
 
+let landingInited = false;
 function init() {
+  if (landingInited) return;
+  if (document.documentElement.dataset.surface === 'workspace') {
+    document.documentElement.dataset.ready = '1';
+    return;
+  }
+  landingInited = true;
   try { tone(); } catch (e) { console.warn('system.js: tone', e); }
   nav();
   tabs();
@@ -598,6 +605,7 @@ function init() {
     moments().catch(e => console.warn('system.js: moments', e)),
   ]).finally(() => { document.documentElement.dataset.ready = '1'; });
 }
+window.__rtlInitLandingSystem = init;
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });
 else init();
 

@@ -1,0 +1,946 @@
+"""Copy-on-write workspace Relate store and workflow-label persistence layer.
+
+Design invariants (Amendment 1 / E3.3 / F2):
+- Shipped stores (`stores/*.rl`) and custom `--store` originals are NEVER written to.
+- On first workflow write or probe append, the original `.rl` store is copied atomically
+  to `workspace/<case_key>.rl` (gitignored).
+- Workflow write helpers accept ONLY workflow labels (`Revision`, `Bug`, `Verdict`,
+  `Counterfactual`, `Fix`, `Run`) and relationships originating from them.
+- All workspace reads/writes are invoked from the server's single Relate worker thread
+  so concurrent DV and RTL HTTP requests never race.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parent.parent
+WORKSPACE_DIR = ROOT / 'workspace'
+
+WORKFLOW_LABELS = frozenset({'Revision', 'Bug', 'Verdict', 'Counterfactual', 'Fix', 'Run'})
+WORKFLOW_RELS = frozenset({
+    'ON_REVISION', 'EVIDENCED_BY', 'CITES_EVENT', 'TESTS', 'FOR_BUG',
+    'ON', 'SUPPORTED_BY', 'CLOSES', 'REVERIFIES', 'GENERATED_BY', 'OF_TEST',
+})
+VALID_VERDICT_KINDS = frozenset({
+    'confirmed_rtl_bug', 'not_a_bug', 'tb_oracle_bug', 'spec_clarification',
+})
+SAFE_IDENT_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
+CYPHER_RESERVED = frozenset({
+    'CREATE', 'MERGE', 'MATCH', 'OPTIONAL', 'WHERE', 'SET', 'DELETE', 'DETACH',
+    'REMOVE', 'DROP', 'RETURN', 'WITH', 'UNWIND', 'CALL', 'FOREACH', 'LOAD', 'UNION',
+    'ALTER', 'GRANT', 'DENY', 'REVOKE',
+})
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def _sha256_file(path: Path) -> str | None:
+    if not path or not path.is_file():
+        return None
+    h = hashlib.sha256()
+    with path.open('rb') as f:
+        for chunk in iter(lambda: f.read(65536), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _require_relate():
+    import relate  # noqa: PLC0415
+    return relate
+
+
+def _plain(v: Any) -> Any:
+    if v is None or isinstance(v, (bool, int, float, str)):
+        return v
+    if isinstance(v, dict):
+        return {str(k): _plain(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_plain(x) for x in v]
+    return str(v)
+
+
+def _q(db, cypher: str, params: dict | None = None) -> list[dict]:
+    return [_plain(dict(r)) for r in db.execute(cypher, params or {})]
+
+
+def validate_wave_columns(cols: list[str], allowed: set[str] | None = None) -> list[str]:
+    if not isinstance(cols, list) or not cols:
+        raise ValueError('INVALID_SCHEMA_COLUMN: wave.cols must be a non-empty list.')
+    seen = set()
+    for i, col in enumerate(cols):
+        if col is None:
+            continue
+        if not isinstance(col, str) or not SAFE_IDENT_RE.match(col) or len(col) > 64:
+            raise ValueError(f'INVALID_SCHEMA_COLUMN: Unsafe column name at index {i}: {col!r}')
+        if col.upper() in CYPHER_RESERVED:
+            raise ValueError(f'INVALID_SCHEMA_COLUMN: Reserved Cypher keyword in wave.cols: {col!r}')
+        if col in seen:
+            raise ValueError(f'INVALID_SCHEMA_COLUMN: Duplicate column in wave.cols: {col!r}')
+        if allowed is not None and col not in allowed:
+            raise ValueError(f'INVALID_SCHEMA_COLUMN: Column {col!r} is not in base WaveSample schema.')
+        seen.add(col)
+    return cols
+
+
+def workspace_store_path(case_id: str, source_store: Path) -> Path:
+    src = Path(source_store).resolve()
+    safe_id = re.sub(r'[^A-Za-z0-9_.-]+', '_', str(case_id or src.stem)).strip('._') or 'case'
+    stores_dir = (ROOT / 'stores').resolve()
+    if src.parent == stores_dir:
+        return (WORKSPACE_DIR / f'{safe_id}.rl').resolve()
+    tag = hashlib.sha256(str(src).encode()).hexdigest()[:10]
+    return (WORKSPACE_DIR / f'{safe_id}-{tag}.rl').resolve()
+
+
+def active_read_store(case_id: str, source_store: Path) -> Path:
+    """Return workspace store if already created via copy-on-write, else immutable source store."""
+    ws = workspace_store_path(case_id, source_store)
+    return ws if ws.is_file() else Path(source_store).resolve()
+
+
+def ensure_workspace_store(case_id: str, source_store: Path) -> Path:
+    """Atomically copy-on-write source_store -> workspace/<case>.rl without mutating source_store."""
+    src = Path(source_store).resolve()
+    if not src.is_file():
+        raise FileNotFoundError(f'Source Relate store not found: {src}')
+    ws = workspace_store_path(case_id, src)
+    if ws == src:
+        raise RuntimeError('Refusing to open immutable source store as writable workspace.')
+    WORKSPACE_DIR.mkdir(parents=True, exist_ok=True)
+    if not ws.is_file():
+        fd, tmp_name = tempfile.mkstemp(prefix='.ws-', suffix='.rl', dir=str(WORKSPACE_DIR))
+        os.close(fd)
+        tmp_path = Path(tmp_name)
+        try:
+            shutil.copy2(src, tmp_path)
+            os.replace(tmp_path, ws)
+        except Exception:
+            tmp_path.unlink(missing_ok=True)
+            raise
+    return ws
+
+
+def reset_workspace_store(case_id: str, source_store: Path) -> bool:
+    """Delete ONLY the workspace copy (never source_store). Returns True if removed."""
+    src = Path(source_store).resolve()
+    ws = workspace_store_path(case_id, src)
+    if ws == src:
+        return False
+    removed = False
+    for p in (ws, Path(str(ws) + '.wal')):
+        if p.exists():
+            p.unlink()
+            removed = True
+    return removed
+
+
+def dut_rtl_info(case_id: str, source_store: Path) -> dict:
+    short = case_id.split('-', 1)[1] if str(case_id).startswith('picorv32-') else case_id
+    dut = ROOT / 'examples' / 'picorv32' / 'cases' / short / 'project.v'
+    if dut.is_file():
+        return {
+            'rtl_path': f'examples/picorv32/cases/{short}/project.v',
+            'rtl_sha': _sha256_file(dut),
+            'label': f'{case_id} DUT ({short}/project.v)',
+        }
+    return {
+        'rtl_path': None,
+        'rtl_sha': _sha256_file(Path(source_store).resolve()),
+        'label': f'{case_id} store',
+    }
+
+
+def compute_evidence_digest(db) -> dict:
+    """Compute a deterministic digest strictly over evidence labels (Obs, Event, Line, WaveSample & edges)."""
+    counts = {
+        'Obs': _q(db, 'MATCH (n:Obs) RETURN count(n) AS c')[0]['c'],
+        'Event': _q(db, 'MATCH (n:Event) RETURN count(n) AS c')[0]['c'],
+        'Line': _q(db, 'MATCH (n:Line) RETURN count(n) AS c')[0]['c'],
+        'WaveSample': _q(db, 'MATCH (n:WaveSample) RETURN count(n) AS c')[0]['c'],
+        'ROOT_EVENT': _q(db, 'MATCH ()-[r:ROOT_EVENT]->() RETURN count(r) AS c')[0]['c'],
+        'CAUSED_BY': _q(db, 'MATCH ()-[r:CAUSED_BY]->() RETURN count(r) AS c')[0]['c'],
+        'AT': _q(db, 'MATCH ()-[r:AT]->() RETURN count(r) AS c')[0]['c'],
+        'TOUCHES': _q(db, 'MATCH ()-[r:TOUCHES]->() RETURN count(r) AS c')[0]['c'],
+    }
+    obs_rows = _q(db, """
+        MATCH (o:Obs)
+        RETURN o.n AS n, o.id AS id, o.test AS test, o.out AS out,
+               o.start_edge AS e, o.actual AS a, o.expected AS x, o.fail AS f
+        ORDER BY o.n ASC
+    """)
+    ev_rows = _q(db, """
+        MATCH (e:Event)
+        RETURN e.n AS n, e.obs AS obs, e.signal AS s, e.edge AS edge,
+               e.value AS v, e.ref_value AS r, e.delta AS d
+        ORDER BY e.n ASC
+    """)
+    payload = json.dumps({'counts': counts, 'obs': obs_rows, 'events': ev_rows}, sort_keys=True, separators=(',', ':'))
+    return {
+        'counts': counts,
+        'sha256': hashlib.sha256(payload.encode('utf-8')).hexdigest(),
+    }
+
+
+def _ensure_revision_in_db(db, case_id: str, source_store: Path) -> dict:
+    info = dut_rtl_info(case_id, source_store)
+    rev_id = f"rev-{case_id}-{(info['rtl_sha'] or 'unknown')[:12]}"
+    existing = _q(db, 'MATCH (r:Revision {id: $id}) RETURN r.id AS id, r.case_id AS case_id, r.rtl_sha AS rtl_sha, r.label AS label, r.created_at AS created_at', {'id': rev_id})
+    if existing:
+        return existing[0]
+    created_at = _now_iso()
+    _q(db, """
+        CREATE (r:Revision {
+            id: $id, case_id: $case_id, rtl_sha: $rtl_sha,
+            rtl_path: $rtl_path, label: $label, created_at: $created_at
+        })
+    """, {
+        'id': rev_id,
+        'case_id': case_id,
+        'rtl_sha': info['rtl_sha'] or '',
+        'rtl_path': info['rtl_path'] or '',
+        'label': info['label'],
+        'created_at': created_at,
+    })
+    return {
+        'id': rev_id,
+        'case_id': case_id,
+        'rtl_sha': info['rtl_sha'] or '',
+        'rtl_path': info['rtl_path'] or '',
+        'label': info['label'],
+        'created_at': created_at,
+    }
+
+
+def _reindex_delta_for_db(delta: dict, next_obs_n: int, next_ev_n: int) -> dict:
+    obs_rows = list(delta.get('obs') or [])
+    ev_rows = list(delta.get('events') or [])
+    obs_map = {}
+    ev_map = {}
+
+    cur_obs = int(next_obs_n)
+    new_obs = []
+    for r in obs_rows:
+        row = list(r)
+        obs_map[row[0]] = cur_obs
+        row[0] = cur_obs
+        cur_obs += 1
+        new_obs.append(row)
+
+    cur_ev = int(next_ev_n)
+    new_ev = []
+    for r in ev_rows:
+        row = list(r)
+        ev_map[row[0]] = cur_ev
+        row[0] = cur_ev
+        if row[1] in obs_map:
+            row[1] = obs_map[row[1]]
+        cur_ev += 1
+        new_ev.append(row)
+
+    new_root = []
+    for r in delta.get('root') or []:
+        if r[0] not in obs_map or r[1] not in ev_map:
+            raise ValueError(f'INVALID_DELTA_ENDPOINT: Unmapped ROOT_EVENT ({r[0]} -> {r[1]})')
+        new_root.append([obs_map[r[0]], ev_map[r[1]]])
+
+    new_caused = []
+    for r in delta.get('caused') or []:
+        if r[0] not in ev_map or r[1] not in ev_map:
+            raise ValueError(f'INVALID_DELTA_ENDPOINT: Unmapped CAUSED_BY ({r[0]} -> {r[1]})')
+        row = list(r)
+        row[0] = ev_map[row[0]]
+        row[1] = ev_map[row[1]]
+        new_caused.append(row)
+
+    new_at = []
+    for r in delta.get('at') or []:
+        if r[0] not in ev_map:
+            raise ValueError(f'INVALID_DELTA_ENDPOINT: Unmapped AT ({r[0]})')
+        new_at.append([ev_map[r[0]], r[1]])
+
+    new_touch = []
+    for r in delta.get('touch') or []:
+        if r[0] not in obs_map:
+            raise ValueError(f'INVALID_DELTA_ENDPOINT: Unmapped TOUCHES ({r[0]})')
+        row = list(r)
+        row[0] = obs_map[row[0]]
+        new_touch.append(row)
+
+    out = dict(delta)
+    out['obs'] = new_obs
+    out['events'] = new_ev
+    out['root'] = new_root
+    out['caused'] = new_caused
+    out['at'] = new_at
+    out['touch'] = new_touch
+    return out
+
+
+def _pick_earliest_fail(obs_rows: list[list]) -> dict | None:
+    failing = [r for r in obs_rows if bool(r[12])]
+    if not failing:
+        return None
+    failing.sort(key=lambda r: (int(r[6]), int(r[0])))
+    r = failing[0]
+    return {
+        'obs': int(r[0]),
+        'id': r[1],
+        'out': r[4],
+        'edge': int(r[6]),
+        'actual': r[11],
+        'expected': r[10],
+    }
+
+
+def append_probe_to_workspace(
+    case_id: str,
+    source_store: Path,
+    delta: dict,
+    run_meta: dict | None = None,
+) -> dict:
+    """Append a simulated probe delta atomically into the copy-on-write workspace store.
+
+    Returns exact persisted delta, first_fail, and post-append workspace counts so browser WASM
+    and server workspace `.rl` stay 100% synchronized (M7.1).
+    """
+    relate = _require_relate()
+    if not isinstance(delta, dict) or not delta.get('test'):
+        raise ValueError('Probe delta is missing test name.')
+
+    ws_path = ensure_workspace_store(case_id, source_store)
+    db = relate.connect(str(ws_path))
+    try:
+        meta_rows = _q(db, 'MATCH (m:CaseMeta) RETURN m.outputs AS outputs, m.watch AS watch, m.tests AS tests, m.total_tests AS total_tests, m.total_obs AS total_obs, m.fail_obs AS fail_obs, m.pass_obs AS pass_obs LIMIT 1')
+        meta = meta_rows[0] if meta_rows else {}
+        allowed_wave = {'test', 'edge', 'rel_edge', 'time_ns'}
+        for w in meta.get('watch') or []:
+            if isinstance(w, str) and SAFE_IDENT_RE.match(w):
+                allowed_wave.add(f'pre_{w}')
+                allowed_wave.add(f'post_{w}')
+        for o in meta.get('outputs') or []:
+            if isinstance(o, str) and SAFE_IDENT_RE.match(o):
+                allowed_wave.add(o)
+                allowed_wave.add(f'exp_{o}')
+
+        wave = delta.get('wave') or {}
+        wave_cols = list(wave.get('cols') or [])
+        wave_rows = list(wave.get('rows') or [])
+        if wave_cols or wave_rows:
+            validate_wave_columns(wave_cols, allowed_wave)
+
+        existing = _q(db, 'MATCH (o:Obs {test: $t}) RETURN count(o) AS c', {'t': delta['test']})[0]['c']
+        if existing > 0:
+            # Already persisted in workspace (idempotent retry)
+            obs_existing = _q(db, """
+                MATCH (o:Obs {test: $t})
+                RETURN o.n AS n, o.id AS id, o.out AS out, o.start_edge AS edge,
+                       o.actual AS actual, o.expected AS expected, o.fail AS fail
+                ORDER BY o.start_edge ASC, o.n ASC
+            """, {'t': delta['test']})
+            first_f = next((
+                {'obs': int(r['n']), 'id': r['id'], 'out': r['out'], 'edge': int(r['edge']),
+                 'actual': r['actual'], 'expected': r['expected']}
+                for r in obs_existing if r['fail']
+            ), None)
+            counts = _workspace_counts(db)
+            return {
+                'deduplicated': True,
+                'workspace_path': str(ws_path),
+                'delta': delta,
+                'first_fail': first_f,
+                'counts': counts,
+            }
+
+        max_obs = _q(db, 'MATCH (o:Obs) RETURN coalesce(max(o.n), -1) AS m')[0]['m']
+        max_ev = _q(db, 'MATCH (e:Event) RETURN coalesce(max(e.n), -1) AS m')[0]['m']
+        safe = _reindex_delta_for_db(delta, int(max_obs) + 1, int(max_ev) + 1)
+
+        obs_rows = safe['obs']
+        ev_rows = safe['events']
+        root_rows = safe['root']
+        caused_rows = safe['caused']
+        at_rows = safe['at']
+        touch_rows = safe['touch']
+        pass_incs = list(safe.get('passing_line_increments') or [])
+
+        if obs_rows:
+            _q(db, """
+                UNWIND $rows AS r
+                CREATE (:Obs {
+                    n: r[0], id: r[1], test: r[2], subcase: r[3], out: r[4],
+                    diff_mask: r[5], start_edge: r[6], end_edge: r[7], rel_edge: r[8],
+                    time_ns: r[9], expected: r[10], actual: r[11], fail: r[12]
+                })
+            """, {'rows': obs_rows})
+
+        if ev_rows:
+            if len(ev_rows[0]) >= 14:
+                _q(db, """
+                    UNWIND $rows AS r
+                    CREATE (:Event {
+                        n: r[0], obs: r[1], kind: r[2], signal: r[3], edge: r[4],
+                        time_ns: r[5], rel_edge: r[6], value: r[7], pre_value: r[8],
+                        expected_value: r[9], step: r[10], bit_mask: r[11],
+                        ref_value: r[12], delta: r[13]
+                    })
+                """, {'rows': ev_rows})
+            else:
+                _q(db, """
+                    UNWIND $rows AS r
+                    CREATE (:Event {
+                        n: r[0], obs: r[1], kind: r[2], signal: r[3], edge: r[4],
+                        time_ns: r[5], rel_edge: r[6], value: r[7], pre_value: r[8],
+                        expected_value: r[9], step: r[10]
+                    })
+                """, {'rows': ev_rows})
+
+        if root_rows:
+            _q(db, """
+                UNWIND $rows AS r
+                MATCH (a:Obs {n: r[0]}), (b:Event {n: r[1]})
+                CREATE (a)-[:ROOT_EVENT]->(b)
+            """, {'rows': root_rows})
+
+        if caused_rows:
+            if len(caused_rows[0]) >= 7:
+                _q(db, """
+                    UNWIND $rows AS r
+                    MATCH (a:Event {n: r[0]}), (b:Event {n: r[1]})
+                    CREATE (a)-[:CAUSED_BY {hop: r[2], via_kind: r[3], via_line: r[4], is_primary: r[5], edge_uid: r[6]}]->(b)
+                """, {'rows': caused_rows})
+            else:
+                _q(db, """
+                    UNWIND $rows AS r
+                    MATCH (a:Event {n: r[0]}), (b:Event {n: r[1]})
+                    CREATE (a)-[:CAUSED_BY {hop: r[2], via_kind: r[3], via_line: r[4]}]->(b)
+                """, {'rows': caused_rows})
+
+        if at_rows:
+            _q(db, """
+                UNWIND $rows AS r
+                MATCH (e:Event {n: r[0]}), (l:Line {no: r[1]})
+                CREATE (e)-[:AT]->(l)
+            """, {'rows': at_rows})
+
+        if touch_rows:
+            _q(db, """
+                UNWIND $rows AS r
+                MATCH (o:Obs {n: r[0]}), (l:Line {no: r[1]})
+                CREATE (o)-[:TOUCHES {first_edge: r[2], hop: r[3], role: r[4], sig: r[5], post_val: r[6]}]->(l)
+            """, {'rows': touch_rows})
+
+        if wave_rows and wave_cols:
+            prop_map = '{' + ', '.join(f'{c}: r[{i}]' for i, c in enumerate(wave_cols) if c) + '}'
+            _q(db, f'UNWIND $rows AS r CREATE (:WaveSample {prop_map})', {'rows': wave_rows})
+
+        if pass_incs:
+            _q(db, """
+                UNWIND $rows AS r
+                MATCH (l:Line {no: r[0]})
+                SET l.passing_reads = coalesce(l.passing_reads, 0) + r[1]
+            """, {'rows': pass_incs})
+
+        fail_cnt = int(safe.get('fail_count') if safe.get('fail_count') is not None else sum(1 for r in obs_rows if r[12]))
+        pass_cnt = int(safe.get('pass_count') if safe.get('pass_count') is not None else (len(obs_rows) - fail_cnt))
+        prev_tests = list(meta.get('tests') or [])
+        next_tests = prev_tests if safe['test'] in prev_tests else (prev_tests + [safe['test']])
+        _q(db, """
+            MATCH (m:CaseMeta)
+            SET m.total_tests = coalesce(m.total_tests, 0) + 1,
+                m.total_obs = coalesce(m.total_obs, 0) + $tot,
+                m.fail_obs = coalesce(m.fail_obs, 0) + $f,
+                m.pass_obs = coalesce(m.pass_obs, 0) + $p,
+                m.tests = $tests
+        """, {'tot': len(obs_rows), 'f': fail_cnt, 'p': pass_cnt, 'tests': next_tests})
+
+        rev = _ensure_revision_in_db(db, case_id, source_store)
+        rm = run_meta or {}
+        run_id = rm.get('run_id') or safe.get('run_id') or f"run-probe-{safe['test']}"
+        _q(db, """
+            MATCH (rev:Revision {id: $rev_id})
+            CREATE (run:Run {
+                id: $run_id, kind: 'probe', test: $test,
+                total_obs: $tot, fail_obs: $f, pass_obs: $p, passed: $passed,
+                asm_sha256: $asm_sha, rtl_sha: $rtl_sha,
+                actor: $actor, role: $role, created_at: $created_at
+            })-[:ON_REVISION]->(rev)
+        """, {
+            'rev_id': rev['id'],
+            'run_id': run_id,
+            'test': safe['test'],
+            'tot': len(obs_rows),
+            'f': fail_cnt,
+            'p': pass_cnt,
+            'passed': fail_cnt == 0,
+            'asm_sha': rm.get('asm_sha256') or safe.get('asm_sha256') or '',
+            'rtl_sha': rev['rtl_sha'],
+            'actor': rm.get('actor') or 'DV',
+            'role': rm.get('role') or 'DV',
+            'created_at': _now_iso(),
+        })
+
+        return {
+            'deduplicated': False,
+            'workspace_path': str(ws_path),
+            'delta': safe,
+            'first_fail': _pick_earliest_fail(obs_rows),
+            'counts': _workspace_counts(db),
+        }
+    finally:
+        db.close()
+
+
+def _workspace_counts(db) -> dict:
+    meta = _q(db, 'MATCH (m:CaseMeta) RETURN m.total_tests AS total_tests, m.total_obs AS total_obs, m.fail_obs AS fail_obs, m.pass_obs AS pass_obs LIMIT 1')
+    m = meta[0] if meta else {}
+    return {
+        'total_tests': int(m.get('total_tests') or 0),
+        'total_obs': int(m.get('total_obs') or 0),
+        'fail_obs': int(m.get('fail_obs') or 0),
+        'pass_obs': int(m.get('pass_obs') or 0),
+        'obs_nodes': int(_q(db, 'MATCH (o:Obs) RETURN count(o) AS c')[0]['c']),
+        'event_nodes': int(_q(db, 'MATCH (e:Event) RETURN count(e) AS c')[0]['c']),
+        'wave_nodes': int(_q(db, 'MATCH (w:WaveSample) RETURN count(w) AS c')[0]['c']),
+    }
+
+
+def get_workflow_state(case_id: str, source_store: Path) -> dict:
+    """Read workflow nodes & links from workspace store if present (zero copy-on-write on pure read)."""
+    relate = _require_relate()
+    ws = workspace_store_path(case_id, source_store)
+    read_path = ws if ws.is_file() else Path(source_store).resolve()
+    rev_default = dut_rtl_info(case_id, source_store)
+    db = relate.connect(str(read_path), read_only=True)
+    try:
+        revisions = _q(db, """
+            MATCH (r:Revision)
+            RETURN r.id AS id, r.case_id AS case_id, r.rtl_sha AS rtl_sha,
+                   r.rtl_path AS rtl_path, r.label AS label, r.created_at AS created_at
+            ORDER BY r.created_at ASC
+        """)
+        bugs = _q(db, """
+            MATCH (b:Bug)
+            OPTIONAL MATCH (b)-[:EVIDENCED_BY]->(o:Obs)
+            OPTIONAL MATCH (b)-[:CITES_EVENT]->(e:Event)
+            OPTIONAL MATCH (b)-[:ON_REVISION]->(rev:Revision)
+            RETURN b.id AS id, b.title AS title, b.status AS status,
+                   b.actor AS actor, b.role AS role, b.owner_role AS owner_role,
+                   b.cluster_id AS cluster_id, b.disposition AS disposition,
+                   b.question AS question, b.hypothesis AS hypothesis,
+                   b.created_at AS created_at, rev.id AS revision_id,
+                   collect(DISTINCT o.id) AS obs_ids,
+                   collect(DISTINCT e.n) AS event_ns
+            ORDER BY b.created_at ASC, b.id ASC
+        """)
+        verdicts = _q(db, """
+            MATCH (v:Verdict)-[:ON]->(b:Bug)
+            OPTIONAL MATCH (v)-[:SUPPORTED_BY]->(cf:Counterfactual)
+            RETURN v.id AS id, v.kind AS kind, v.actor AS actor, v.role AS role,
+                   v.summary AS summary, v.created_at AS created_at,
+                   b.id AS bug_id, cf.id AS counterfactual_id
+            ORDER BY v.created_at ASC, v.id ASC
+        """)
+        counterfactuals = _q(db, """
+            MATCH (cf:Counterfactual)-[:TESTS]->(e:Event)
+            OPTIONAL MATCH (cf)-[:FOR_BUG]->(b:Bug)
+            RETURN cf.id AS id, cf.signal AS signal, cf.edge AS edge, cf.line AS line,
+                   cf.time_ns AS time_ns, cf.injected_value AS injected_value,
+                   cf.target_obs_id AS target_obs_id, cf.target_recovered AS target_recovered,
+                   cf.remaining_mismatches AS remaining_mismatches,
+                   cf.control_kind AS control_kind, cf.control_recovered AS control_recovered,
+                   cf.status AS status, cf.summary AS summary, cf.created_at AS created_at,
+                   e.n AS event_n, b.id AS bug_id
+            ORDER BY cf.created_at ASC, cf.id ASC
+        """)
+        fixes = _q(db, """
+            MATCH (fx:Fix)-[:CLOSES]->(b:Bug)
+            OPTIONAL MATCH (run:Run)-[:REVERIFIES]->(fx)
+            RETURN fx.id AS id, fx.summary AS summary, fx.patch_diff AS patch_diff,
+                   fx.rtl_sha AS rtl_sha, fx.actor AS actor, fx.role AS role,
+                   fx.created_at AS created_at, b.id AS bug_id,
+                   collect(DISTINCT run.id) AS run_ids
+            ORDER BY fx.created_at ASC, fx.id ASC
+        """)
+        runs = _q(db, """
+            MATCH (run:Run)
+            OPTIONAL MATCH (run)-[:ON_REVISION]->(rev:Revision)
+            OPTIONAL MATCH (run)-[:REVERIFIES]->(fx:Fix)
+            OPTIONAL MATCH (run)-[:GENERATED_BY]->(b:Bug)
+            RETURN run.id AS id, run.kind AS kind, run.test AS test,
+                   run.total_obs AS total_obs, run.fail_obs AS fail_obs,
+                   run.pass_obs AS pass_obs, run.passed AS passed,
+                   run.asm_sha256 AS asm_sha256, run.rtl_sha AS rtl_sha,
+                   run.actor AS actor, run.role AS role, run.created_at AS created_at,
+                   rev.id AS revision_id, fx.id AS fix_id, b.id AS bug_id
+            ORDER BY run.created_at ASC, run.id ASC
+        """)
+        ev_digest = compute_evidence_digest(db)
+        return {
+            'case_id': case_id,
+            'workspace_exists': ws.is_file(),
+            'default_revision': rev_default,
+            'evidence_digest': ev_digest,
+            'counts': _workspace_counts(db),
+            'revisions': revisions,
+            'bugs': bugs,
+            'verdicts': verdicts,
+            'counterfactuals': counterfactuals,
+            'fixes': fixes,
+            'runs': runs,
+        }
+    finally:
+        db.close()
+
+
+def create_bug(case_id: str, source_store: Path, payload: dict) -> dict:
+    """Create a workflow (:Bug) linked to evidence (:Obs) and (:Revision), with Cypher duplicate check."""
+    relate = _require_relate()
+    obs_ids = [str(x).strip() for x in (payload.get('obs_ids') or []) if str(x).strip()]
+    if not obs_ids and payload.get('obs_id'):
+        obs_ids = [str(payload['obs_id']).strip()]
+    if not obs_ids:
+        raise ValueError('Bug requires at least one obs_id in obs_ids.')
+
+    actor = str(payload.get('actor') or '').strip()
+    role = str(payload.get('role') or '').strip()
+    if not actor or not role:
+        raise ValueError('Bug requires explicit actor and role (no hardcoded default).')
+
+    ws_path = ensure_workspace_store(case_id, source_store)
+    db = relate.connect(str(ws_path))
+    try:
+        found_obs = _q(db, 'MATCH (o:Obs) WHERE o.id IN $ids RETURN o.id AS id, o.n AS n', {'ids': obs_ids})
+        found_set = {r['id'] for r in found_obs}
+        missing = [oid for oid in obs_ids if oid not in found_set]
+        if missing:
+            raise ValueError(f'Unknown evidence obs_id(s): {missing}')
+
+        # Cypher duplicate detection: open bugs whose evidenced Obs share a causal write site (:Line)
+        dups = _q(db, """
+            MATCH (o1:Obs)-[:ROOT_EVENT]->(:Event)-[:CAUSED_BY]->*(e1:Event)-[:AT]->(l:Line)
+            WHERE o1.id IN $obs_ids AND e1.delta = 'different'
+            MATCH (b:Bug)-[:EVIDENCED_BY]->(o2:Obs)-[:ROOT_EVENT]->(:Event)-[:CAUSED_BY]->*(e2:Event)-[:AT]->(l)
+            WHERE b.status IN ['filed', 'confirmed', 'fixed_unverified'] AND e2.delta = 'different'
+            RETURN DISTINCT b.id AS bug_id, b.title AS title, b.status AS status, count(DISTINCT l) AS shared_sites
+            ORDER BY shared_sites DESC, b.id ASC
+        """, {'obs_ids': obs_ids})
+
+        rev = _ensure_revision_in_db(db, case_id, source_store)
+        existing_cnt = int(_q(db, 'MATCH (b:Bug) RETURN count(b) AS c')[0]['c'])
+        bug_id = str(payload.get('id') or f'BUG-{existing_cnt + 1}').strip()
+        while _q(db, 'MATCH (b:Bug {id: $id}) RETURN b.id AS id', {'id': bug_id}):
+            existing_cnt += 1
+            bug_id = f'BUG-{existing_cnt + 1}'
+
+        created_at = _now_iso()
+        title = str(payload.get('title') or f'Mismatch on {obs_ids[0]}').strip()[:200]
+        cluster_id = str(payload.get('cluster_id') or '').strip()
+        disposition = str(payload.get('disposition') or 'needs_rtl_review').strip()
+        question = str(payload.get('question') or '').strip()[:1000]
+        hypothesis = str(payload.get('hypothesis') or '').strip()[:1000]
+        owner_role = str(payload.get('owner_role') or 'RTL').strip()
+
+        _q(db, """
+            MATCH (rev:Revision {id: $rev_id})
+            CREATE (b:Bug {
+                id: $id, title: $title, status: 'filed',
+                actor: $actor, role: $role, owner_role: $owner_role,
+                cluster_id: $cluster_id, disposition: $disposition,
+                question: $question, hypothesis: $hypothesis,
+                created_at: $created_at
+            })-[:ON_REVISION]->(rev)
+        """, {
+            'rev_id': rev['id'], 'id': bug_id, 'title': title,
+            'actor': actor, 'role': role, 'owner_role': owner_role,
+            'cluster_id': cluster_id, 'disposition': disposition,
+            'question': question, 'hypothesis': hypothesis,
+            'created_at': created_at,
+        })
+
+        _q(db, """
+            UNWIND $obs_ids AS oid
+            MATCH (b:Bug {id: $bug_id}), (o:Obs {id: oid})
+            CREATE (b)-[:EVIDENCED_BY]->(o)
+        """, {'bug_id': bug_id, 'obs_ids': obs_ids})
+
+        event_ns = [int(x) for x in (payload.get('event_ns') or []) if x is not None]
+        if event_ns:
+            _q(db, """
+                UNWIND $ens AS en
+                MATCH (b:Bug {id: $bug_id}), (e:Event {n: en})
+                CREATE (b)-[:CITES_EVENT]->(e)
+            """, {'bug_id': bug_id, 'ens': event_ns})
+
+        return {
+            'ok': True,
+            'bug': {
+                'id': bug_id, 'title': title, 'status': 'filed',
+                'actor': actor, 'role': role, 'owner_role': owner_role,
+                'cluster_id': cluster_id, 'disposition': disposition,
+                'question': question, 'hypothesis': hypothesis,
+                'created_at': created_at, 'revision_id': rev['id'],
+                'obs_ids': obs_ids, 'event_ns': event_ns,
+            },
+            'possible_duplicates': dups,
+        }
+    finally:
+        db.close()
+
+
+def create_verdict(case_id: str, source_store: Path, payload: dict) -> dict:
+    """Create a workflow (:Verdict)-[:ON]->(:Bug) and update Bug.status."""
+    relate = _require_relate()
+    bug_id = str(payload.get('bug_id') or '').strip()
+    kind = str(payload.get('kind') or '').strip()
+    actor = str(payload.get('actor') or '').strip()
+    role = str(payload.get('role') or '').strip()
+    summary = str(payload.get('summary') or '').strip()[:1500]
+    cf_id = str(payload.get('counterfactual_id') or '').strip() or None
+
+    if not bug_id:
+        raise ValueError('Verdict requires bug_id.')
+    if kind not in VALID_VERDICT_KINDS:
+        raise ValueError(f'Invalid verdict kind {kind!r}; expected one of {sorted(VALID_VERDICT_KINDS)}.')
+    if not actor or not role:
+        raise ValueError('Verdict requires explicit actor and role.')
+
+    ws_path = ensure_workspace_store(case_id, source_store)
+    db = relate.connect(str(ws_path))
+    try:
+        if not _q(db, 'MATCH (b:Bug {id: $id}) RETURN b.id AS id', {'id': bug_id}):
+            raise ValueError(f'Bug {bug_id!r} not found in workspace store.')
+        cnt = int(_q(db, 'MATCH (v:Verdict) RETURN count(v) AS c')[0]['c'])
+        verdict_id = f'VER-{cnt + 1}'
+        while _q(db, 'MATCH (v:Verdict {id: $id}) RETURN v.id AS id', {'id': verdict_id}):
+            cnt += 1
+            verdict_id = f'VER-{cnt + 1}'
+        created_at = _now_iso()
+        next_status = 'confirmed' if kind == 'confirmed_rtl_bug' else kind
+
+        _q(db, """
+            MATCH (b:Bug {id: $bug_id})
+            CREATE (v:Verdict {
+                id: $id, kind: $kind, actor: $actor, role: $role,
+                summary: $summary, created_at: $created_at
+            })-[:ON]->(b)
+            SET b.status = $next_status
+        """, {
+            'bug_id': bug_id, 'id': verdict_id, 'kind': kind,
+            'actor': actor, 'role': role, 'summary': summary,
+            'created_at': created_at, 'next_status': next_status,
+        })
+        if cf_id:
+            _q(db, """
+                MATCH (v:Verdict {id: $vid}), (cf:Counterfactual {id: $cfid})
+                CREATE (v)-[:SUPPORTED_BY]->(cf)
+            """, {'vid': verdict_id, 'cfid': cf_id})
+
+        return {
+            'ok': True,
+            'verdict': {
+                'id': verdict_id, 'bug_id': bug_id, 'kind': kind,
+                'actor': actor, 'role': role, 'summary': summary,
+                'counterfactual_id': cf_id, 'created_at': created_at,
+            },
+            'bug_status': next_status,
+        }
+    finally:
+        db.close()
+
+
+def create_counterfactual(case_id: str, source_store: Path, payload: dict) -> dict:
+    """Create a workflow (:Counterfactual)-[:TESTS]->(:Event) optionally linked to (:Bug)."""
+    relate = _require_relate()
+    if payload.get('event_n') is None:
+        raise ValueError('Counterfactual requires event_n.')
+    event_n = int(payload['event_n'])
+    bug_id = str(payload.get('bug_id') or '').strip() or None
+
+    ws_path = ensure_workspace_store(case_id, source_store)
+    db = relate.connect(str(ws_path))
+    try:
+        if not _q(db, 'MATCH (e:Event {n: $n}) RETURN e.n AS n', {'n': event_n}):
+            raise ValueError(f'Event {event_n} not found in workspace store.')
+        cnt = int(_q(db, 'MATCH (cf:Counterfactual) RETURN count(cf) AS c')[0]['c'])
+        cf_id = f'CF-{cnt + 1}'
+        while _q(db, 'MATCH (cf:Counterfactual {id: $id}) RETURN cf.id AS id', {'id': cf_id}):
+            cnt += 1
+            cf_id = f'CF-{cnt + 1}'
+        created_at = _now_iso()
+        props = {
+            'id': cf_id,
+            'signal': str(payload.get('signal') or ''),
+            'edge': int(payload.get('edge') or 0),
+            'line': int(payload['line']) if payload.get('line') is not None else -1,
+            'time_ns': float(payload.get('time_ns') or 0.0),
+            'injected_value': str(payload.get('injected_value') or ''),
+            'target_obs_id': str(payload.get('target_obs_id') or ''),
+            'target_recovered': bool(payload.get('target_recovered')),
+            'remaining_mismatches': int(payload.get('remaining_mismatches') or 0),
+            'control_kind': str(payload.get('control_kind') or ''),
+            'control_recovered': bool(payload.get('control_recovered')),
+            'status': str(payload.get('status') or 'recorded'),
+            'summary': str(payload.get('summary') or '')[:1500],
+            'created_at': created_at,
+        }
+        _q(db, """
+            MATCH (e:Event {n: $event_n})
+            CREATE (cf:Counterfactual {
+                id: $id, signal: $signal, edge: $edge, line: $line, time_ns: $time_ns,
+                injected_value: $injected_value, target_obs_id: $target_obs_id,
+                target_recovered: $target_recovered, remaining_mismatches: $remaining_mismatches,
+                control_kind: $control_kind, control_recovered: $control_recovered,
+                status: $status, summary: $summary, created_at: $created_at
+            })-[:TESTS]->(e)
+        """, {**props, 'event_n': event_n})
+        if bug_id:
+            _q(db, """
+                MATCH (cf:Counterfactual {id: $cfid}), (b:Bug {id: $bid})
+                CREATE (cf)-[:FOR_BUG]->(b)
+            """, {'cfid': cf_id, 'bid': bug_id})
+        return {'ok': True, 'counterfactual': {**props, 'event_n': event_n, 'bug_id': bug_id}}
+    finally:
+        db.close()
+
+
+def create_fix_and_run(case_id: str, source_store: Path, payload: dict) -> dict:
+    """Create (:Fix)-[:CLOSES]->(:Bug) and (:Run)-[:REVERIFIES]->(:Fix); verify Bug ONLY if fail_obs == 0."""
+    relate = _require_relate()
+    bug_id = str(payload.get('bug_id') or '').strip()
+    actor = str(payload.get('actor') or '').strip()
+    role = str(payload.get('role') or '').strip()
+    if not bug_id or not actor or not role:
+        raise ValueError('Fix requires bug_id, actor, and role.')
+
+    ws_path = ensure_workspace_store(case_id, source_store)
+    db = relate.connect(str(ws_path))
+    try:
+        if not _q(db, 'MATCH (b:Bug {id: $id}) RETURN b.id AS id', {'id': bug_id}):
+            raise ValueError(f'Bug {bug_id!r} not found in workspace store.')
+        fx_cnt = int(_q(db, 'MATCH (fx:Fix) RETURN count(fx) AS c')[0]['c'])
+        fix_id = f'FIX-{fx_cnt + 1}'
+        while _q(db, 'MATCH (fx:Fix {id: $id}) RETURN fx.id AS id', {'id': fix_id}):
+            fx_cnt += 1
+            fix_id = f'FIX-{fx_cnt + 1}'
+
+        run_cnt = int(_q(db, 'MATCH (r:Run) RETURN count(r) AS c')[0]['c'])
+        run_id = f'RUN-{run_cnt + 1}'
+        while _q(db, 'MATCH (r:Run {id: $id}) RETURN r.id AS id', {'id': run_id}):
+            run_cnt += 1
+            run_id = f'RUN-{run_cnt + 1}'
+
+        created_at = _now_iso()
+        rtl_sha = str(payload.get('rtl_sha') or '').strip()
+        summary = str(payload.get('summary') or '').strip()[:1000]
+        patch_diff = str(payload.get('patch_diff') or '')[:20000]
+        total_obs = int(payload.get('total_obs') or 0)
+        fail_obs = int(payload.get('fail_obs') or 0)
+        pass_obs = int(payload.get('pass_obs') if payload.get('pass_obs') is not None else max(0, total_obs - fail_obs))
+        passed = bool(payload.get('passed')) and fail_obs == 0 and total_obs > 0
+        next_status = 'verified' if passed else 'fixed_unverified'
+
+        rev_id = f"rev-{case_id}-{(rtl_sha or 'patched')[:12]}"
+        if not _q(db, 'MATCH (r:Revision {id: $id}) RETURN r.id AS id', {'id': rev_id}):
+            _q(db, """
+                CREATE (:Revision {
+                    id: $id, case_id: $case_id, rtl_sha: $rtl_sha,
+                    rtl_path: '', label: $label, created_at: $created_at
+                })
+            """, {'id': rev_id, 'case_id': case_id, 'rtl_sha': rtl_sha, 'label': f'Patched {case_id} ({fix_id})', 'created_at': created_at})
+
+        _q(db, """
+            MATCH (b:Bug {id: $bug_id}), (rev:Revision {id: $rev_id})
+            CREATE (fx:Fix {
+                id: $fix_id, summary: $summary, patch_diff: $patch_diff,
+                rtl_sha: $rtl_sha, actor: $actor, role: $role, created_at: $created_at
+            })-[:CLOSES]->(b)
+            CREATE (run:Run {
+                id: $run_id, kind: 'fix_reverify', test: 'full_suite',
+                total_obs: $tot, fail_obs: $fail, pass_obs: $pass, passed: $passed,
+                asm_sha256: '', rtl_sha: $rtl_sha,
+                actor: $actor, role: $role, created_at: $created_at
+            })-[:REVERIFIES]->(fx)
+            CREATE (run)-[:ON_REVISION]->(rev)
+            SET b.status = $next_status
+        """, {
+            'bug_id': bug_id, 'rev_id': rev_id, 'fix_id': fix_id, 'run_id': run_id,
+            'summary': summary, 'patch_diff': patch_diff, 'rtl_sha': rtl_sha,
+            'actor': actor, 'role': role, 'created_at': created_at,
+            'tot': total_obs, 'fail': fail_obs, 'pass': pass_obs, 'passed': passed,
+            'next_status': next_status,
+        })
+
+        return {
+            'ok': True,
+            'fix': {
+                'id': fix_id, 'bug_id': bug_id, 'summary': summary, 'patch_diff': patch_diff,
+                'rtl_sha': rtl_sha, 'actor': actor, 'role': role, 'created_at': created_at,
+            },
+            'run': {
+                'id': run_id, 'kind': 'fix_reverify', 'total_obs': total_obs,
+                'fail_obs': fail_obs, 'pass_obs': pass_obs, 'passed': passed,
+                'rtl_sha': rtl_sha, 'revision_id': rev_id, 'fix_id': fix_id,
+            },
+            'bug_status': next_status,
+        }
+    finally:
+        db.close()
+
+
+def record_regression_run(case_id: str, source_store: Path, payload: dict) -> dict:
+    """Record a (:Run)-[:ON_REVISION]->(:Revision) workflow node for DV regression runs."""
+    relate = _require_relate()
+    actor = str(payload.get('actor') or 'DV').strip()
+    role = str(payload.get('role') or 'DV').strip()
+    ws_path = ensure_workspace_store(case_id, source_store)
+    db = relate.connect(str(ws_path))
+    try:
+        rev = _ensure_revision_in_db(db, case_id, source_store)
+        run_cnt = int(_q(db, 'MATCH (r:Run) RETURN count(r) AS c')[0]['c'])
+        run_id = str(payload.get('id') or f'RUN-{run_cnt + 1}').strip()
+        while _q(db, 'MATCH (r:Run {id: $id}) RETURN r.id AS id', {'id': run_id}):
+            run_cnt += 1
+            run_id = f'RUN-{run_cnt + 1}'
+        created_at = _now_iso()
+        total_obs = int(payload.get('total_obs') or 0)
+        fail_obs = int(payload.get('fail_obs') or 0)
+        pass_obs = int(payload.get('pass_obs') if payload.get('pass_obs') is not None else max(0, total_obs - fail_obs))
+        passed = bool(payload.get('passed')) and fail_obs == 0
+        kind = str(payload.get('kind') or 'regression').strip()
+        test = str(payload.get('test') or 'archived_suite').strip()
+
+        _q(db, """
+            MATCH (rev:Revision {id: $rev_id})
+            CREATE (run:Run {
+                id: $run_id, kind: $kind, test: $test,
+                total_obs: $tot, fail_obs: $fail, pass_obs: $pass, passed: $passed,
+                asm_sha256: $asm_sha, rtl_sha: $rtl_sha,
+                actor: $actor, role: $role, created_at: $created_at
+            })-[:ON_REVISION]->(rev)
+        """, {
+            'rev_id': rev['id'], 'run_id': run_id, 'kind': kind, 'test': test,
+            'tot': total_obs, 'fail': fail_obs, 'pass': pass_obs, 'passed': passed,
+            'asm_sha': str(payload.get('asm_sha256') or ''), 'rtl_sha': rev['rtl_sha'],
+            'actor': actor, 'role': role, 'created_at': created_at,
+        })
+        return {
+            'ok': True,
+            'run': {
+                'id': run_id, 'kind': kind, 'test': test, 'total_obs': total_obs,
+                'fail_obs': fail_obs, 'pass_obs': pass_obs, 'passed': passed,
+                'rtl_sha': rev['rtl_sha'], 'revision_id': rev['id'],
+                'actor': actor, 'role': role, 'created_at': created_at,
+            },
+        }
+    finally:
+        db.close()

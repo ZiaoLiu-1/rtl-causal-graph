@@ -5,6 +5,7 @@ FROM ubuntu:24.04
 
 ARG TARGETARCH
 ARG NODE_VERSION=22.14.0
+ARG RELATE_CLI_VERSION=v1.5.0
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -33,9 +34,26 @@ COPY requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir --break-system-packages -r /tmp/requirements.txt \
     && python3 -c "import relate; print('relate-db:', getattr(relate, '__version__', 'ok'))"
 
-# 4. Official Relate CLI (cryptographically verified release binary, enables native stdio MCP)
-RUN curl -sSfL https://relatedb.ai/install.sh | bash \
-    && relate --version
+# 4. Pinned Relate CLI binary (verified via Relate release SSH signature + SHA256SUMS, zero curl|bash)
+RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
+    && case "$ARCH" in \
+         amd64|x86_64) RELATE_ASSET="relate-linux-amd64" ;; \
+         arm64|aarch64) RELATE_ASSET="relate-linux-arm64" ;; \
+         *) echo "Unsupported arch: $ARCH" && exit 1 ;; \
+       esac \
+    && TMP="$(mktemp -d)" \
+    && BASE_URL="https://github.com/relatedb/relate/releases/download/${RELATE_CLI_VERSION}" \
+    && curl -fsSL "${BASE_URL}/SHA256SUMS" -o "${TMP}/SHA256SUMS" \
+    && curl -fsSL "${BASE_URL}/SHA256SUMS.sig" -o "${TMP}/SHA256SUMS.sig" \
+    && printf '%s\n' 'relate-release ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHgv/GHY5mtv/HopH/J/T7KrTT7eOVFEG2ueT4iRKwbK relate-release' > "${TMP}/allowed_signers" \
+    && ssh-keygen -Y verify -f "${TMP}/allowed_signers" -I relate-release -n relate-release -s "${TMP}/SHA256SUMS.sig" < "${TMP}/SHA256SUMS" \
+    && head -n 1 "${TMP}/SHA256SUMS" | tr -d '\r' | grep -qx "# relate-release-version: ${RELATE_CLI_VERSION}" \
+    && curl -fsSL "${BASE_URL}/${RELATE_ASSET}" -o "${TMP}/${RELATE_ASSET}" \
+    && (cd "${TMP}" && tr -d '\r' < SHA256SUMS | grep -E "^[0-9a-fA-F]{64}[[:space:]]+${RELATE_ASSET}\$" | sha256sum -c -) \
+    && mkdir -p /root/.local/bin \
+    && install -m 0755 "${TMP}/${RELATE_ASSET}" /root/.local/bin/relate \
+    && rm -rf "${TMP}" \
+    && relate --version | grep -q "${RELATE_CLI_VERSION}"
 
 # 5. Copy project, cold-build React + Vite + Framer Motion UI, and link global rtl-graph CLI
 WORKDIR /opt/rtl-causal-graph
@@ -51,7 +69,7 @@ RUN rm -rf /opt/rtl-causal-graph/web/app-bundle \
     && npm link
 
 EXPOSE 8000
-HEALTHCHECK --interval=10s --timeout=3s --start-period=15s --retries=3 \
+HEALTHCHECK --interval=5s --timeout=3s --start-period=10s --retries=3 \
   CMD curl -fsS http://127.0.0.1:8000/api/status >/dev/null || exit 1
 
 ENTRYPOINT ["/opt/rtl-causal-graph/scripts/docker-entrypoint.sh"]

@@ -209,6 +209,16 @@ export function useRelateStore() {
   const [dvHandoffByScope, setDvHandoffByScope] = useState(() => ({}));
   const [activeHandoffBrief, setActiveHandoffBrief] = useState(null);
   const [handoffError, setHandoffError] = useState(null);
+  const [sessionTainted, setSessionTainted] = useState(false);
+  const [sessionTaintReason, setSessionTaintReason] = useState('');
+
+  const taintSession = useCallback((reason) => {
+    const msg = String(reason || 'In-tab graph was mutated directly.');
+    snapRef.current.sessionTainted = true;
+    snapRef.current.sessionTaintReason = msg;
+    setSessionTainted(true);
+    setSessionTaintReason(msg);
+  }, []);
 
   const getHandoffNotes = useCallback((scopeKey) => {
     if (!scopeKey) return EMPTY_HANDOFF_NOTES;
@@ -253,7 +263,7 @@ export function useRelateStore() {
   // Local server / agent capabilities
   const [agent, setAgent] = useState({
     on: false, busy: false, model: null, runner: false, draft: false,
-    local: false, sources: {}, supportedCases: [], customStore: null,
+    local: false, sources: {}, supportedCases: [], customStore: null, selftest: null,
   });
 
   // Refs mirroring key state for synchronous callbacks (explorer.js, tour, keyboard)
@@ -262,7 +272,8 @@ export function useRelateStore() {
     cases, ci, exportSha256, data, meta, lines, textMap, testSummary, fails, failByN, failById,
     suspects, susByLine, failLines, sharedWrites, sharedWritesRowCount, sharedWritesDigest,
     sel, chain, allObsCauses, byN, kids, touchByLine,
-    path, pathSource, focus, wave, waveWindow, waveBounds, ruledBranches, dvHandoff, dvHandoffByScope, generatedTests, agent, ready,
+    path, pathSource, focus, wave, waveWindow, waveBounds, ruledBranches, dvHandoff, dvHandoffByScope,
+    generatedTests, agent, ready, sessionTainted, sessionTaintReason,
   };
 
   const logQuery = useCallback((name, cypher, ms, rows, params = null, sampleRows = [], scope = 'In-tab Relate WASM') => {
@@ -784,22 +795,37 @@ export function useRelateStore() {
     const activeBaseKey = baseRunKey(activeCaseId, activeBaseSha);
     const safeDelta = mods.reindexTestcaseDelta(delta, (snap?.maxObsN ?? -1) + 1, (snap?.maxEventN ?? -1) + 1);
     const stagedLogs = [];
-    // Atomic append with pre-validation + count checks + compensating rollback on any error.
-    const appendRes = mods.appendTestcaseToGraph(dbRef.current, safeDelta, (...args) => stagedLogs.push(args), testOpts || {});
+    // Atomic append with schema column whitelist + pre-validation + count checks + compensating rollback on any error.
+    const appendOpts = {
+      ...(testOpts || {}),
+      allowedWaveCols: testOpts?.allowedWaveCols || prevData?.wave?.cols || null,
+    };
+    const appendRes = mods.appendTestcaseToGraph(dbRef.current, safeDelta, (...args) => stagedLogs.push(args), appendOpts);
 
-    // Commit to JS state ONLY after Relate WASM append fully succeeds.
+    // Commit to JS state ONLY after Relate WASM append + post-append refresh succeed; roll back DB if refresh throws.
     const effectiveRunId = runRecord?.runId || safeDelta.run_id || `probe-${safeDelta.test}`;
-    appliedRunIdsRef.current.add(effectiveRunId);
-    for (const [name, cypher, ms, rows] of stagedLogs) {
-      logQuery(name, cypher, ms, rows);
-    }
-    const post = getDbSnapshot();
-    if (post) setCounts({ nodes: post.nodes, rels: post.rels });
+    let refreshed;
+    let post;
     const updatedData = prevData ? {
       ...prevData,
       obs: { ...prevData.obs, rows: [...prevData.obs.rows, ...(safeDelta.obs || [])] },
       events: { ...prevData.events, rows: [...prevData.events.rows, ...(safeDelta.events || [])] },
     } : prevData;
+    try {
+      post = getDbSnapshot();
+      refreshed = refreshGraphFromDb(updatedData);
+    } catch (refreshErr) {
+      if (appendRes?.rollbackInfo && typeof mods.rollbackTestcaseFromGraph === 'function') {
+        try { mods.rollbackTestcaseFromGraph(dbRef.current, appendRes.rollbackInfo); } catch {}
+      }
+      throw refreshErr;
+    }
+
+    appliedRunIdsRef.current.add(effectiveRunId);
+    for (const [name, cypher, ms, rows] of stagedLogs) {
+      logQuery(name, cypher, ms, rows);
+    }
+    if (post) setCounts({ nodes: post.nodes, rels: post.rels });
 
     // ALWAYS pick the chronological EARLIEST failing observation from post-reindex safeDelta (start_edge ASC, obs.n ASC)!
     const firstFailRow = pickEarliestFailRow(safeDelta.obs);
@@ -843,7 +869,6 @@ export function useRelateStore() {
     snapRef.current.generatedTests = nextGenMap;
     setGeneratedTests(nextGenMap);
 
-    const refreshed = refreshGraphFromDb(updatedData);
     return {
       deduplicated: false,
       data: updatedData,
@@ -1094,13 +1119,15 @@ export function useRelateStore() {
     }
   }, [commitDeltaToLiveDb, computeInputTrace, logQuery, refreshGraphFromDb, selectObs]);
 
-  // Boot WASM + manifest once
+  // Boot WASM + manifest in parallel for fast cold start (E1.4)
   const boot = useCallback(async () => {
     setLoader({ visible: true, title: 'Starting Relate WASM…', steps: [], error: null });
     try {
-      const mods = await loadRuntimeModules();
+      const [mods, res] = await Promise.all([
+        loadRuntimeModules(),
+        fetch(resolveAsset('cases.json'), { cache: 'no-store' }),
+      ]);
       modsRef.current = mods;
-      const res = await fetch(resolveAsset('cases.json'), { cache: 'no-store' });
       if (!res.ok) throw new Error(`Case manifest unavailable (${res.status})`);
       const list = await res.json();
       if (!Array.isArray(list) || !list.length) throw new Error('Case manifest is empty');
@@ -1123,6 +1150,7 @@ export function useRelateStore() {
               sources: info.local_sources || {},
               supportedCases: info.supported_runner_cases || [],
               customStore: info.custom_store || null,
+              selftest: info.selftest || null,
             });
           }
         } catch { /* static hosting */ }
@@ -1174,6 +1202,21 @@ export function useRelateStore() {
       }
     };
   }, [boot]);
+
+  // Poll /api/status while background container self-tests are running (stops once passed/failed)
+  useEffect(() => {
+    if (!agent.local || agent.selftest?.state !== 'running') return;
+    let active = true;
+    const timer = setInterval(async () => {
+      try {
+        const st = await fetch(resolveAsset('api/status'), { cache: 'no-store' });
+        if (!st.ok || !active) return;
+        const info = await st.json();
+        setAgent(prev => ({ ...prev, selftest: info.selftest || null }));
+      } catch {}
+    }, 4000);
+    return () => { active = false; clearInterval(timer); };
+  }, [agent.local, agent.selftest?.state]);
 
   const runLocalGuidedQuestion = useCallback((question) => {
     const mods = modsRef.current;
@@ -1305,9 +1348,58 @@ export function useRelateStore() {
         res = runLocalGuidedQuestion(q);
       }
 
-      // Apply resulting UI navigation actions
+      // Apply resulting UI navigation & testcase actions in order (M7.1: select + add_testcase + path + lines)
       for (const a of res.actions || []) {
-        if (a.type === 'path' && a.events?.length) {
+        if (a.type === 'add_testcase' && a.result?.delta) {
+          const r = a.result;
+          const delta = r.delta;
+          const cleanName = r.test || delta.test;
+          const asmText = r.asm || '';
+          const asmSha = r.asm_sha256 || delta.asm_sha256 || (asmText ? sha256HexSync(normalizeAsm(asmText)) : '');
+          const runId = r.run_id || delta.run_id || `probe-${cleanName}`;
+          const runDigest = r.run_digest || delta.run_digest || '';
+          if (!appliedRunIdsRef.current.has(runId) && !snapRef.current.generatedTests?.has(cleanName)) {
+            const committed = commitDeltaToLiveDb(delta, {
+              runId,
+              runDigest,
+              asmSha256: asmSha,
+              name: cleanName,
+              desc: r.description || delta.description || 'Agent-generated probe',
+              asm: asmText,
+              qualifiers: r.qualifiers || delta.qualifiers || null,
+              summary: {
+                total_obs: r.total_obs ?? delta.obs?.length ?? 0,
+                fail_obs: r.fail_obs ?? delta.fail_count ?? 0,
+                pass_obs: r.pass_obs ?? delta.pass_count ?? 0,
+                passed: Boolean(r.passed),
+                first_fail: r.first_fail ?? null,
+                elapsed_s: r.elapsed_s ?? null,
+                run_id: runId,
+                run_digest: runDigest,
+              },
+              delta,
+            });
+            const curCase = snapRef.current.cases[snapRef.current.ci];
+            const curKey = baseRunKey(curCase?.id, snapRef.current.exportSha256 || exportSha256Ref.current);
+            if (curKey && committed.entry) {
+              if (!savedRunsByBaseRef.current.has(curKey)) savedRunsByBaseRef.current.set(curKey, new Map());
+              savedRunsByBaseRef.current.get(curKey).set(runId, {
+                ...committed.entry,
+                res: buildRunResultFromRecord(committed.entry, { deduplicated: false }),
+              });
+            }
+          }
+        } else if (a.type === 'select') {
+          let targetN = null;
+          if (a.obs_id) targetN = snapRef.current.failById.get(a.obs_id)?.n ?? null;
+          if (targetN == null && a.obs != null && snapRef.current.failByN.has(Number(a.obs))) {
+            targetN = Number(a.obs);
+          }
+          if (targetN != null) selectObs(targetN);
+        } else if (a.type === 'path' && a.events?.length) {
+          if (a.obs != null && snapRef.current.sel !== Number(a.obs) && snapRef.current.failByN.has(Number(a.obs))) {
+            selectObs(Number(a.obs));
+          }
           const last = a.events.at(-1);
           if (snapRef.current.byN.has(last)) showEventPath(last);
         } else if (a.type === 'lines' && a.lines?.length) {
@@ -1328,23 +1420,56 @@ export function useRelateStore() {
     } finally {
       setAgent(a => ({ ...a, busy: false }));
     }
-  }, [logQuery, runLocalGuidedQuestion, showEventPath]);
+  }, [commitDeltaToLiveDb, logQuery, runLocalGuidedQuestion, selectObs, showEventPath]);
 
   const runCustomQuery = useCallback((cypher) => {
     const q = String(cypher || '').trim();
-    if (!q || !runRef.current || !modsRef.current) return;
-    const params = q === modsRef.current.Q.causalCone ? { n: snapRef.current.sel } : undefined;
+    const mods = modsRef.current;
+    if (!q || !dbRef.current || !mods) return { ok: false, error: 'Engine not ready' };
+    const params = q === mods.Q.causalCone ? { n: snapRef.current.sel } : undefined;
     const started = performance.now();
-    try {
-      runRef.current('Your query', q, params);
-      const last = qlogRef.current[qlogRef.current.length - 1];
-      if (last && last.cypher === q) last.table = (last.sampleRows || []).slice(0, 25);
-    } catch (err) {
-      logQuery('Your query', q, performance.now() - started, 0, params);
-      qlogRef.current[qlogRef.current.length - 1].error = String(err?.message || err);
+
+    // M4.2: Strictly reject write clauses (mixed case, after // or /* */ comments) before execution.
+    if (typeof mods.detectCypherWriteClause === 'function') {
+      const check = mods.detectCypherWriteClause(q);
+      if (check?.blocked) {
+        const errMsg = `READ_ONLY_CONSOLE: ${check.reason}`;
+        logQuery('Your query (blocked)', q, performance.now() - started, 0, params);
+        qlogRef.current[qlogRef.current.length - 1].error = errMsg;
+        setQueryBump(n => n + 1);
+        return { ok: false, blocked: true, error: errMsg };
+      }
     }
-    setQueryBump(n => n + 1);
-  }, [logQuery]);
+
+    try {
+      const raw = dbRef.current.execute(q, params ? JSON.stringify(params) : null);
+      const ms = performance.now() - started;
+      const parsed = JSON.parse(raw);
+      // Defense-in-depth: if Relate result stats ever report a write (even alongside an error), taint the session and block export until reload!
+      if (typeof mods.hasWriteStats === 'function' && mods.hasWriteStats(parsed?.stats)) {
+        const msg = 'SESSION_TAINTED: Query result stats reported a graph write; handoff export is blocked until reload.';
+        taintSession(msg);
+        const rows = Array.isArray(parsed) ? parsed : (parsed?.rows || []);
+        logQuery('Your query (write detected)', q, ms, rows.length, params, rows.slice(0, 25));
+        qlogRef.current[qlogRef.current.length - 1].error = msg;
+        setQueryBump(n => n + 1);
+        return { ok: false, tainted: true, error: msg, stats: parsed.stats };
+      }
+      if (parsed?.error) throw new Error(parsed.error);
+      const rows = Array.isArray(parsed) ? parsed : (parsed?.rows || []);
+      logQuery('Your query', q, ms, rows.length, params, rows.slice(0, 25));
+      const last = qlogRef.current[qlogRef.current.length - 1];
+      if (last && last.cypher === q) last.table = rows.slice(0, 25);
+      setQueryBump(n => n + 1);
+      return { ok: true, rows };
+    } catch (err) {
+      const errMsg = String(err?.message || err);
+      logQuery('Your query', q, performance.now() - started, 0, params);
+      qlogRef.current[qlogRef.current.length - 1].error = errMsg;
+      setQueryBump(n => n + 1);
+      return { ok: false, error: errMsg };
+    }
+  }, [logQuery, taintSession]);
 
   const runGeneratedTestcase = useCallback(async ({ name, desc, asm, _testOpts = null }) => {
     const s = snapRef.current;
@@ -1820,6 +1945,9 @@ export function useRelateStore() {
     setActiveHandoffBrief,
     handoffError,
     setHandoffError,
+    sessionTainted,
+    sessionTaintReason,
+    taintSession,
     agent,
     askQuestion,
     runQuery,

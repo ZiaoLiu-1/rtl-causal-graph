@@ -34,6 +34,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tools import SPECS, CaseGraph, Tools, tool_result_text  # noqa: E402
+import workspace_store  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 MODEL = os.environ.get('OPENAI_MODEL', 'gpt-5-mini')
@@ -101,18 +102,37 @@ def openai_turn(history):
 class ScriptedModel:
     """A fixed tool sequence for automated tests of the tools and the page actions. Not a language model."""
 
-    def __init__(self, obs):
+    def __init__(self, obs, mode='trace', probe_name=None, probe_asm=None):
         self.obs, self.step, self.trace = obs, 0, {}
+        self.mode = mode
+        self.probe_name = probe_name
+        self.probe_asm = probe_asm
+        self.probe_out = {}
 
     def turn(self, history):
         last = next((it for it in reversed(history) if it.get('type') == 'function_call_output'), None)
         if self.step == 1 and last:
-            self.trace = json.loads(last['output'])
+            if self.mode == 'probe':
+                self.probe_out = json.loads(last['output'])
+            else:
+                self.trace = json.loads(last['output'])
         self.step += 1
 
         def call(name, args):
             return '', [{'type': 'function_call', 'call_id': f's{self.step}', 'name': name,
                          'arguments': json.dumps(args)}], [], {}
+
+        if self.mode == 'probe':
+            if self.step == 1:
+                asm = self.probe_asm or 'addi x1, x0, 1\naddi x2, x0, 2\nblt x1, x2, 8\naddi x3, x0, 1\nebreak'
+                return call('run_generated_testcase', {
+                    'name': self.probe_name or 'agent_blt_probe',
+                    'description': 'Scripted test probe verifying add_testcase and select actions',
+                    'asm': asm,
+                })
+            text = (f"Scripted test run, no language model. Simulated probe `{self.probe_out.get('test')}`: "
+                    f"{self.probe_out.get('fail_obs')}/{self.probe_out.get('total_obs')} failing checks.")
+            return text, [], [], {}
 
         at = self.trace.get('computed_at') or {}
         if self.step == 1:
@@ -202,14 +222,50 @@ def case_store(case_id):
     return None
 
 
+def _invalidate_graph_cache(case_id):
+    base = case_store(case_id)
+    if base is None:
+        return
+    targets = {base.resolve(), workspace_store.workspace_store_path(case_id, base).resolve()}
+    for k in list(_graphs.keys()):
+        if Path(k).resolve() in targets:
+            g = _graphs.pop(k, None)
+            if g is not None:
+                try:
+                    g.close()
+                except Exception:
+                    pass
+
+
 def _get_graph(case_id):
-    store = case_store(case_id)
-    if store is None or not store.exists():
+    base = case_store(case_id)
+    if base is None or not base.exists():
         raise ModelError(f'no .rl store for case {case_id!r}; build it with pipeline/build_graph.py')
+    store = workspace_store.active_read_store(case_id, base)
     g = _graphs.get(store)
     if g is None:
         g = _graphs[store] = CaseGraph(store)
     return g
+
+
+def _persist_probe_on_worker(case_id, res):
+    """Persist simulated probe delta into copy-on-write workspace store. Must be called on _worker thread."""
+    base = case_store(case_id)
+    if base is None or not base.exists() or not res.get('delta'):
+        return None
+    persisted = workspace_store.append_probe_to_workspace(
+        case_id,
+        base,
+        res['delta'],
+        run_meta={
+            'run_id': res.get('run_id'),
+            'asm_sha256': res.get('asm_sha256'),
+            'actor': 'agent' if res.get('_from_agent') else 'DV',
+            'role': 'DV',
+        },
+    )
+    _invalidate_graph_cache(case_id)
+    return persisted
 
 
 def run_agent(case_id, question, page, scripted=False):
@@ -219,10 +275,27 @@ def run_agent(case_id, question, page, scripted=False):
 def _run_agent(case_id, question, page, scripted):
     g = _get_graph(case_id)
     g.log = []
-    tools = Tools(g, case_id=case_id)
+
+    def _on_probe(res):
+        res['_from_agent'] = True
+        return _persist_probe_on_worker(case_id, res)
+
+    tools = Tools(g, case_id=case_id, on_probe_persisted=_on_probe)
     state = {k: page.get(k) for k in ('obs', 'failure', 'path_events', 'focus_event') if page.get(k) is not None}
     history = [{'role': 'user', 'content': f'Page state: {json.dumps(state)}\n\nQuestion: {question}'}]
-    model = ScriptedModel(page.get('obs')) if scripted else None
+    model = None
+    if scripted:
+        q_low = str(question or '').lower()
+        if '__scripted_probe__' in q_low:
+            parts = str(question).split(':', 1)
+            pname = parts[1].strip() if len(parts) > 1 and parts[1].strip() else 'agent_blt_probe'
+            model = ScriptedModel(page.get('obs'), mode='probe', probe_name=pname)
+        elif '__scripted_select__' in q_low:
+            parts = str(question).split(':', 1)
+            target_obs = int(parts[1].strip()) if len(parts) > 1 and parts[1].strip().isdigit() else page.get('obs')
+            model = ScriptedModel(target_obs, mode='trace')
+        else:
+            model = ScriptedModel(page.get('obs'))
     steps, usage, text = [], {}, ''
     t0 = time.time()
     for _ in range(MAX_ROUNDS):
@@ -359,8 +432,37 @@ def _runner_available():
     return bool(shutil.which('iverilog') and shutil.which('vvp') and shutil.which('yosys'))
 
 
+def _read_selftest_status():
+    p = os.environ.get('RTL_SELFTEST_STATUS_FILE')
+    if not p:
+        return None
+    try:
+        path = Path(p)
+        if path.is_file():
+            return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def _workflow_call(fn, case_id, *args):
+    base = case_store(case_id)
+    if base is None or not base.exists():
+        raise ValueError(f'Unknown case or missing base store for {case_id!r}')
+    res = fn(case_id, base, *args)
+    if fn is not workspace_store.get_workflow_state:
+        _invalidate_graph_cache(case_id)
+    return res
+
+
+_local_resources_cache = None
+
+
 def local_case_resources():
     """Match the exported Line table to the on-disk RTL used by the bundled simulator."""
+    global _local_resources_cache
+    if _custom_overlay is None and _local_resources_cache is not None:
+        return _local_resources_cache
     base = ROOT / 'examples' / 'picorv32'
     sources = {}
     for short in ('m06', 'm22', 'm01'):
@@ -385,6 +487,8 @@ def local_case_resources():
             continue
     fixtures = (base / 'src' / 'picorv32.v', base / 'tb' / 'picorv32_tb.v', ROOT / 'configs' / 'picorv32.json')
     supported = list(sources) if all(f.is_file() for f in fixtures) else []
+    if _custom_overlay is None:
+        _local_resources_cache = (sources, supported)
     return sources, supported
 
 
@@ -434,14 +538,23 @@ def run_testcase_req(req):
     if pipeline_dir not in sys.path:
         sys.path.insert(0, pipeline_dir)
     from run_testcase import run_pico_testcase  # noqa: E402
-    return run_pico_testcase(
-        case_id=str(req.get('case') or 'picorv32-m06'),
+    case_id = str(req.get('case') or 'picorv32-m01')
+    res = run_pico_testcase(
+        case_id=case_id,
         name=str(req.get('name') or 't_custom_probe'),
         description=str(req.get('description') or ''),
         asm_text=str(req.get('asm') or ''),
         next_obs_n=int(req.get('next_obs_n') or 0),
         next_event_n=int(req.get('next_event_n') or 0),
     )
+    # Persist probe into copy-on-write workspace store (never mutating stores/*.rl) when relate-db is installed.
+    try:
+        persisted = _worker.submit(_persist_probe_on_worker, case_id, res).result()
+        if isinstance(persisted, dict) and persisted.get('counts'):
+            res['workspace_counts'] = persisted['counts']
+    except Exception:
+        pass
+    return res
 
 
 # ------------------------------------------------------------------------------------------------- http server
@@ -495,7 +608,18 @@ class Handler(SimpleHTTPRequestHandler):
                 'local_sources': sources,
                 'supported_runner_cases': supported,
                 'custom_store': str(_custom_overlay['store']) if _custom_overlay else None,
+                'selftest': _read_selftest_status(),
             })
+        if path_only == '/api/workflow/state':
+            qs = parse_qs(query_str)
+            case_id = (qs.get('case') or ['picorv32-m01'])[0]
+            try:
+                res = _worker.submit(_workflow_call, workspace_store.get_workflow_state, case_id).result()
+                return self.send_json(200, res)
+            except ValueError as e:
+                return self.send_json(400, {'error': str(e)})
+            except Exception as e:
+                return self.send_json(500, {'error': f'{type(e).__name__}: {e}'})
         if path_only == '/api/stimulus':
             qs = parse_qs(query_str)
             case_id = (qs.get('case') or [''])[0]
@@ -549,6 +673,36 @@ class Handler(SimpleHTTPRequestHandler):
                 res = run_testcase_req(req)
                 return self.send_json(200, res)
 
+            if path_only == '/api/workflow/bug':
+                case_id = str(req.get('case') or 'picorv32-m01')
+                res = _worker.submit(_workflow_call, workspace_store.create_bug, case_id, req).result()
+                return self.send_json(200, res)
+
+            if path_only == '/api/workflow/verdict':
+                case_id = str(req.get('case') or 'picorv32-m01')
+                res = _worker.submit(_workflow_call, workspace_store.create_verdict, case_id, req).result()
+                return self.send_json(200, res)
+
+            if path_only == '/api/workflow/counterfactual':
+                case_id = str(req.get('case') or 'picorv32-m01')
+                res = _worker.submit(_workflow_call, workspace_store.create_counterfactual, case_id, req).result()
+                return self.send_json(200, res)
+
+            if path_only == '/api/workflow/fix':
+                case_id = str(req.get('case') or 'picorv32-m01')
+                res = _worker.submit(_workflow_call, workspace_store.create_fix_and_run, case_id, req).result()
+                return self.send_json(200, res)
+
+            if path_only == '/api/workflow/run':
+                case_id = str(req.get('case') or 'picorv32-m01')
+                res = _worker.submit(_workflow_call, workspace_store.record_regression_run, case_id, req).result()
+                return self.send_json(200, res)
+
+            if path_only == '/api/workflow/reset':
+                case_id = str(req.get('case') or 'picorv32-m01')
+                removed = _worker.submit(_workflow_call, workspace_store.reset_workspace_store, case_id).result()
+                return self.send_json(200, {'ok': True, 'removed': bool(removed), 'case': case_id})
+
             return self.send_json(404, {'error': 'not found'})
         except ModelError as e:
             return self.send_json(503, {'error': str(e)})
@@ -556,6 +710,12 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(400, {'error': str(e)})
         except Exception as e:
             return self.send_json(500, {'error': f'{type(e).__name__}: {e}'})
+
+
+class FastThreadingHTTPServer(ThreadingHTTPServer):
+    request_queue_size = 128
+    daemon_threads = True
+    allow_reuse_address = True
 
 
 def main():
@@ -569,7 +729,7 @@ def main():
         entry = prepare_custom_store(a.store)
         print(f"Loaded custom store: {a.store} ({entry['summary']})", flush=True)
     Handler.scripted = a.scripted
-    srv = ThreadingHTTPServer((a.host, a.port), Handler)
+    srv = FastThreadingHTTPServer((a.host, a.port), Handler)
     who = 'scripted test sequence' if a.scripted else (MODEL if os.environ.get('OPENAI_API_KEY')
                                                          else 'guided WASM mode (set OPENAI_API_KEY for LLM)')
     runner = 'ready (iverilog + yosys)' if _runner_available() else 'off (install iverilog + yosys)'

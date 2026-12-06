@@ -14,6 +14,7 @@ import { HandoffModal } from './components/HandoffModal.jsx';
 import { SpotlightTour } from './components/SpotlightTour.jsx';
 
 const VIEW_TRANSITION = { duration: 0.16, ease: [0.22, 1, 0.36, 1] };
+const HANDOFF_ONLY_PARAMS = ['handoff', 'sha', 'path', 'focus', 'judgments', 'note', 'mode', 'ctx'];
 
 function initialViewFromUrl() {
   const params = new URLSearchParams(location.search);
@@ -133,6 +134,7 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
   const [timingMode, setTimingMode] = useState('wave');
   const [showCtx, setShowCtx] = useState(false);
   const urlHydratedRef = useRef(false);
+  const hydratedHandoffRef = useRef({ active: false, caseId: null, obsId: null });
 
   const setView = useCallback(next => {
     setViewState(next === 'triage' ? 'overview' : next);
@@ -155,13 +157,34 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
     });
   }, [registerNavigator, store.ready]);
 
-  // One-shot strict URL handoff hydration once initial store is ready
+  // One-shot strict URL handoff hydration once initial store is ready.
+  // M5.1: Only treat a URL as a handoff when it carries an explicit handoff marker (handoff=1 or sha/path/judgments/note).
+  // Plain navigation URLs (?app=1&case=...&view=debug&obsId=...&win=...) restore view & window cleanly with NO phantom banner!
   useEffect(() => {
     if (!store.ready || urlHydratedRef.current) return;
     urlHydratedRef.current = true;
     const p = new URLSearchParams(location.search);
-    const hasHandoffParams = p.has('sha') || p.has('obsId') || p.has('path') || p.has('win') || p.has('judgments') || p.has('note') || p.has('mode') || p.has('ctx');
-    if (!hasHandoffParams) return;
+    const winParam = p.get('win');
+    let parsedWin = null;
+    if (winParam && /^\d+:\d+$/.test(winParam)) {
+      const [ws, we] = winParam.split(':').map(Number);
+      parsedWin = { start: ws, end: we };
+    }
+
+    const isExplicitHandoff = (
+      p.get('handoff') === '1'
+      || p.has('sha')
+      || p.has('path')
+      || p.has('judgments')
+      || p.has('note')
+    );
+
+    if (!isExplicitHandoff) {
+      if (parsedWin && store.sel != null && !store.handoffError) {
+        store.setWaveWindow(parsedWin.start, parsedWin.end);
+      }
+      return;
+    }
 
     // If openCase already raised a SHA_MISMATCH / CASE_NOT_FOUND / OBS_NOT_FOUND error, never touch selection!
     if (store.handoffError) {
@@ -198,12 +221,6 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
     // Validate & apply ordered relationship path if provided
     const pathParam = p.get('path');
     const focusParam = p.get('focus');
-    const winParam = p.get('win');
-    let parsedWin = null;
-    if (winParam && /^\d+:\d+$/.test(winParam)) {
-      const [ws, we] = winParam.split(':').map(Number);
-      parsedWin = { start: ws, end: we };
-    }
 
     if (pathParam && store.sel != null) {
       const evIds = pathParam.split(',').map(x => Number(x)).filter(Number.isFinite);
@@ -238,7 +255,7 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
       store.showEventPath(targetEv, focusEv, { source: 'handoff_restored' });
     } else if (focusParam != null && store.snapRef.current.byN.has(Number(focusParam))) {
       store.setFocus(Number(focusParam));
-    } else if (!pathParam && !focusParam && store.sel != null && (p.has('sha') || p.has('note'))) {
+    } else if (!pathParam && !focusParam && store.sel != null && (p.has('sha') || p.has('note') || p.get('handoff') === '1')) {
       // DV intentionally omitted an internal RTL path in this handoff link: keep output-only state until recipient selects a cause!
       store.selectObs(store.sel, { windowRange: parsedWin, omitInternalPath: true });
     }
@@ -282,58 +299,81 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
       }
     }
 
-    // Restore DV note / brief banner
+    // Restore DV note / brief banner strictly for explicit handoff URLs
     const noteRaw = p.get('note');
     let parsedNote = null;
     if (noteRaw) {
       try { parsedNote = b64urlDecode(noteRaw); } catch {}
     }
-    if (parsedNote || p.has('sha') || p.has('obsId')) {
-      const curObs = store.snapRef.current.sel != null ? store.snapRef.current.failByN.get(store.snapRef.current.sel) : null;
-      const curProbe = curObs ? store.snapRef.current.generatedTests?.get(curObs.test) : null;
-      const urlScopeKey = evidenceScopeKey(store.activeCase, store.exportSha256, curObs, curProbe);
-      if (parsedNote) {
-        store.setHandoffNotesForScope(urlScopeKey, {
-          disposition: parsedNote.d || 'needs_rtl_review',
-          hypothesis: parsedNote.h || '',
-          questionForRtl: parsedNote.q || '',
-          checksPerformed: Array.isArray(parsedNote.c) ? parsedNote.c : [],
-          remainingAssumptions: Array.isArray(parsedNote.a) ? parsedNote.a : [],
-        });
-      }
-      store.setActiveHandoffBrief({
-        sha: shaVerified ? store.exportSha256 : null,
-        shaVerified,
-        pathSuppliedBySender: Boolean(pathParam),
-        disposition: parsedNote?.d || 'needs_rtl_review',
-        hypothesis: parsedNote?.h || '',
-        questionForRtl: parsedNote?.q || '',
-        checksPerformed: parsedNote?.c || [],
-        remainingAssumptions: parsedNote?.a || [],
-        oracleLabel: store.activeCase?.custom
-          ? 'Custom .rl store'
-          : 'Differential golden RTL (unmodified examples/picorv32/src/picorv32.v)',
+    const curObs = store.snapRef.current.sel != null ? store.snapRef.current.failByN.get(store.snapRef.current.sel) : null;
+    const curProbe = curObs ? store.snapRef.current.generatedTests?.get(curObs.test) : null;
+    const urlScopeKey = evidenceScopeKey(store.activeCase, store.exportSha256, curObs, curProbe);
+    if (parsedNote) {
+      store.setHandoffNotesForScope(urlScopeKey, {
+        disposition: parsedNote.d || 'needs_rtl_review',
+        hypothesis: parsedNote.h || '',
+        questionForRtl: parsedNote.q || '',
+        checksPerformed: Array.isArray(parsedNote.c) ? parsedNote.c : [],
+        remainingAssumptions: Array.isArray(parsedNote.a) ? parsedNote.a : [],
       });
     }
+    hydratedHandoffRef.current = {
+      active: true,
+      caseId: store.activeCase?.id || null,
+      obsId: curObs?.id || null,
+    };
+    store.setActiveHandoffBrief({
+      sha: shaVerified ? store.exportSha256 : null,
+      shaVerified,
+      pathSuppliedBySender: Boolean(pathParam),
+      disposition: parsedNote?.d || 'needs_rtl_review',
+      hypothesis: parsedNote?.h || '',
+      questionForRtl: parsedNote?.q || '',
+      checksPerformed: parsedNote?.c || [],
+      remainingAssumptions: parsedNote?.a || [],
+      oracleLabel: store.activeCase?.custom
+        ? 'Custom .rl store'
+        : 'Differential golden RTL (unmodified examples/picorv32/src/picorv32.v)',
+    });
   }, [store.ready]);
 
-  // Sync clean URL params without destroying active handoff deep-link params
+  // M5.2: Sync clean navigation URL params and clear stale handoff params on first user navigation away from handoff target!
   useEffect(() => {
     if (!store.activeCase || !store.ready) return;
     if (document.documentElement.dataset.surface === 'landing') return;
+    const curCaseId = store.activeCase.id;
+    const curObs = store.sel != null ? store.failByN.get(store.sel) : null;
+    const curObsId = curObs?.id || null;
+
+    if (hydratedHandoffRef.current.active) {
+      const movedCase = curCaseId !== hydratedHandoffRef.current.caseId;
+      const movedObs = Boolean(hydratedHandoffRef.current.obsId && curObsId && curObsId !== hydratedHandoffRef.current.obsId);
+      if (movedCase || movedObs) {
+        hydratedHandoffRef.current = { active: false, caseId: null, obsId: null };
+        store.setActiveHandoffBrief(null);
+      }
+    }
+
     const p = new URLSearchParams(location.search);
+    if (!hydratedHandoffRef.current.active) {
+      for (const k of HANDOFF_ONLY_PARAMS) p.delete(k);
+      p.delete('obs');
+    }
     p.set('app', '1');
-    p.set('case', store.activeCase.id);
+    p.set('case', curCaseId);
     if (view !== 'overview') p.set('view', view);
     else p.delete('view');
-    // Keep URL reflecting current observation/window in debug without stripping handoff digest on initial landing
-    if (view === 'debug' && store.sel != null && !store.handoffError) {
-      const f = store.failByN.get(store.sel);
-      if (f) p.set('obsId', f.id);
+
+    if (view === 'debug' && curObs && !store.handoffError) {
+      p.set('obsId', curObs.id);
       if (store.waveWindow) p.set('win', `${store.waveWindow.start}:${store.waveWindow.end}`);
+      else p.delete('win');
+    } else if (!hydratedHandoffRef.current.active) {
+      p.delete('obsId');
+      p.delete('win');
     }
     history.replaceState(null, '', `?${p.toString()}`);
-  }, [store.activeCase?.id, store.ready, view, store.sel, store.waveWindow?.start, store.waveWindow?.end]);
+  }, [store.activeCase?.id, store.ready, view, store.sel, store.waveWindow?.start, store.waveWindow?.end, store.handoffError]);
 
   // Honor startTour prop or ?tour=1 / ?tour=coach once WASM store is ready
   useEffect(() => {
@@ -417,6 +457,9 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
     if (!packet || packet.schema_version !== HANDOFF_SCHEMA_VERSION) {
       return { error: `Unsupported packet schema_version (expected ${HANDOFF_SCHEMA_VERSION}).` };
     }
+    if (packet.query_contract_version != null && Number(packet.query_contract_version) > 2) {
+      return { error: `Unsupported query_contract_version (${packet.query_contract_version}; max supported is 2).` };
+    }
     const art = packet.artifact || {};
     const expectedSha = String(art.export_sha256 || '').trim();
     if (!isValidFullSha256(expectedSha)) {
@@ -469,10 +512,18 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
       return { error: detail, ...extra };
     };
 
-    // 0. Pre-validate generated_probe assembly source SHA-256 & internal consistency BEFORE any base switch or DB mutation!
+    // 0. Pre-validate generated_probe schema columns (M4.1), assembly SHA-256 & internal consistency BEFORE any base switch or DB mutation!
     const isProbePacket = Boolean(packet.generated_probe?.delta);
     if (isProbePacket) {
       const gp = packet.generated_probe;
+      const validateCols = store.modsRef.current?.validateIdentifierList;
+      if (validateCols && (gp.delta?.wave?.cols?.length || gp.delta?.wave?.rows?.length)) {
+        try {
+          validateCols(gp.delta?.wave?.cols, { context: 'generated_probe.delta.wave.cols' });
+        } catch (colErr) {
+          return await abortImport('INVALID_SCHEMA_COLUMN', 'Rejected unsafe waveform column identifier', String(colErr?.message || colErr));
+        }
+      }
       const normAsm = normalizeAsm(gp.asm);
       if (!normAsm) {
         return await abortImport('PROBE_SOURCE_MISMATCH', 'Generated probe is missing RV32I assembly source', 'Packet carries a generated_probe delta without RV32I assembly source.');
@@ -550,6 +601,18 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
       }
       if (!embObj || !embObj.lines || !embObj.obs || !embObj.events) {
         return await abortImport('BASE_MISMATCH', 'Embedded base export is missing required tables', 'Embedded base export is missing required tables.');
+      }
+      const validateCols = store.modsRef.current?.validateIdentifierList;
+      if (validateCols) {
+        for (const tbl of ['wave', 'lines', 'obs', 'events', 'stmts']) {
+          if (embObj[tbl]?.cols) {
+            try {
+              validateCols(embObj[tbl].cols, { context: `embedded base ${tbl}.cols` });
+            } catch (colErr) {
+              return await abortImport('INVALID_SCHEMA_COLUMN', 'Rejected unsafe embedded base schema column identifier', String(colErr?.message || colErr));
+            }
+          }
+        }
       }
     }
 
@@ -869,8 +932,9 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
     const queryResults = [];
     for (const nq of ev.named_queries || []) {
       const cy = String(nq.cypher || '').trim();
-      if (!cy || /\b(CREATE|MERGE|SET|DELETE|DETACH|REMOVE|DROP)\b/i.test(cy)) {
-        queryResults.push({ name: nq.name, ok: false, error: 'Rejected non-read-only or empty query' });
+      const writeCheck = mods?.detectCypherWriteClause ? mods.detectCypherWriteClause(cy) : null;
+      if (!cy || writeCheck?.blocked || /\b(CREATE|MERGE|SET|DELETE|DETACH|REMOVE|DROP|FOREACH)\b/i.test(cy)) {
+        queryResults.push({ name: nq.name, ok: false, error: writeCheck?.reason || 'Rejected non-read-only or empty query' });
         continue;
       }
       const canonicalCypher = (nq.query_key && mods?.Q?.[nq.query_key]) ? String(mods.Q[nq.query_key]).trim() : null;
@@ -1001,6 +1065,15 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
           cases={store.cases}
           ci={store.ci}
           onSelectCase={idx => {
+            hydratedHandoffRef.current = { active: false, caseId: null, obsId: null };
+            const p = new URLSearchParams(location.search);
+            for (const k of HANDOFF_ONLY_PARAMS) p.delete(k);
+            p.delete('obs');
+            p.delete('obsId');
+            p.delete('win');
+            const nextCase = store.cases[idx];
+            if (nextCase?.id) p.set('case', nextCase.id);
+            history.replaceState(null, '', `?${p.toString()}`);
             store.setHandoffError(null);
             store.setActiveHandoffBrief(null);
             store.openCase(idx);
@@ -1021,6 +1094,30 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
           onBackHome={onBackHome}
           onOpenImportPacket={() => setHandoffModal({ open: true, mode: 'import', obs: null, includeInternalPath: true })}
         />
+
+        {store.agent?.selftest && (store.agent.selftest.state === 'running' || store.agent.selftest.state === 'failed') && (
+          <div
+            id="selftest-status-banner"
+            role={store.agent.selftest.state === 'failed' ? 'alert' : 'status'}
+            style={{
+              padding: '6px 16px',
+              fontSize: 12,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              background: store.agent.selftest.state === 'failed' ? 'var(--wrong-tint)' : 'var(--path-tint)',
+              color: store.agent.selftest.state === 'failed' ? 'var(--wrong-ink)' : 'var(--path-ink)',
+              borderBottom: '1px solid var(--rule)',
+            }}
+          >
+            <span>
+              {store.agent.selftest.state === 'running'
+                ? `Background container self-test running${store.agent.selftest.current_step ? ` (${store.agent.selftest.current_step})` : ''}… UI is ready to use.`
+                : `Container self-test failed (${store.agent.selftest.failed_step || 'check'}): ${store.agent.selftest.error || 'see container logs'}. UI remains available.`}
+            </span>
+          </div>
+        )}
 
         <main className="app-main">
           {/* Persistent single-instance GraphHost — NEVER unmounted on view switch so explorer.js stays clean */}

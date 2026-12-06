@@ -2,9 +2,124 @@
 // and holds every Cypher query the UI runs. The same module runs in the browser and under Node (tests).
 
 const BATCH = 4000;
+const SAFE_IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const CYPHER_RESERVED = new Set([
+  'CREATE', 'MERGE', 'MATCH', 'OPTIONAL', 'WHERE', 'SET', 'DELETE', 'DETACH',
+  'REMOVE', 'DROP', 'RETURN', 'WITH', 'UNWIND', 'CALL', 'FOREACH', 'LOAD', 'UNION',
+  'ALTER', 'GRANT', 'DENY', 'REVOKE',
+]);
+const CYPHER_WRITE_RE = /\b(CREATE|MERGE|SET|DELETE|DETACH|REMOVE|DROP|FOREACH|ALTER|GRANT|DENY|REVOKE|LOAD\s+CSV)\b/i;
 
-// "{no: r[0], text: r[1]}" for the given property names, in column order
-function propMap(names) {
+// Strip // line comments, /* block */ comments, and single/double-quoted strings so keyword checks
+// catch obfuscated write clauses after comments and in mixed case without false positives inside string values.
+export function stripCypherCommentsAndStrings(src) {
+  const s = String(src || '');
+  let out = '';
+  let i = 0;
+  while (i < s.length) {
+    const ch = s[i];
+    const next = s[i + 1];
+    if (ch === '/' && next === '/') {
+      i += 2;
+      while (i < s.length && s[i] !== '\n') i++;
+      out += ' ';
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      i += 2;
+      let closed = false;
+      while (i < s.length) {
+        if (s[i] === '*' && s[i + 1] === '/') {
+          i += 2;
+          closed = true;
+          break;
+        }
+        i++;
+      }
+      if (!closed) return { unclosedComment: true, text: out };
+      out += ' ';
+      continue;
+    }
+    if (ch === '`') {
+      i++;
+      while (i < s.length) {
+        if (s[i] === '`') {
+          if (s[i + 1] === '`') { i += 2; continue; }
+          i++;
+          break;
+        }
+        i++;
+      }
+      out += ' `id` ';
+      continue;
+    }
+    if (ch === '\'' || ch === '"') {
+      const q = ch;
+      i++;
+      while (i < s.length) {
+        if (s[i] === '\\') { i += 2; continue; }
+        if (s[i] === q) {
+          if (s[i + 1] === q) { i += 2; continue; }
+          i++;
+          break;
+        }
+        i++;
+      }
+      out += ' "" ';
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return { unclosedComment: false, text: out };
+}
+
+export function detectCypherWriteClause(cypher) {
+  const cleaned = stripCypherCommentsAndStrings(cypher);
+  if (cleaned.unclosedComment) {
+    return { blocked: true, keyword: 'UNCLOSED_COMMENT', reason: 'Unclosed block comment in Cypher query.' };
+  }
+  const m = CYPHER_WRITE_RE.exec(cleaned.text);
+  if (m) {
+    const kw = m[1].toUpperCase().replace(/\s+/g, ' ');
+    return { blocked: true, keyword: kw, reason: `Write clause "${kw}" is blocked in the read-only Cypher console.` };
+  }
+  return { blocked: false, keyword: null, reason: null };
+}
+
+export function hasWriteStats(stats) {
+  if (!stats || typeof stats !== 'object') return false;
+  return Object.values(stats).some(v => typeof v === 'number' && Number.isFinite(v) && v > 0);
+}
+
+export function validateIdentifierList(names, { allowedSet = null, context = 'table columns' } = {}) {
+  if (!Array.isArray(names) || names.length === 0) {
+    throw new Error(`INVALID_SCHEMA_COLUMN: ${context} must be a non-empty array of identifiers.`);
+  }
+  const seen = new Set();
+  for (let i = 0; i < names.length; i++) {
+    const raw = names[i];
+    if (raw == null) continue;
+    if (typeof raw !== 'string' || !SAFE_IDENT_RE.test(raw) || raw.length > 64) {
+      throw new Error(`INVALID_SCHEMA_COLUMN: Rejected unsafe identifier in ${context} at index ${i}: ${JSON.stringify(raw)}`);
+    }
+    if (CYPHER_RESERVED.has(raw.toUpperCase())) {
+      throw new Error(`INVALID_SCHEMA_COLUMN: Rejected reserved Cypher keyword in ${context}: "${raw}"`);
+    }
+    if (seen.has(raw)) {
+      throw new Error(`INVALID_SCHEMA_COLUMN: Duplicate column "${raw}" in ${context}.`);
+    }
+    if (allowedSet && !allowedSet.has(raw)) {
+      throw new Error(`INVALID_SCHEMA_COLUMN: Column "${raw}" in ${context} is not in the base store's WaveSample schema.`);
+    }
+    seen.add(raw);
+  }
+  return names;
+}
+
+// "{no: r[0], text: r[1]}" for the given validated property names, in column order
+function propMap(names, opts = undefined) {
+  validateIdentifierList(names, opts);
   return '{' + names.map((n, i) => (n ? `${n}: r[${i}]` : null)).filter(Boolean).join(', ') + '}';
 }
 
@@ -105,7 +220,8 @@ export async function loadCore(db, data, onStep = () => {}, log = () => {}) {
 export async function loadRest(db, data, onStep = () => {}, log = () => {}) {
   const exec = timedExec(db);
   const t0 = performance.now();
-  const q = `UNWIND $rows AS r CREATE (:WaveSample ${propMap(data.wave.cols)})`;
+  const waveCols = validateIdentifierList(data?.wave?.cols, { context: 'wave.cols' });
+  const q = `UNWIND $rows AS r CREATE (:WaveSample ${propMap(waveCols, { context: 'wave.cols' })})`;
   let m = exec.mark();
   for (const rows of batches(data.wave.rows)) { exec(q, { rows }); await tick(); }
   exec('CREATE INDEX wave_test FOR (w:WaveSample) ON (w.test)');
@@ -147,26 +263,36 @@ export function reindexTestcaseDelta(delta, nextObsN, nextEventN) {
     return copy;
   });
 
-  const newRoot = (delta.root || []).map(r => [
-    obsMap.has(r[0]) ? obsMap.get(r[0]) : r[0],
-    evMap.has(r[1]) ? evMap.get(r[1]) : r[1],
-  ]);
+  const newRoot = (delta.root || []).map(r => {
+    if (!obsMap.has(r[0]) || !evMap.has(r[1])) {
+      throw new Error(`INVALID_DELTA_ENDPOINT: Unmapped ROOT_EVENT endpoint (${r[0]} -> ${r[1]}).`);
+    }
+    return [obsMap.get(r[0]), evMap.get(r[1])];
+  });
 
   const newCaused = (delta.caused || []).map(r => {
+    if (!evMap.has(r[0]) || !evMap.has(r[1])) {
+      throw new Error(`INVALID_DELTA_ENDPOINT: Unmapped CAUSED_BY endpoint (${r[0]} -> ${r[1]}).`);
+    }
     const copy = [...r];
-    if (evMap.has(copy[0])) copy[0] = evMap.get(copy[0]);
-    if (evMap.has(copy[1])) copy[1] = evMap.get(copy[1]);
+    copy[0] = evMap.get(copy[0]);
+    copy[1] = evMap.get(copy[1]);
     return copy;
   });
 
-  const newAt = (delta.at || []).map(r => [
-    evMap.has(r[0]) ? evMap.get(r[0]) : r[0],
-    r[1],
-  ]);
+  const newAt = (delta.at || []).map(r => {
+    if (!evMap.has(r[0])) {
+      throw new Error(`INVALID_DELTA_ENDPOINT: Unmapped AT event endpoint (${r[0]}).`);
+    }
+    return [evMap.get(r[0]), r[1]];
+  });
 
   const newTouch = (delta.touch || []).map(r => {
+    if (!obsMap.has(r[0])) {
+      throw new Error(`INVALID_DELTA_ENDPOINT: Unmapped TOUCHES obs endpoint (${r[0]}).`);
+    }
     const copy = [...r];
-    if (obsMap.has(copy[0])) copy[0] = obsMap.get(copy[0]);
+    copy[0] = obsMap.get(copy[0]);
     return copy;
   });
 
@@ -245,7 +371,35 @@ export function appendTestcaseToGraph(db, delta, log = () => {}, opts = {}) {
   const waveRows = Array.isArray(delta.wave?.rows) ? delta.wave.rows : [];
   const passIncs = Array.isArray(delta.passing_line_increments) ? delta.passing_line_increments : [];
 
-  // 1. Pre-validate internal uniqueness and disjointness against existing graph before mutating anything.
+  // 1. Pre-validate schema column names, internal uniqueness, and disjointness BEFORE mutating anything.
+  const metaSchemaRes = execParsed(
+    exec,
+    'MATCH (m:CaseMeta) RETURN m.outputs AS outputs, m.watch AS watch LIMIT 1'
+  );
+  const metaSchema = metaSchemaRes.rows?.[0] || {};
+  const allowedWaveSet = new Set(['test', 'edge', 'rel_edge', 'time_ns']);
+  for (const col of opts?.allowedWaveCols || []) {
+    if (typeof col === 'string' && SAFE_IDENT_RE.test(col)) allowedWaveSet.add(col);
+  }
+  for (const w of metaSchema.watch || []) {
+    if (typeof w === 'string' && SAFE_IDENT_RE.test(w)) {
+      allowedWaveSet.add(`pre_${w}`);
+      allowedWaveSet.add(`post_${w}`);
+    }
+  }
+  for (const o of metaSchema.outputs || []) {
+    if (typeof o === 'string' && SAFE_IDENT_RE.test(o)) {
+      allowedWaveSet.add(o);
+      allowedWaveSet.add(`exp_${o}`);
+    }
+  }
+  if (waveCols.length || waveRows.length) {
+    validateIdentifierList(waveCols, {
+      allowedSet: allowedWaveSet.size > 4 ? allowedWaveSet : null,
+      context: 'delta.wave.cols',
+    });
+  }
+
   const obsIds = obsRows.map(r => r[0]);
   const evIds = evRows.map(r => r[0]);
   const obsSet = new Set(obsIds);
@@ -395,7 +549,7 @@ export function appendTestcaseToGraph(db, delta, log = () => {}, opts = {}) {
     }
     if (waveRows.length && waveCols.length) {
       const m = exec.mark();
-      const q = `UNWIND $rows AS r CREATE (:WaveSample ${propMap(waveCols)})`;
+      const q = `UNWIND $rows AS r CREATE (:WaveSample ${propMap(waveCols, { allowedSet: allowedWaveSet.size > 4 ? allowedWaveSet : null, context: 'delta.wave.cols' })})`;
       const res = execParsed(exec, q, { rows: waveRows });
       state.waveCreated = true;
       if ((res.stats?.nodes_created ?? waveRows.length) !== waveRows.length) {
