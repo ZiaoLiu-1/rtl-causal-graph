@@ -186,6 +186,38 @@ class TestWorkspaceStore(unittest.TestCase):
         self.assertEqual(state['probes'][1]['delta']['obs'][1][0], 889)
         self.assertEqual(workspace_store.list_active_workspace_cases({'picorv32-m01': self.src_m01}), ['picorv32-m01'])
 
+    def test_legacy_probe_reconstruction_recovers_passing_reads(self):
+        import relate
+        delta = {
+            'test': 'legacy_probe',
+            'fail_count': 1,
+            'pass_count': 1,
+            'obs': [
+                [0, 'legacy_probe:trap:10', 'legacy_probe', 'r', 'trap', '0x0', 10, 11, 10, 100.0, '0x0', '0x0', False],
+                [1, 'legacy_probe:mem_addr:12', 'legacy_probe', 'r', 'mem_addr', '0x4', 12, 13, 12, 120.0, '0x10', '0x14', True],
+            ],
+            'events': [
+                [0, 1, 'pin_mismatch', 'mem_addr', 12, 120.0, 12, '0x14', '0x10', '0x10', 0, '0xffffffff', '0x10', 'different'],
+            ],
+            'root': [[1, 0]],
+            'caused': [],
+            'at': [],
+            'touch': [],
+            'wave': {'cols': ['test', 'edge', 'rel_edge', 'time_ns'], 'rows': [['legacy_probe', 12, 12, 120.0]]},
+            'passing_line_increments': [[10, 5], [12, 7]],
+        }
+        workspace_store.append_probe_to_workspace('picorv32-m01', self.src_m01, delta, {'asm': 'ebreak'})
+        # Simulate a legacy workspace written before delta_json existed
+        ws = workspace_store.workspace_store_path('picorv32-m01', self.src_m01)
+        db = relate.connect(str(ws))
+        try:
+            list(db.execute("MATCH (r:Run {test: 'legacy_probe'}) REMOVE r.delta_json"))
+        finally:
+            db.close()
+        state = workspace_store.get_workflow_state('picorv32-m01', self.src_m01, include_probes=True)
+        self.assertEqual(len(state['probes']), 1)
+        self.assertEqual(state['probes'][0]['delta']['passing_line_increments'], [[10, 5], [12, 7]])
+
 
 if __name__ == '__main__':
     unittest.main()

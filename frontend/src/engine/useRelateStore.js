@@ -1473,6 +1473,20 @@ export function useRelateStore() {
     const q = String(question || '').trim();
     if (!q || !runRef.current) return null;
     const s = snapRef.current;
+    const reqCase = s.cases[s.ci] || null;
+    const reqCaseId = reqCase?.id || '';
+    const reqBaseSha = (s.exportSha256 || exportSha256Ref.current || '').toLowerCase();
+    const reqBaseKey = baseRunKey(reqCaseId, reqBaseSha);
+    const reqLoadToken = loadTokenRef.current;
+
+    const isOriginStillActive = () => (
+      loadTokenRef.current === reqLoadToken
+      && (snapRef.current.cases[snapRef.current.ci]?.id || '') === reqCaseId
+      && (snapRef.current.exportSha256 || exportSha256Ref.current || '').toLowerCase() === reqBaseSha
+      && dbRef.current != null
+      && snapRef.current.ready === true
+    );
+
     const firstIdx = qlogRef.current.length;
     setAgent(a => ({ ...a, busy: true }));
     try {
@@ -1483,7 +1497,7 @@ export function useRelateStore() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            case: s.cases[s.ci]?.id,
+            case: reqCaseId,
             question: q,
             page: {
               obs: s.sel,
@@ -1495,6 +1509,50 @@ export function useRelateStore() {
         });
         res = await r.json();
         if (!r.ok) throw new Error(res.error || `Server error ${r.status}`);
+        if (!isOriginStillActive()) {
+          // User switched cases or reloaded while /api/ask was in flight:
+          // NEVER mutate the active foreign graph or UI selection; defer any probe strictly under originating (reqCaseId, reqBaseSha).
+          for (const a of res.actions || []) {
+            if (a.type === 'add_testcase' && a.result?.delta) {
+              const ar = a.result;
+              const delta = ar.delta;
+              const cleanName = ar.test || delta.test;
+              const asmText = ar.asm || '';
+              const asmSha = ar.asm_sha256 || delta.asm_sha256 || (asmText ? sha256HexSync(normalizeAsm(asmText)) : '');
+              const runId = ar.run_id || delta.run_id || `probe-${cleanName}`;
+              const runDigest = ar.run_digest || delta.run_digest || '';
+              if (reqCaseId && ar.workspace_counts) workspaceCasesRef.current.add(reqCaseId);
+              if (reqBaseKey) {
+                if (!savedRunsByBaseRef.current.has(reqBaseKey)) savedRunsByBaseRef.current.set(reqBaseKey, new Map());
+                const rec = {
+                  runId,
+                  runDigest,
+                  asmSha256: asmSha,
+                  name: cleanName,
+                  desc: ar.description || delta.description || 'Agent-generated probe',
+                  asm: asmText,
+                  qualifiers: ar.qualifiers || delta.qualifiers || null,
+                  summary: {
+                    total_obs: ar.total_obs ?? delta.obs?.length ?? 0,
+                    fail_obs: ar.fail_obs ?? delta.fail_count ?? 0,
+                    pass_obs: ar.pass_obs ?? delta.pass_count ?? 0,
+                    passed: Boolean(ar.passed),
+                    first_fail: ar.first_fail ?? null,
+                    elapsed_s: ar.elapsed_s ?? null,
+                    run_id: runId,
+                    run_digest: runDigest,
+                  },
+                  delta,
+                };
+                savedRunsByBaseRef.current.get(reqBaseKey).set(runId, {
+                  ...rec,
+                  res: buildRunResultFromRecord(rec, { deduplicated: false }),
+                });
+              }
+            }
+          }
+          return { question: q, deferredToCase: reqCaseId, stale: true };
+        }
         for (const step of res.steps || []) {
           for (const qr of step.queries || []) {
             logQuery(`Agent: ${qr.name}`, qr.cypher, qr.ms, qr.rows, qr.params, qr.sampleRows || [], 'Local native snapshot');
@@ -1504,8 +1562,14 @@ export function useRelateStore() {
         res = runLocalGuidedQuestion(q);
       }
 
-      // Apply resulting UI navigation & testcase actions in order (M7.1: select + add_testcase + path + lines)
+      // Apply resulting UI navigation & testcase actions strictly bound to (reqCaseId, reqBaseSha, reqLoadToken)
       for (const a of res.actions || []) {
+        if (!isOriginStillActive()) {
+          if (a.type === 'add_testcase' && a.result?.delta && reqCaseId && a.result.workspace_counts) {
+            workspaceCasesRef.current.add(reqCaseId);
+          }
+          return { question: q, deferredToCase: reqCaseId, stale: true };
+        }
         if (a.type === 'add_testcase' && a.result?.delta) {
           const r = a.result;
           const delta = r.delta;
@@ -1514,24 +1578,24 @@ export function useRelateStore() {
           const asmSha = r.asm_sha256 || delta.asm_sha256 || (asmText ? sha256HexSync(normalizeAsm(asmText)) : '');
           const runId = r.run_id || delta.run_id || `probe-${cleanName}`;
           const runDigest = r.run_digest || delta.run_digest || '';
-          const curCase = snapRef.current.cases[snapRef.current.ci];
-          if (curCase?.id && r.workspace_counts) workspaceCasesRef.current.add(curCase.id);
+          if (reqCaseId && r.workspace_counts) workspaceCasesRef.current.add(reqCaseId);
 
           // If another tab persisted earlier probes into workspace/<case>.rl before this probe, sync them in canonical order first!
           const firstDeltaObsN = Array.isArray(delta.obs) && delta.obs.length ? Number(delta.obs[0][0]) : null;
           const localMaxObsN = getDbSnapshot()?.maxObsN ?? -1;
           const missingPriorProbes = Boolean(
             serverOnlineRef.current
-            && curCase?.id
-            && !curCase.custom
-            && !curCase.embedded
+            && reqCaseId
+            && !reqCase?.custom
+            && !reqCase?.embedded
             && (
               (firstDeltaObsN != null && firstDeltaObsN > localMaxObsN + 1)
               || (r.workspace_counts?.total_tests != null && Number(r.workspace_counts.total_tests) > (snapRef.current.testSummary?.length || 0) + 1)
             )
           );
           if (missingPriorProbes) {
-            await syncWorkspaceProbesFromServer(curCase.id);
+            await syncWorkspaceProbesFromServer(reqCaseId, { token: reqLoadToken });
+            if (!isOriginStillActive()) return { question: q, deferredToCase: reqCaseId, stale: true };
           }
 
           if (!appliedRunIdsRef.current.has(runId) && !snapRef.current.generatedTests?.has(cleanName)) {
@@ -1556,10 +1620,9 @@ export function useRelateStore() {
               },
               delta,
             }, { preserveCanonicalIds: canPreserve });
-            const curKey = baseRunKey(curCase?.id, snapRef.current.exportSha256 || exportSha256Ref.current);
-            if (curKey && committed.entry) {
-              if (!savedRunsByBaseRef.current.has(curKey)) savedRunsByBaseRef.current.set(curKey, new Map());
-              savedRunsByBaseRef.current.get(curKey).set(runId, {
+            if (reqBaseKey && committed.entry) {
+              if (!savedRunsByBaseRef.current.has(reqBaseKey)) savedRunsByBaseRef.current.set(reqBaseKey, new Map());
+              savedRunsByBaseRef.current.get(reqBaseKey).set(runId, {
                 ...committed.entry,
                 res: buildRunResultFromRecord(committed.entry, { deduplicated: false }),
               });
@@ -1571,17 +1634,15 @@ export function useRelateStore() {
           if (targetN == null && a.obs != null && snapRef.current.failByN.has(Number(a.obs))) {
             targetN = Number(a.obs);
           }
-          if (targetN == null && serverOnlineRef.current) {
-            const curCase = snapRef.current.cases[snapRef.current.ci];
-            if (curCase?.id && !curCase.custom && !curCase.embedded) {
-              await syncWorkspaceProbesFromServer(curCase.id);
-              if (a.obs_id) targetN = snapRef.current.failById.get(a.obs_id)?.n ?? null;
-              if (targetN == null && a.obs != null && snapRef.current.failByN.has(Number(a.obs))) {
-                targetN = Number(a.obs);
-              }
+          if (targetN == null && serverOnlineRef.current && reqCaseId && !reqCase?.custom && !reqCase?.embedded) {
+            await syncWorkspaceProbesFromServer(reqCaseId, { token: reqLoadToken });
+            if (!isOriginStillActive()) return { question: q, deferredToCase: reqCaseId, stale: true };
+            if (a.obs_id) targetN = snapRef.current.failById.get(a.obs_id)?.n ?? null;
+            if (targetN == null && a.obs != null && snapRef.current.failByN.has(Number(a.obs))) {
+              targetN = Number(a.obs);
             }
           }
-          if (targetN != null) selectObs(targetN);
+          if (targetN != null && isOriginStillActive()) selectObs(targetN);
         } else if (a.type === 'path' && a.events?.length) {
           if (a.obs != null && snapRef.current.sel !== Number(a.obs) && snapRef.current.failByN.has(Number(a.obs))) {
             selectObs(Number(a.obs));
@@ -1793,6 +1854,19 @@ export function useRelateStore() {
       const curMaxObsN = getDbSnapshot()?.maxObsN ?? -1;
       if (!_testOpts && serverOnlineRef.current && firstDeltaObsN != null && firstDeltaObsN > curMaxObsN + 1) {
         await syncWorkspaceProbesFromServer(reqCaseId);
+        const stillTarget = (
+          snapRef.current.cases[snapRef.current.ci]?.id === reqCaseId
+          && (snapRef.current.exportSha256 || '').toLowerCase() === reqBaseSha.toLowerCase()
+          && dbRef.current != null
+          && snapRef.current.ready === true
+        );
+        if (!stillTarget) {
+          if (reqBaseKey) {
+            if (!savedRunsByBaseRef.current.has(reqBaseKey)) savedRunsByBaseRef.current.set(reqBaseKey, new Map());
+            savedRunsByBaseRef.current.get(reqBaseKey).set(runId, runRecord);
+          }
+          return { ...normalizedRes, deferredToCase: reqCaseId };
+        }
       }
 
       // Atomic append on active intended case: if this throws (e.g. injected failure), DB rolls back & savedRuns is NOT populated.

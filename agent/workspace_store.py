@@ -199,7 +199,32 @@ def _reconstruct_probe_delta_from_db(db, test_name: str, run_row: dict | None = 
     }
 
 
-def _read_workspace_probes_from_db(db) -> list[dict]:
+def _compute_legacy_passing_increments(db, source_store: Path | None, known_deltas: list[dict]) -> list[list[int]]:
+    """Recover Line.passing_reads delta against the immutable base store when reconstructing a legacy probe without delta_json."""
+    if not source_store or not Path(source_store).is_file():
+        return []
+    relate = _require_relate()
+    ws_lines = {int(r['no']): int(r['pr'] or 0) for r in _q(db, 'MATCH (l:Line) RETURN l.no AS no, coalesce(l.passing_reads, 0) AS pr')}
+    base_db = relate.connect(str(Path(source_store).resolve()), read_only=True)
+    try:
+        base_lines = {int(r['no']): int(r['pr'] or 0) for r in _q(base_db, 'MATCH (l:Line) RETURN l.no AS no, coalesce(l.passing_reads, 0) AS pr')}
+    finally:
+        base_db.close()
+    known_inc: dict[int, int] = {}
+    for d in known_deltas or []:
+        for row in d.get('passing_line_increments') or []:
+            if isinstance(row, (list, tuple)) and len(row) >= 2:
+                ln = int(row[0])
+                known_inc[ln] = known_inc.get(ln, 0) + int(row[1])
+    out = []
+    for ln in sorted(ws_lines):
+        diff = ws_lines[ln] - base_lines.get(ln, 0) - known_inc.get(ln, 0)
+        if diff > 0:
+            out.append([ln, diff])
+    return out
+
+
+def _read_workspace_probes_from_db(db, source_store: Path | None = None) -> list[dict]:
     """Read all persisted probe Run records with their canonical deltas ordered by obs.n ASC."""
     run_rows = _q(db, """
         MATCH (run:Run {kind: 'probe'})
@@ -213,6 +238,8 @@ def _read_workspace_probes_from_db(db) -> list[dict]:
     """)
     probes = []
     seen_tests = set()
+    legacy_reconstructed = []
+    known_deltas = []
     for r in run_rows:
         tname = r.get('test')
         if not tname or tname in seen_tests:
@@ -224,8 +251,12 @@ def _read_workspace_probes_from_db(db) -> list[dict]:
                 delta_obj = json.loads(r['delta_json'])
             except Exception:
                 delta_obj = None
-        if not isinstance(delta_obj, dict) or not delta_obj.get('obs'):
+        is_legacy = not isinstance(delta_obj, dict) or not delta_obj.get('obs')
+        if is_legacy:
             delta_obj = _reconstruct_probe_delta_from_db(db, tname, r)
+            legacy_reconstructed.append(delta_obj)
+        else:
+            known_deltas.append(delta_obj)
         quals = None
         if isinstance(r.get('qualifiers_json'), str) and r['qualifiers_json']:
             try:
@@ -258,6 +289,8 @@ def _read_workspace_probes_from_db(db) -> list[dict]:
             },
             'delta': delta_obj,
         })
+    if len(legacy_reconstructed) == 1 and source_store is not None:
+        legacy_reconstructed[0]['passing_line_increments'] = _compute_legacy_passing_increments(db, source_store, known_deltas)
     probes.sort(key=lambda p: (p['min_obs_n'], p['created_at'], p['run_id']))
     return probes
 
@@ -774,7 +807,7 @@ def get_workflow_state(case_id: str, source_store: Path, include_probes: bool = 
             'runs': runs,
         }
         if include_probes:
-            out['probes'] = _read_workspace_probes_from_db(db) if ws_exists else []
+            out['probes'] = _read_workspace_probes_from_db(db, source_store) if ws_exists else []
         return out
     finally:
         db.close()

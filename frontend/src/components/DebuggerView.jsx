@@ -339,11 +339,15 @@ export function DebuggerView({
   const handleAsk = async q => {
     const query = String(q ?? askInput).trim();
     if (!query || agent.busy) return;
+    const originCaseId = activeCase?.id || null;
     setGuidedStep(0);
     try {
       const res = await askQuestion(query);
+      if (res?.stale || res?.deferredToCase) return;
+      if (originCaseId && store.snapRef?.current?.cases?.[store.snapRef.current.ci]?.id !== originCaseId) return;
       setAskResult(res);
     } catch (err) {
+      if (originCaseId && store.snapRef?.current?.cases?.[store.snapRef.current.ci]?.id !== originCaseId) return;
       setAskResult({ question: query, answer: String(err?.message || err), error: true });
     }
   };

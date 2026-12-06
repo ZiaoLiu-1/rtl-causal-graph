@@ -106,7 +106,6 @@ shift || true
 
 case "$CMD" in
   serve|demo)
-    banner
     REPO_URL=""
     PORT="8000"
     SKIP_TEST="${RTL_GRAPH_SKIP_SELFTEST:-0}"
@@ -127,18 +126,24 @@ case "$CMD" in
     fi
 
     export RTL_SELFTEST_STATUS_FILE="$SELFTEST_STATUS_FILE"
+    mkdir -p "$(dirname "$SELFTEST_STATUS_FILE")"
     if [ "$SKIP_TEST" != "1" ]; then
-      write_status "running" "starting" "" ""
-      run_selftest_background &
+      if [ "${RTL_GRAPH_FORCE_SELFTEST_FAIL:-0}" = "1" ]; then
+        printf '{"state":"failed","current_step":null,"failed_step":"forced_check","error":"Simulated self-test failure (RTL_GRAPH_FORCE_SELFTEST_FAIL=1)","updated_at":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "${SELFTEST_STATUS_FILE}.tmp"
+        mv -f "${SELFTEST_STATUS_FILE}.tmp" "$SELFTEST_STATUS_FILE"
+      else
+        printf '{"state":"running","current_step":"starting","failed_step":null,"error":null,"updated_at":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "${SELFTEST_STATUS_FILE}.tmp"
+        mv -f "${SELFTEST_STATUS_FILE}.tmp" "$SELFTEST_STATUS_FILE"
+        run_selftest_background &
+      fi
     else
-      write_status "skipped" "" "" ""
+      printf '{"state":"skipped","current_step":null,"failed_step":null,"error":null,"updated_at":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "${SELFTEST_STATUS_FILE}.tmp"
+      mv -f "${SELFTEST_STATUS_FILE}.tmp" "$SELFTEST_STATUS_FILE"
     fi
 
-    echo "------------------------------------------------------------------------"
-    echo "  Interactive Workbench (m01 default) : http://localhost:${PORT}/"
-    echo "  Read-only Blind MCP (stdio)         : docker exec -i rtl-causal-graph rtl-graph mcp stores/picorv32-m06.rl"
-    echo "  Background self-test status         : http://localhost:${PORT}/api/status"
-    echo "------------------------------------------------------------------------"
+    echo "========================================================================"
+    echo "  RTL Causal Graph  |  http://localhost:${PORT}/  |  status: /api/status"
+    echo "========================================================================"
     exec python3 agent/server.py --host 0.0.0.0 --port "$PORT"
     ;;
   self-test|test)
