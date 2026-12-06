@@ -929,10 +929,19 @@ export function useRelateStore() {
   }, [getDbSnapshot, refreshGraphFromDb]);
 
   // M7.1: Rehydrate all previously persisted server workspace probes in canonical obs.n / event.n order.
-  const syncWorkspaceProbesFromServer = useCallback(async (caseId, { baseData = null, token = null } = {}) => {
+  // Strictly bound to (caseId, originSha, startToken) so a case switch during fetch NEVER mutates a foreign graph!
+  const syncWorkspaceProbesFromServer = useCallback(async (caseId, { baseData = null, token = null, expectedBaseSha = null } = {}) => {
+    const startToken = token ?? loadTokenRef.current;
     const curCase = snapRef.current.cases[snapRef.current.ci];
-    if (!caseId || !serverOnlineRef.current || !dbRef.current || curCase?.custom || curCase?.embedded) {
-      return { syncedCount: 0, workingData: baseData || snapRef.current.data, refreshed: null };
+    const originSha = String(expectedBaseSha || snapRef.current.exportSha256 || exportSha256Ref.current || '').toLowerCase();
+    const isStillTarget = () => (
+      loadTokenRef.current === startToken
+      && (snapRef.current.cases[snapRef.current.ci]?.id || '') === caseId
+      && (!originSha || (snapRef.current.exportSha256 || exportSha256Ref.current || '').toLowerCase() === originSha)
+      && dbRef.current != null
+    );
+    if (!caseId || !serverOnlineRef.current || !dbRef.current || curCase?.custom || curCase?.embedded || !isStillTarget()) {
+      return { syncedCount: 0, workingData: baseData || snapRef.current.data, refreshed: null, aborted: true };
     }
     let st;
     try {
@@ -942,20 +951,20 @@ export function useRelateStore() {
     } catch {
       return { syncedCount: 0, workingData: baseData || snapRef.current.data, refreshed: null };
     }
-    if (token != null && token !== loadTokenRef.current) {
-      return { syncedCount: 0, workingData: baseData || snapRef.current.data, refreshed: null };
-    }
     if (st?.workspace_exists) workspaceCasesRef.current.add(caseId);
+    if (!isStillTarget()) {
+      return { syncedCount: 0, workingData: baseData || snapRef.current.data, refreshed: null, aborted: true };
+    }
     const probes = Array.isArray(st?.probes) ? [...st.probes] : [];
     probes.sort((a, b) => (Number(a.min_obs_n ?? 1e9) - Number(b.min_obs_n ?? 1e9)));
 
     let workingData = baseData || snapRef.current.data;
     let lastRefreshed = null;
     let syncedCount = 0;
-    const activeBaseKey = baseRunKey(caseId, snapRef.current.exportSha256 || exportSha256Ref.current);
+    const activeBaseKey = baseRunKey(caseId, originSha || snapRef.current.exportSha256 || exportSha256Ref.current);
 
     for (const p of probes) {
-      if (token != null && token !== loadTokenRef.current) break;
+      if (!isStillTarget()) return { syncedCount, workingData, refreshed: lastRefreshed, aborted: true };
       const delta = p?.delta;
       const tname = p?.test || delta?.test;
       const runId = p?.run_id || delta?.run_id || `run-probe-${tname}`;
@@ -1853,9 +1862,12 @@ export function useRelateStore() {
       const firstDeltaObsN = Array.isArray(runRecord.delta?.obs) && runRecord.delta.obs.length ? Number(runRecord.delta.obs[0][0]) : null;
       const curMaxObsN = getDbSnapshot()?.maxObsN ?? -1;
       if (!_testOpts && serverOnlineRef.current && firstDeltaObsN != null && firstDeltaObsN > curMaxObsN + 1) {
-        await syncWorkspaceProbesFromServer(reqCaseId);
+        const syncToken = loadTokenRef.current;
+        const syncRes = await syncWorkspaceProbesFromServer(reqCaseId, { token: syncToken, expectedBaseSha: reqBaseSha });
         const stillTarget = (
-          snapRef.current.cases[snapRef.current.ci]?.id === reqCaseId
+          !syncRes?.aborted
+          && loadTokenRef.current === syncToken
+          && snapRef.current.cases[snapRef.current.ci]?.id === reqCaseId
           && (snapRef.current.exportSha256 || '').toLowerCase() === reqBaseSha.toLowerCase()
           && dbRef.current != null
           && snapRef.current.ready === true

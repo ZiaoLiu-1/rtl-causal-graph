@@ -218,6 +218,31 @@ class TestWorkspaceStore(unittest.TestCase):
         self.assertEqual(len(state['probes']), 1)
         self.assertEqual(state['probes'][0]['delta']['passing_line_increments'], [[10, 5], [12, 7]])
 
+        # Deduplicated retry of the legacy probe must also return recovered passing reads
+        retry = workspace_store.append_probe_to_workspace('picorv32-m01', self.src_m01, delta, {'asm': 'ebreak'})
+        self.assertTrue(retry['deduplicated'])
+        self.assertEqual(retry['delta']['passing_line_increments'], [[10, 5], [12, 7]])
+
+        # Two legacy probes without delta_json must still recover aggregate passing reads across lines
+        delta2 = dict(delta, test='legacy_probe_2', obs=[
+            [0, 'legacy_probe_2:trap:10', 'legacy_probe_2', 'r', 'trap', '0x0', 10, 11, 10, 100.0, '0x0', '0x0', False],
+            [1, 'legacy_probe_2:mem_addr:12', 'legacy_probe_2', 'r', 'mem_addr', '0x4', 12, 13, 12, 120.0, '0x10', '0x14', True],
+        ], wave={'cols': ['test', 'edge', 'rel_edge', 'time_ns'], 'rows': [['legacy_probe_2', 12, 12, 120.0]]},
+            passing_line_increments=[[10, 3], [15, 4]])
+        workspace_store.append_probe_to_workspace('picorv32-m01', self.src_m01, delta2, {'asm': 'ebreak'})
+        db = relate.connect(str(ws))
+        try:
+            list(db.execute("MATCH (r:Run {test: 'legacy_probe_2'}) REMOVE r.delta_json"))
+        finally:
+            db.close()
+        state2 = workspace_store.get_workflow_state('picorv32-m01', self.src_m01, include_probes=True)
+        self.assertEqual(len(state2['probes']), 2)
+        total_rec = {}
+        for p in state2['probes']:
+            for ln, inc in p['delta'].get('passing_line_increments') or []:
+                total_rec[ln] = total_rec.get(ln, 0) + inc
+        self.assertEqual(total_rec, {10: 8, 12: 7, 15: 4})
+
 
 if __name__ == '__main__':
     unittest.main()

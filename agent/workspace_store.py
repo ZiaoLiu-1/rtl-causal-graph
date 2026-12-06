@@ -289,7 +289,7 @@ def _read_workspace_probes_from_db(db, source_store: Path | None = None) -> list
             },
             'delta': delta_obj,
         })
-    if len(legacy_reconstructed) == 1 and source_store is not None:
+    if legacy_reconstructed and source_store is not None:
         legacy_reconstructed[0]['passing_line_increments'] = _compute_legacy_passing_increments(db, source_store, known_deltas)
     probes.sort(key=lambda p: (p['min_obs_n'], p['created_at'], p['run_id']))
     return probes
@@ -547,7 +547,9 @@ def append_probe_to_workspace(
                 except Exception:
                     canonical_delta = None
             if not isinstance(canonical_delta, dict) or not canonical_delta.get('obs'):
-                canonical_delta = _reconstruct_probe_delta_from_db(db, delta['test'], stored_runs[0] if stored_runs else None)
+                all_probes = _read_workspace_probes_from_db(db, source_store)
+                matched = next((p['delta'] for p in all_probes if p.get('test') == delta['test']), None)
+                canonical_delta = matched or _reconstruct_probe_delta_from_db(db, delta['test'], stored_runs[0] if stored_runs else None)
             first_f = _pick_earliest_fail(canonical_delta.get('obs') or [])
             counts = _workspace_counts(db)
             return {
