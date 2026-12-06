@@ -657,6 +657,278 @@ export function appendTestcaseToGraph(db, delta, log = () => {}, opts = {}) {
   };
 }
 
+// Mirror ONLY workflow labels (Revision, Bug, Verdict, Counterfactual, Fix, Run) and their workflow edges
+// from the server copy-on-write workspace into browser Relate WASM (E3.1, E3.2, E3.3, E4.1).
+// NEVER touches evidence labels (Obs, Event, Line, WaveSample, CaseMeta) or evidence relationships!
+export function syncWorkflowNodesToWasm(db, wsState) {
+  if (!db || !wsState) return;
+  const exec = timedExec(db);
+  for (const lbl of ['Run', 'Fix', 'Counterfactual', 'Verdict', 'Bug', 'Revision']) {
+    execParsed(exec, `MATCH (n:${lbl}) DETACH DELETE n`);
+  }
+
+  const revisions = Array.isArray(wsState.revisions) && wsState.revisions.length
+    ? wsState.revisions
+    : (wsState.default_revision ? [{
+        id: wsState.default_revision.id,
+        case_id: wsState.default_revision.case_id || wsState.case_id || '',
+        rtl_sha: wsState.default_revision.rtl_sha || '',
+        rtl_path: wsState.default_revision.rtl_path || '',
+        label: wsState.default_revision.label || '',
+        created_at: wsState.default_revision.created_at || '',
+      }] : []);
+
+  if (revisions.length) {
+    execParsed(exec, `
+      UNWIND $rows AS r
+      CREATE (:Revision {
+        id: r.id, case_id: r.case_id, rtl_sha: r.rtl_sha,
+        rtl_path: r.rtl_path, label: r.label, created_at: r.created_at
+      })
+    `, {
+      rows: revisions.map(r => ({
+        id: String(r.id || ''),
+        case_id: String(r.case_id || wsState.case_id || ''),
+        rtl_sha: String(r.rtl_sha || ''),
+        rtl_path: String(r.rtl_path || ''),
+        label: String(r.label || ''),
+        created_at: String(r.created_at || ''),
+      })),
+    });
+  }
+
+  const bugs = Array.isArray(wsState.bugs) ? wsState.bugs : [];
+  if (bugs.length) {
+    execParsed(exec, `
+      UNWIND $rows AS r
+      CREATE (:Bug {
+        id: r.id, title: r.title, status: r.status,
+        actor: r.actor, role: r.role, owner_role: r.owner_role,
+        cluster_id: r.cluster_id, cluster_label: r.cluster_label,
+        disposition: r.disposition, question: r.question, hypothesis: r.hypothesis,
+        oracle: r.oracle, sample_phase: r.sample_phase, replay_command: r.replay_command,
+        created_at: r.created_at
+      })
+    `, {
+      rows: bugs.map(b => ({
+        id: String(b.id || ''),
+        title: String(b.title || ''),
+        status: String(b.status || 'filed'),
+        actor: String(b.actor || ''),
+        role: String(b.role || ''),
+        owner_role: String(b.owner_role || 'RTL'),
+        cluster_id: String(b.cluster_id || ''),
+        cluster_label: String(b.cluster_label || b.cluster_id || ''),
+        disposition: String(b.disposition || 'needs_rtl_review'),
+        question: String(b.question || ''),
+        hypothesis: String(b.hypothesis || ''),
+        oracle: String(b.oracle || wsState.default_revision?.oracle || ''),
+        sample_phase: String(b.sample_phase || wsState.default_revision?.sample_phase || ''),
+        replay_command: String(b.replay_command || wsState.default_revision?.replay_command || ''),
+        created_at: String(b.created_at || ''),
+      })),
+    });
+    const revLinks = bugs.filter(b => b.revision_id).map(b => ({ bid: String(b.id), rid: String(b.revision_id) }));
+    if (revLinks.length) {
+      execParsed(exec, `
+        UNWIND $rows AS r
+        MATCH (b:Bug {id: r.bid}), (rev:Revision {id: r.rid})
+        CREATE (b)-[:ON_REVISION]->(rev)
+      `, { rows: revLinks });
+    }
+    const obsLinks = [];
+    const evLinks = [];
+    for (const b of bugs) {
+      for (const oid of b.obs_ids || []) {
+        if (oid) obsLinks.push({ bid: String(b.id), oid: String(oid) });
+      }
+      for (const en of b.event_ns || []) {
+        if (en != null) evLinks.push({ bid: String(b.id), en: Number(en) });
+      }
+    }
+    if (obsLinks.length) {
+      execParsed(exec, `
+        UNWIND $rows AS r
+        MATCH (b:Bug {id: r.bid}), (o:Obs {id: r.oid})
+        CREATE (b)-[:EVIDENCED_BY]->(o)
+      `, { rows: obsLinks });
+    }
+    if (evLinks.length) {
+      execParsed(exec, `
+        UNWIND $rows AS r
+        MATCH (b:Bug {id: r.bid}), (e:Event {n: r.en})
+        CREATE (b)-[:CITES_EVENT]->(e)
+      `, { rows: evLinks });
+    }
+  }
+
+  const cfs = Array.isArray(wsState.counterfactuals) ? wsState.counterfactuals : [];
+  if (cfs.length) {
+    execParsed(exec, `
+      UNWIND $rows AS r
+      CREATE (:Counterfactual {
+        id: r.id, signal: r.signal, edge: r.edge, line: r.line, time_ns: r.time_ns,
+        injected_value: r.injected_value, target_obs_id: r.target_obs_id,
+        target_recovered: r.target_recovered, remaining_mismatches: r.remaining_mismatches,
+        control_kind: r.control_kind, control_recovered: r.control_recovered,
+        status: r.status, summary: r.summary, created_at: r.created_at
+      })
+    `, {
+      rows: cfs.map(c => ({
+        id: String(c.id || ''),
+        signal: String(c.signal || ''),
+        edge: Number(c.edge || 0),
+        line: Number(c.line ?? -1),
+        time_ns: Number(c.time_ns || 0),
+        injected_value: String(c.injected_value || ''),
+        target_obs_id: String(c.target_obs_id || ''),
+        target_recovered: Boolean(c.target_recovered),
+        remaining_mismatches: Number(c.remaining_mismatches || 0),
+        control_kind: String(c.control_kind || ''),
+        control_recovered: Boolean(c.control_recovered),
+        status: String(c.status || 'recorded'),
+        summary: String(c.summary || ''),
+        created_at: String(c.created_at || ''),
+      })),
+    });
+    const evLinks = cfs.filter(c => c.event_n != null).map(c => ({ cid: String(c.id), en: Number(c.event_n) }));
+    if (evLinks.length) {
+      execParsed(exec, `
+        UNWIND $rows AS r
+        MATCH (cf:Counterfactual {id: r.cid}), (e:Event {n: r.en})
+        CREATE (cf)-[:TESTS]->(e)
+      `, { rows: evLinks });
+    }
+    const bugLinks = cfs.filter(c => c.bug_id).map(c => ({ cid: String(c.id), bid: String(c.bug_id) }));
+    if (bugLinks.length) {
+      execParsed(exec, `
+        UNWIND $rows AS r
+        MATCH (cf:Counterfactual {id: r.cid}), (b:Bug {id: r.bid})
+        CREATE (cf)-[:FOR_BUG]->(b)
+      `, { rows: bugLinks });
+    }
+  }
+
+  const verdicts = Array.isArray(wsState.verdicts) ? wsState.verdicts : [];
+  if (verdicts.length) {
+    execParsed(exec, `
+      UNWIND $rows AS r
+      CREATE (:Verdict {
+        id: r.id, kind: r.kind, actor: r.actor, role: r.role,
+        summary: r.summary, created_at: r.created_at
+      })
+    `, {
+      rows: verdicts.map(v => ({
+        id: String(v.id || ''),
+        kind: String(v.kind || ''),
+        actor: String(v.actor || ''),
+        role: String(v.role || ''),
+        summary: String(v.summary || ''),
+        created_at: String(v.created_at || ''),
+      })),
+    });
+    const onLinks = verdicts.filter(v => v.bug_id).map(v => ({ vid: String(v.id), bid: String(v.bug_id) }));
+    if (onLinks.length) {
+      execParsed(exec, `
+        UNWIND $rows AS r
+        MATCH (v:Verdict {id: r.vid}), (b:Bug {id: r.bid})
+        CREATE (v)-[:ON]->(b)
+      `, { rows: onLinks });
+    }
+    const supLinks = verdicts.filter(v => v.counterfactual_id).map(v => ({ vid: String(v.id), cid: String(v.counterfactual_id) }));
+    if (supLinks.length) {
+      execParsed(exec, `
+        UNWIND $rows AS r
+        MATCH (v:Verdict {id: r.vid}), (cf:Counterfactual {id: r.cid})
+        CREATE (v)-[:SUPPORTED_BY]->(cf)
+      `, { rows: supLinks });
+    }
+  }
+
+  const fixes = Array.isArray(wsState.fixes) ? wsState.fixes : [];
+  if (fixes.length) {
+    execParsed(exec, `
+      UNWIND $rows AS r
+      CREATE (:Fix {
+        id: r.id, summary: r.summary, patch_diff: r.patch_diff,
+        rtl_sha: r.rtl_sha, actor: r.actor, role: r.role, created_at: r.created_at
+      })
+    `, {
+      rows: fixes.map(fx => ({
+        id: String(fx.id || ''),
+        summary: String(fx.summary || ''),
+        patch_diff: String(fx.patch_diff || ''),
+        rtl_sha: String(fx.rtl_sha || ''),
+        actor: String(fx.actor || ''),
+        role: String(fx.role || ''),
+        created_at: String(fx.created_at || ''),
+      })),
+    });
+    const closeLinks = fixes.filter(fx => fx.bug_id).map(fx => ({ fid: String(fx.id), bid: String(fx.bug_id) }));
+    if (closeLinks.length) {
+      execParsed(exec, `
+        UNWIND $rows AS r
+        MATCH (fx:Fix {id: r.fid}), (b:Bug {id: r.bid})
+        CREATE (fx)-[:CLOSES]->(b)
+      `, { rows: closeLinks });
+    }
+  }
+
+  const runs = Array.isArray(wsState.runs) && wsState.runs.length
+    ? wsState.runs
+    : (wsState.default_archived_run ? [wsState.default_archived_run] : []);
+  if (runs.length) {
+    execParsed(exec, `
+      UNWIND $rows AS r
+      CREATE (:Run {
+        id: r.id, kind: r.kind, test: r.test,
+        total_obs: r.total_obs, fail_obs: r.fail_obs, pass_obs: r.pass_obs, passed: r.passed,
+        asm_sha256: r.asm_sha256, rtl_sha: r.rtl_sha,
+        actor: r.actor, role: r.role, created_at: r.created_at
+      })
+    `, {
+      rows: runs.map(rn => ({
+        id: String(rn.id || ''),
+        kind: String(rn.kind || 'regression'),
+        test: String(rn.test || ''),
+        total_obs: Number(rn.total_obs || 0),
+        fail_obs: Number(rn.fail_obs || 0),
+        pass_obs: Number(rn.pass_obs || 0),
+        passed: Boolean(rn.passed),
+        asm_sha256: String(rn.asm_sha256 || ''),
+        rtl_sha: String(rn.rtl_sha || ''),
+        actor: String(rn.actor || ''),
+        role: String(rn.role || ''),
+        created_at: String(rn.created_at || ''),
+      })),
+    });
+    const revLinks = runs.filter(rn => rn.revision_id).map(rn => ({ rid: String(rn.id), rev: String(rn.revision_id) }));
+    if (revLinks.length) {
+      execParsed(exec, `
+        UNWIND $rows AS r
+        MATCH (run:Run {id: r.rid}), (rev:Revision {id: r.rev})
+        CREATE (run)-[:ON_REVISION]->(rev)
+      `, { rows: revLinks });
+    }
+    const fxLinks = runs.filter(rn => rn.fix_id).map(rn => ({ rid: String(rn.id), fid: String(rn.fix_id) }));
+    if (fxLinks.length) {
+      execParsed(exec, `
+        UNWIND $rows AS r
+        MATCH (run:Run {id: r.rid}), (fx:Fix {id: r.fid})
+        CREATE (run)-[:REVERIFIES]->(fx)
+      `, { rows: fxLinks });
+    }
+    const bgLinks = runs.filter(rn => rn.bug_id).map(rn => ({ rid: String(rn.id), bid: String(rn.bug_id) }));
+    if (bgLinks.length) {
+      execParsed(exec, `
+        UNWIND $rows AS r
+        MATCH (run:Run {id: r.rid}), (b:Bug {id: r.bid})
+        CREATE (run)-[:GENERATED_BY]->(b)
+      `, { rows: bgLinks });
+    }
+  }
+}
+
 // Relationship endpoints are looked up by position in ordered node lists (Obs.n and Event.n run 0..N-1,
 // Line.no runs 1..N), several times faster than an index lookup per row.
 const OBS = 'MATCH (x:Obs) WITH x ORDER BY x.n WITH collect(x) AS A';
@@ -932,6 +1204,92 @@ ORDER BY fail_edge ASC LIMIT 12`,
       o.expected AS expected, o.actual AS actual, t.first_edge AS hit_edge, t.hop AS hop, t.sig AS sig,
       t.post_val AS val
     ORDER BY fail DESC, edge ASC LIMIT 60`,
+
+  // ---- Day-2 Workflow & DV-Safe Named Queries (E2.1, E3.2, E4.1, E4.4) ----
+  dvSuiteSummary: `MATCH (o:Obs)
+    WITH o.test AS program, count(o) AS checks,
+         sum(CASE WHEN o.fail THEN 1 ELSE 0 END) AS mismatches,
+         min(CASE WHEN o.fail THEN o.start_edge ELSE NULL END) AS first_edge
+    RETURN program, checks, mismatches, checks - mismatches AS matched, first_edge
+    ORDER BY mismatches DESC, first_edge ASC, program ASC`,
+
+  dvFailingObservations: `MATCH (o:Obs {fail: true})
+    RETURN o.n AS n, o.id AS id, o.test AS program, o.out AS output_pin,
+           o.start_edge AS edge, o.time_ns AS time_ns,
+           o.actual AS actual, o.expected AS expected, o.diff_mask AS diff_mask
+    ORDER BY o.start_edge ASC, o.n ASC`,
+
+  workflowRevision: `MATCH (r:Revision)
+    OPTIONAL MATCH (run:Run)-[:ON_REVISION]->(r)
+    RETURN r.id AS id, r.case_id AS case_id, r.rtl_sha AS rtl_sha,
+           r.label AS label, r.created_at AS created_at, count(DISTINCT run) AS run_count
+    ORDER BY created_at ASC, id ASC`,
+
+  workflowInbox: `MATCH (b:Bug)
+    OPTIONAL MATCH (b)-[:EVIDENCED_BY]->(o:Obs)
+    OPTIONAL MATCH (v:Verdict)-[:ON]->(b)
+    OPTIONAL MATCH (b)-[:ON_REVISION]->(rev:Revision)
+    RETURN b.id AS id, b.title AS title, b.status AS status,
+           b.actor AS actor, b.role AS role,
+           b.cluster_id AS cluster_id, b.cluster_label AS cluster_label,
+           b.question AS question, b.hypothesis AS hypothesis,
+           b.oracle AS oracle, b.sample_phase AS sample_phase,
+           b.replay_command AS replay_command, b.created_at AS created_at,
+           rev.rtl_sha AS rtl_sha,
+           count(DISTINCT o) AS obs_count,
+           collect(DISTINCT o.id) AS obs_ids,
+           min(o.start_edge) AS first_edge,
+           collect(DISTINCT v.kind) AS verdict_kinds
+    ORDER BY created_at DESC, id DESC`,
+
+  workflowStatusBoard: `MATCH (b:Bug)
+    OPTIONAL MATCH (b)-[:EVIDENCED_BY]->(o:Obs)
+    OPTIONAL MATCH (v:Verdict)-[:ON]->(b)
+    OPTIONAL MATCH (fx:Fix)-[:CLOSES]->(b)
+    OPTIONAL MATCH (run:Run)-[:REVERIFIES]->(fx)
+    RETURN b.id AS id, b.title AS title, b.status AS status,
+           b.cluster_id AS cluster_id, b.cluster_label AS cluster_label,
+           b.actor AS filed_by, b.role AS filed_role,
+           b.question AS question, b.created_at AS created_at,
+           count(DISTINCT o) AS obs_count,
+           collect(DISTINCT o.out) AS pins,
+           collect(DISTINCT v.kind) AS verdicts,
+           collect(DISTINCT v.actor) AS verdict_actors,
+           collect(DISTINCT v.role) AS verdict_roles,
+           collect(DISTINCT v.summary) AS verdict_summaries,
+           count(DISTINCT fx) AS fix_count,
+           count(DISTINCT run) AS verify_runs
+    ORDER BY created_at DESC, id DESC`,
+
+  workflowUpstreamReport: `MATCH (b:Bug)
+    OPTIONAL MATCH (b)-[:ON_REVISION]->(rev:Revision)
+    OPTIONAL MATCH (b)-[:EVIDENCED_BY]->(o:Obs)
+    OPTIONAL MATCH (v:Verdict)-[:ON]->(b)
+    OPTIONAL MATCH (cf:Counterfactual)-[:FOR_BUG]->(b)
+    OPTIONAL MATCH (fx:Fix)-[:CLOSES]->(b)
+    OPTIONAL MATCH (run:Run)-[:REVERIFIES]->(fx)
+    RETURN b.id AS bug_id, b.title AS title, b.status AS status,
+           b.actor AS filed_by, b.role AS filed_role,
+           b.oracle AS oracle, b.sample_phase AS sample_phase,
+           b.replay_command AS replay_command, b.created_at AS created_at,
+           rev.id AS revision_id, rev.rtl_sha AS rtl_sha,
+           count(DISTINCT o) AS evidenced_obs,
+           collect(DISTINCT o.test) AS failing_programs,
+           collect(DISTINCT o.out) AS failing_pins,
+           collect(DISTINCT v.kind) AS verdict_kinds,
+           collect(DISTINCT v.actor) AS verdict_actors,
+           collect(DISTINCT v.role) AS verdict_roles,
+           collect(DISTINCT v.summary) AS verdict_summaries,
+           collect(DISTINCT cf.status) AS cf_statuses,
+           collect(DISTINCT fx.rtl_sha) AS fix_rtl_shas,
+           collect(DISTINCT run.fail_obs) AS verify_fail_counts,
+           collect(DISTINCT run.total_obs) AS verify_total_counts
+    ORDER BY created_at DESC, bug_id DESC`,
+
+  workflowDuplicateByCluster: `MATCH (b:Bug)
+    WHERE b.cluster_id = $cluster_id AND b.status IN ['filed', 'confirmed', 'fixed_unverified']
+    RETURN b.id AS bug_id, b.title AS title, b.status AS status
+    ORDER BY b.id ASC`,
 };
 
 export const EXAMPLES = [

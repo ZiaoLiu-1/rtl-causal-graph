@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { initSync, RelateDb } from '../web/vendor/relate/relate.js';
 import {
-  loadCore, loadRest, appendTestcaseToGraph, makeRunner, Q,
+  loadCore, loadRest, appendTestcaseToGraph, syncWorkflowNodesToWasm, makeRunner, Q,
   detectCypherWriteClause, hasWriteStats, validateIdentifierList,
 } from '../web/js/graph.js';
 
@@ -441,6 +441,54 @@ for (const c of cases) {
     const added = updated.find(r => r.test === 't_smoke_pass');
     assert.ok(added && added.pass_obs === 1 && added.fail_obs === 0, 'appended passing testcase visible in Q.testcaseSummary');
     assert.throws(() => appendTestcaseToGraph(db, synthetic), /already exists/);
+
+    // Day-2 E3.2 & E3.3: Workflow mirror + DV-safe Cypher queries must never mutate evidence counts
+    const preEvCounts = Object.fromEntries(run('preEvCounts', Q.schemaCounts).map(r => [r.kind, r.total]));
+    const wfFirstObs = failures[0];
+    syncWorkflowNodesToWasm(db, {
+      revisions: [{ id: 'rev-m01-test', case_id: 'picorv32-m01', rtl_sha: 'a'.repeat(64), label: 'picorv32-m01 DUT revision', created_at: '2026-12-07T00:00:00Z' }],
+      runs: [{ id: 'run-archived-m01', kind: 'archived_suite', test: 'archived_suite', total_obs: 886, fail_obs: 37, pass_obs: 849, passed: false, actor: 'dv_regression', role: 'DV', revision_id: 'rev-m01-test', created_at: '2026-12-07T00:00:00Z' }],
+      bugs: [{
+        id: 'BUG-1', title: 'Branch trap mismatch', status: 'confirmed',
+        actor: 'dv_alice', role: 'DV', cluster_id: 'cluster-A', cluster_label: 'Shared upstream cause site A',
+        question: 'Why does trap assert?', hypothesis: 'Clustered mismatch',
+        oracle: 'Differential golden RTL', sample_phase: 'pre-posedge',
+        replay_command: 'yosys -s examples/picorv32/cases/m01/run.ys',
+        revision_id: 'rev-m01-test', obs_ids: [wfFirstObs.id], created_at: '2026-12-07T00:01:00Z',
+      }],
+      verdicts: [{
+        id: 'V-1', bug_id: 'BUG-1', kind: 'confirmed_rtl_bug', actor: 'rtl_bob', role: 'RTL',
+        summary: 'Confirmed branch decode write', created_at: '2026-12-07T00:02:00Z',
+      }],
+      counterfactuals: [],
+      fixes: [],
+    });
+    const postEvCounts = Object.fromEntries(run('postEvCounts', Q.schemaCounts).map(r => [r.kind, r.total]));
+    assert.deepEqual(postEvCounts, preEvCounts, 'E3.3: syncWorkflowNodesToWasm must never alter evidence labels or edges');
+    const dvSuite = run('DV: Suite pass/fail summary', Q.dvSuiteSummary);
+    assert.ok(dvSuite.length >= 7, 'Q.dvSuiteSummary must return program rows');
+    const dvFails = run('DV: Failing pin observations', Q.dvFailingObservations);
+    assert.equal(dvFails.length, exp.failObs, 'Q.dvFailingObservations must match failing obs count');
+    const revs = run('Workflow: DUT Revision & Runs', Q.workflowRevision);
+    assert.equal(revs.length, 1);
+    assert.equal(revs[0].run_count, 1);
+    const inbox = run('Workflow: RTL Bug Inbox', Q.workflowInbox);
+    assert.equal(inbox.length, 1);
+    assert.equal(inbox[0].id, 'BUG-1');
+    assert.equal(inbox[0].actor, 'dv_alice');
+    assert.equal(inbox[0].obs_count, 1);
+    const board = run('Workflow: Bug & Verdict Status Board', Q.workflowStatusBoard);
+    assert.equal(board.length, 1);
+    assert.equal(board[0].status, 'confirmed');
+    assert.deepEqual(board[0].verdict_actors, ['rtl_bob']);
+    assert.deepEqual(board[0].verdict_roles, ['RTL']);
+    const report = run('Workflow: Upstream Evidence Report', Q.workflowUpstreamReport);
+    assert.equal(report.length, 1);
+    assert.equal(report[0].bug_id, 'BUG-1');
+    const dups = run('Workflow: Duplicate Bug Check', Q.workflowDuplicateByCluster, { cluster_id: 'cluster-A' });
+    assert.equal(dups.length, 1);
+    assert.equal(dups[0].bug_id, 'BUG-1');
+    console.log('PASS E3.2 & E3.3: WASM workflow mirror and DV/Workflow Cypher views verified without mutating evidence');
   }
 
   const neutral = JSON.stringify(data);

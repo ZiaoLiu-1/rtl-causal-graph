@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Compass, Database, FileCode2, FileJson, GitBranch, Layers, Moon, Sun, Terminal } from 'lucide-react';
+import { ArrowLeftRight, Compass, Database, FileCode2, FileJson, GitBranch, Layers, Moon, Sun, Terminal } from 'lucide-react';
 import { fmt } from '../engine/runtime.js';
 
 const SPRING_SNAPPY = { type: 'spring', stiffness: 420, damping: 36, mass: 0.85 };
@@ -12,6 +12,9 @@ const VIEWS = [
 ];
 
 export function Header({
+  deskMode = 'classic',
+  onSwitchDesk,
+  dvQueryCount = 0,
   view,
   onSetView,
   cases,
@@ -37,6 +40,107 @@ export function Header({
   useEffect(() => {
     if (queryBump > 0) setBumpKey(k => k + 1);
   }, [queryBump]);
+
+  if (deskMode === 'role' || deskMode === 'dv' || deskMode === 'rtl') {
+    const isDv = deskMode === 'dv';
+    const isRtl = deskMode === 'rtl';
+    const badgeCount = isDv ? dvQueryCount : totalQueries;
+
+    return (
+      <header className="bar bar-desk" data-desk-mode={deskMode}>
+        <button
+          type="button"
+          className="brand brand-home-btn"
+          onClick={() => onBackHome?.()}
+          title={onBackHome ? 'Return to Hero landing page' : undefined}
+        >
+          <span className="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 26 16" width="22" height="14">
+              <path d="M1 12H6V4H13V12H19V4H25" fill="none" stroke="currentColor" strokeOpacity="0.4" strokeWidth="1.5" />
+              <path d="M13 12C15 8.5 16.5 6 19 4" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+              <circle cx="19" cy="4" r="2.2" fill="currentColor" />
+            </svg>
+          </span>
+          <span className="brand-names">
+            <span className="brand-name">RTL Causal Graph</span>
+            <span className="brand-design">{activeCase?.design || 'PicoRV32'}</span>
+          </span>
+        </button>
+
+        {cases.length > 0 && (
+          <div className="desk-case-picker">
+            <select
+              id="desk-case-select"
+              className="desk-header-select"
+              aria-label="Active design case"
+              value={ci >= 0 ? ci : 0}
+              disabled={!ready}
+              onChange={e => onSelectCase(Number(e.target.value))}
+            >
+              {cases.map((c, idx) => (
+                <option key={c.uiKey || c.id || idx} value={idx} data-case-id={c.id}>
+                  {c.name} ({c.id})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        <div className="bar-tools">
+          {(isDv || isRtl) && (
+            <button
+              type="button"
+              id="switch-desk-btn"
+              className="btn sm"
+              disabled={!ready}
+              onClick={() => onSwitchDesk?.(isDv ? 'rtl' : 'dv')}
+            >
+              <ArrowLeftRight size={13} strokeWidth={1.75} aria-hidden="true" />
+              <span>{isDv ? 'RTL Desk' : 'DV Desk'}</span>
+            </button>
+          )}
+
+          {(isDv || isRtl) && (
+            <button
+              type="button"
+              id="open-queries"
+              className="btn sm"
+              disabled={!ready}
+              aria-expanded={queriesOpen}
+              aria-controls="queries"
+              onClick={onToggleQueries}
+              title={isDv ? 'Inspect DV-scoped Relate Cypher evidence queries' : 'Inspect live Relate Cypher queries and RTL tools'}
+            >
+              <Database size={13} strokeWidth={1.75} aria-hidden="true" />
+              <span>{isDv ? 'Evidence' : 'Evidence & Tools'}</span>
+              <motion.span
+                key={bumpKey}
+                id="query-count"
+                className="count-badge"
+                initial={{ scale: 1 }}
+                animate={bumpKey > 0 ? { scale: [1, 1.14, 1] } : { scale: 1 }}
+                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              >
+                {fmt(badgeCount)}
+              </motion.span>
+            </button>
+          )}
+
+          <span
+            className="engine-pill"
+            id="engine"
+            data-ready={ready ? '1' : undefined}
+            title={ready
+              ? `Relate WASM in-tab (${(buildMs / 1000).toFixed(1)} s)`
+              : 'Initializing Relate WASM'}
+          >
+            <span className="engine-dot" aria-hidden="true" />
+            <span>{ready ? <><span className="engine-prefix">Relate </span>WASM</> : 'Loading…'}</span>
+          </span>
+        </div>
+      </header>
+    );
+  }
 
   return (
     <header className="bar">

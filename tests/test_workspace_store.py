@@ -105,7 +105,21 @@ class TestWorkspaceStore(unittest.TestCase):
         })
         self.assertEqual(fx_bad['bug_status'], 'fixed_unverified')
 
-        # Positive fix: 0 failures verifies Bug
+        # Client-supplied verified claim (server_verified=False) MUST stay fixed_unverified!
+        fx_spoof = workspace_store.create_fix_and_run('picorv32-m01', self.src_m01, {
+            'bug_id': 'BUG-1',
+            'summary': 'Unverified client claim',
+            'patch_diff': '- bad\n+ good',
+            'rtl_sha': '2' * 64,
+            'actor': 'rtl_bob',
+            'role': 'RTL',
+            'total_obs': 886,
+            'fail_obs': 0,
+            'passed': True,
+        }, server_verified=False)
+        self.assertEqual(fx_spoof['bug_status'], 'fixed_unverified')
+
+        # Positive fix via internal server regression engine (server_verified=True): 0 failures verifies Bug
         fx_ok = workspace_store.create_fix_and_run('picorv32-m01', self.src_m01, {
             'bug_id': 'BUG-1',
             'summary': 'Fix L1042 BLT decode',
@@ -116,7 +130,7 @@ class TestWorkspaceStore(unittest.TestCase):
             'total_obs': 886,
             'fail_obs': 0,
             'passed': True,
-        })
+        }, server_verified=True)
         self.assertEqual(fx_ok['bug_status'], 'verified')
 
         # Verify evidence digest and shipped store are 100% immutable!
@@ -126,7 +140,8 @@ class TestWorkspaceStore(unittest.TestCase):
         self.assertEqual(len(post['bugs']), 2)
         self.assertEqual(len(post['verdicts']), 1)
         self.assertEqual(len(post['counterfactuals']), 1)
-        self.assertEqual(len(post['fixes']), 2)
+        self.assertEqual(len(post['fixes']), 3)
+        self.assertTrue(any(r['kind'] == 'archived_suite' and r['revision_id'] for r in post['runs']))
         self.assertEqual(_sha256(self.src_m01), self.src_sha_before)
 
     def test_probe_append_rejects_crafted_wave_column(self):
@@ -242,6 +257,26 @@ class TestWorkspaceStore(unittest.TestCase):
             for ln, inc in p['delta'].get('passing_line_increments') or []:
                 total_rec[ln] = total_rec.get(ln, 0) + inc
         self.assertEqual(total_rec, {10: 8, 12: 7, 15: 4})
+
+    def test_dv_clusters_are_rtl_free_and_seed_demo_bug_links_cluster(self):
+        import json as _json
+        import re as _re
+        st = workspace_store.get_workflow_state('picorv32-m01', self.src_m01)
+        self.assertFalse(st['workspace_exists'])
+        clusters = st['dv_clusters']
+        self.assertGreaterEqual(len(clusters), 1)
+        blob = _json.dumps(clusters)
+        self.assertIsNone(_re.search(r'\bL\d{2,4}\b', blob))
+        for sig in ('pc', 'rdata', 'state', 'instr_blt', 'reg_out', 'cpu_state'):
+            self.assertIsNone(_re.search(rf'\b{sig}\b', blob, _re.I), f'Leaked internal signal {sig} in dv_clusters')
+
+        seeded = workspace_store.seed_demo_bug('picorv32-m01', self.src_m01)
+        self.assertTrue(seeded['ok'])
+        bug = seeded['bug']
+        self.assertEqual(bug['role'], 'DV')
+        self.assertEqual(set(bug['obs_ids']), set(clusters[0]['obs_ids']))
+        dups = workspace_store.find_duplicate_bugs('picorv32-m01', self.src_m01, [clusters[0]['obs_ids'][0]])
+        self.assertTrue(any(d['bug_id'] == bug['id'] for d in dups))
 
 
 if __name__ == '__main__':

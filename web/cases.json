@@ -17,7 +17,7 @@
     "test_descriptions": {
       "p01_alu": "Register-register ALU ops (ADD, SUB, AND, OR, XOR)",
       "p02_immediate": "Immediate arithmetic & sign-extension (ADDI, SLTI)",
-      "p03_branches": "Conditional branches (BEQ, BNE, BLT, BGE) with PC-relative offsets",
+      "p03_branches": "Conditional branches (BEQ, BNE, BLT, BGE) with relative branch offsets",
       "p04_memory": "Word/byte load & store memory bus transactions (LW, SW)",
       "p05_jump": "Unconditional jump & link control transfer (JAL, JALR)",
       "p06_shift": "Logical & arithmetic bit shifts (SLLI, SRLI, SRAI)",
@@ -42,7 +42,7 @@
     "test_descriptions": {
       "p01_alu": "Register-register ALU ops (ADD, SUB, AND, OR, XOR)",
       "p02_immediate": "Immediate arithmetic & sign-extension (ADDI, SLTI)",
-      "p03_branches": "Conditional branches (BEQ, BNE, BLT, BGE) with PC-relative offsets",
+      "p03_branches": "Conditional branches (BEQ, BNE, BLT, BGE) with relative branch offsets",
       "p04_memory": "Word/byte load & store memory bus transactions (LW, SW)",
       "p05_jump": "Unconditional jump & link control transfer (JAL, JALR)",
       "p06_shift": "Logical & arithmetic bit shifts (SLLI, SRLI, SRAI)",
@@ -67,7 +67,7 @@
     "test_descriptions": {
       "p01_alu": "Register-register ALU ops (ADD, SUB, AND, OR, XOR)",
       "p02_immediate": "Immediate arithmetic & sign-extension (ADDI, SLTI)",
-      "p03_branches": "Conditional branches (BEQ, BNE, BLT, BGE) with PC-relative offsets",
+      "p03_branches": "Conditional branches (BEQ, BNE, BLT, BGE) with relative branch offsets",
       "p04_memory": "Word/byte load & store memory bus transactions (LW, SW)",
       "p05_jump": "Unconditional jump & link control transfer (JAL, JALR)",
       "p06_shift": "Logical & arithmetic bit shifts (SLLI, SRLI, SRAI)",

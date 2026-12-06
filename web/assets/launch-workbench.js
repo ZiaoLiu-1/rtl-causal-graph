@@ -49,21 +49,34 @@ function ensureWorkbenchStyle() {
 }
 
 function normalizeTargetView(target) {
+  if (target === 'role') return 'role';
+  if (target === 'dv') return 'dv';
+  if (target === 'rtl-desk') return 'rtl-desk';
   if (target === 'tour') return 'overview';
   if (target === 'triage') return 'overview';
   if (['overview', 'rtl', 'graph', 'debug'].includes(target)) return target;
-  return 'overview';
+  return 'role';
 }
 
 function hasWorkspaceDeepLink(params) {
   return (
     params.get('app') === '1'
+    || params.has('role')
     || params.has('view')
     || params.has('obs')
     || params.has('obsId')
     || params.has('handoff')
     || params.has('case')
   );
+}
+
+function resolveDeepLinkTarget(params) {
+  if (params.get('role') === 'dv') return 'dv';
+  if (params.get('role') === 'rtl') return 'rtl-desk';
+  if (params.get('tour') === '1') return 'tour';
+  if (params.has('view')) return params.get('view');
+  if (params.has('obs') || params.has('obsId') || params.has('handoff') || params.has('sha')) return 'debug';
+  return 'role';
 }
 
 function returnToLanding({ push = true } = {}) {
@@ -83,13 +96,13 @@ function returnToLanding({ push = true } = {}) {
   if (rootEl) rootEl.style.display = 'none';
   if (push) {
     const url = new URL(window.location.href);
-    ['app', 'view', 'tour', 'case', 'obs', 'obsId', 'sha', 'focus', 'path', 'ruled', 'win', 'mode', 'ctx', 'handoff', 'line'].forEach(k => url.searchParams.delete(k));
+    ['app', 'role', 'step', 'cluster', 'bug', 'view', 'tour', 'case', 'obs', 'obsId', 'sha', 'focus', 'path', 'ruled', 'win', 'mode', 'ctx', 'handoff', 'line'].forEach(k => url.searchParams.delete(k));
     history.pushState({ surface: 'landing' }, '', url.pathname + url.search);
   }
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
 
-async function openWorkbench(target = 'overview', { push = true } = {}) {
+async function openWorkbench(target = 'role', { push = true } = {}) {
   const startTour = target === 'tour';
   const initialView = normalizeTargetView(target);
 
@@ -137,13 +150,26 @@ async function openWorkbench(target = 'overview', { push = true } = {}) {
     });
     mounted = true;
   } else if (typeof wbModule.navigateWorkbench === 'function') {
-    wbModule.navigateWorkbench({ view: initialView, startTour });
+    if (initialView === 'dv') wbModule.navigateWorkbench({ role: 'dv', startTour });
+    else if (initialView === 'rtl-desk') wbModule.navigateWorkbench({ role: 'rtl', startTour });
+    else wbModule.navigateWorkbench({ view: initialView, startTour });
   }
 
   if (push) {
     const url = new URL(window.location.href);
     url.searchParams.set('app', '1');
-    url.searchParams.set('view', initialView);
+    if (initialView === 'role') {
+      ['view', 'role', 'step', 'cluster', 'bug'].forEach(k => url.searchParams.delete(k));
+    } else if (initialView === 'dv') {
+      url.searchParams.set('role', 'dv');
+      url.searchParams.delete('view');
+    } else if (initialView === 'rtl-desk') {
+      url.searchParams.set('role', 'rtl');
+      url.searchParams.delete('view');
+    } else {
+      url.searchParams.set('view', initialView);
+      url.searchParams.delete('role');
+    }
     if (startTour) url.searchParams.set('tour', '1');
     else url.searchParams.delete('tour');
     history.pushState({ surface: 'workspace', target }, '', url.pathname + url.search);
@@ -157,7 +183,7 @@ document.addEventListener('click', e => {
   if (!trigger) return;
   if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
   e.preventDefault();
-  const target = trigger.getAttribute('data-launch') || 'overview';
+  const target = trigger.getAttribute('data-launch') || 'role';
   openWorkbench(target, { push: true });
 });
 
@@ -165,18 +191,16 @@ document.addEventListener('click', e => {
 window.addEventListener('popstate', () => {
   const params = new URLSearchParams(window.location.search);
   if (hasWorkspaceDeepLink(params)) {
-    const target = params.get('tour') === '1' ? 'tour' : (params.get('view') || 'overview');
-    openWorkbench(target, { push: false });
+    openWorkbench(resolveDeepLinkTarget(params), { push: false });
   } else if (document.documentElement.dataset.surface === 'workspace') {
     returnToLanding({ push: false });
   }
 });
 
-// Support direct deep links like /?app=1, /?view=debug, /?case=picorv32-m01&obs=...
+// Support direct deep links like /?app=1, /?role=dv, /?view=debug, /?case=picorv32-m01&obs=...
 const initParams = new URLSearchParams(window.location.search);
 if (hasWorkspaceDeepLink(initParams)) {
-  const target = initParams.get('tour') === '1' ? 'tour' : (initParams.get('view') || 'overview');
-  openWorkbench(target, { push: false });
+  openWorkbench(resolveDeepLinkTarget(initParams), { push: false });
 }
 
 window.__rtlLaunchWorkbench = openWorkbench;

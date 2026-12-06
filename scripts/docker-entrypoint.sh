@@ -69,15 +69,19 @@ run_selftest_background() {
     return 0
   fi
 
+  # Delay & nice background self-tests so initial browser load gets uncontended CPU (Claude Day-1 guardrail #5).
+  write_status "running" "queued (starts after UI ready)" "" ""
+  sleep "${RTL_GRAPH_SELFTEST_DELAY:-12}"
+
   write_status "running" "1/3 Relate WASM queries" "" ""
-  if ! node tests/test_web_queries.mjs >> "$SELFTEST_LOG_FILE" 2>&1; then
+  if ! nice -n 19 node tests/test_web_queries.mjs >> "$SELFTEST_LOG_FILE" 2>&1; then
     ERR="$(tail -n 3 "$SELFTEST_LOG_FILE" | tr '\n' ' ' | cut -c1-240)"
     write_status "failed" "" "test_web_queries.mjs" "$ERR"
     return 0
   fi
 
   write_status "running" "2/3 Python unit tests" "" ""
-  if ! python3 -m unittest discover -s tests -v >> "$SELFTEST_LOG_FILE" 2>&1; then
+  if ! nice -n 19 python3 -m unittest discover -s tests -v >> "$SELFTEST_LOG_FILE" 2>&1; then
     ERR="$(tail -n 3 "$SELFTEST_LOG_FILE" | tr '\n' ' ' | cut -c1-240)"
     write_status "failed" "" "python unittest" "$ERR"
     return 0
@@ -85,13 +89,13 @@ run_selftest_background() {
 
   write_status "running" "3/3 Witness & counterfactual gate" "" ""
   if [ -f tests/witness_gate.py ]; then
-    if ! python3 tests/witness_gate.py quick >> "$SELFTEST_LOG_FILE" 2>&1; then
+    if ! nice -n 19 python3 tests/witness_gate.py quick >> "$SELFTEST_LOG_FILE" 2>&1; then
       ERR="$(tail -n 3 "$SELFTEST_LOG_FILE" | tr '\n' ' ' | cut -c1-240)"
       write_status "failed" "" "witness_gate.py quick" "$ERR"
       return 0
     fi
   else
-    if ! python3 pipeline/mcp_blind.py stores/picorv32-m06.rl --check-only >> "$SELFTEST_LOG_FILE" 2>&1; then
+    if ! nice -n 19 python3 pipeline/mcp_blind.py stores/picorv32-m06.rl --check-only >> "$SELFTEST_LOG_FILE" 2>&1; then
       ERR="$(tail -n 3 "$SELFTEST_LOG_FILE" | tr '\n' ' ' | cut -c1-240)"
       write_status "failed" "" "mcp_blind.py" "$ERR"
       return 0

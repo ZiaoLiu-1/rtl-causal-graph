@@ -16,7 +16,7 @@
 <script>
 (function () {
   var p = new URLSearchParams(location.search);
-  var isWs = p.get('app') === '1' || p.has('view') || p.has('obs') || p.has('obsId') || p.has('handoff') || p.has('case');
+  var isWs = p.get('app') === '1' || p.has('role') || p.has('view') || p.has('obs') || p.has('obsId') || p.has('handoff') || p.has('case');
   var landingLoaded = false;
 
   window.__rtlEnsureLandingAssets = function () {
@@ -381,7 +381,7 @@
       <div class="nav__item"><a class="nav__link" href="#cli">Docker</a></div>
     </nav>
     <div class="nav__actions">
-      <a class="btn btn--primary" href="#workspace" data-launch="triage">Open Triage</a>
+      <a class="btn btn--primary" href="#workspace" data-launch="role">Open Workbench</a>
     </div>
     <button class="nav__toggle" type="button" aria-expanded="false" aria-label="Menu">
       <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 13h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
@@ -397,7 +397,7 @@
         <h1 id="hero-h">RTL causal debugger for Verilog silicon</h1>
         <p class="hero__lead">Triage failing testbenches in browser Relate WASM, trace cross-cycle register writes, and hand off verifiable evidence to RTL owners.</p>
         <div class="btn-row">
-          <a class="btn btn--primary" href="#workspace" data-launch="triage">Open Triage<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+          <a class="btn btn--primary" href="#workspace" data-launch="role">Open Workbench<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
           <a class="btn btn--secondary" href="#workspace" data-launch="rtl">Browse RTL</a>
         </div>
         <p class="hero__proof">Blind-safe on load: 3 PicoRV32 suites shipped, zero reference diffs or receipts fetched until opt-in.</p>

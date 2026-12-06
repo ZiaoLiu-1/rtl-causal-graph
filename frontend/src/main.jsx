@@ -6,7 +6,7 @@ import { App } from './App.jsx';
 let rootInstance = null;
 let navigatorFn = null;
 
-export function mountWorkbench(container, { initialView = 'overview', startTour = false, onBackHome = null } = {}) {
+export function mountWorkbench(container, { initialView = 'role', startTour = false, onBackHome = null } = {}) {
   if (!container) return;
   if (!rootInstance) {
     rootInstance = createRoot(container);

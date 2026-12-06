@@ -4,6 +4,9 @@ import { useRelateStore } from './engine/useRelateStore.js';
 import { classifyEventDelta, fmt, isValidFullSha256, normalizeAsm, resolveAsset, sha256Hex, sha256HexSync } from './engine/runtime.js';
 import { b64urlDecode, computeNamedQueryDigest, evidenceScopeKey, HANDOFF_SCHEMA_VERSION } from './engine/handoff.js';
 import { Header } from './components/Header.jsx';
+import { RolePicker } from './components/RolePicker.jsx';
+import { DvDesk, DV_STEPS } from './components/DvDesk.jsx';
+import { RtlDesk, RTL_STEPS } from './components/RtlDesk.jsx';
 import { TriageView } from './components/TriageView.jsx';
 import { RtlSourceView } from './components/RtlSourceView.jsx';
 import { GraphHost } from './components/GraphHost.jsx';
@@ -15,6 +18,45 @@ import { SpotlightTour } from './components/SpotlightTour.jsx';
 
 const VIEW_TRANSITION = { duration: 0.16, ease: [0.22, 1, 0.36, 1] };
 const HANDOFF_ONLY_PARAMS = ['handoff', 'sha', 'path', 'focus', 'judgments', 'note', 'mode', 'ctx'];
+const DV_STEP_IDS = new Set(DV_STEPS.map(s => s.id));
+const RTL_STEP_IDS = new Set(RTL_STEPS.map(s => s.id));
+
+function initialDeskFromUrl(initialView) {
+  const params = new URLSearchParams(location.search);
+  const role = params.get('role');
+  if (role === 'dv' || role === 'rtl') return role;
+  if (initialView === 'dv') return 'dv';
+  if (initialView === 'rtl-desk') return 'rtl';
+  if (
+    params.has('view')
+    || params.has('obs')
+    || params.has('obsId')
+    || params.has('handoff')
+    || params.has('sha')
+    || params.get('tour') === '1'
+    || params.get('tour') === 'coach'
+    || ['overview', 'debug', 'rtl', 'graph'].includes(initialView)
+  ) {
+    return 'classic';
+  }
+  return 'role';
+}
+
+function initialStepFromUrl(roleKind) {
+  const params = new URLSearchParams(location.search);
+  const raw = params.get('step');
+  if (roleKind === 'dv') return DV_STEP_IDS.has(raw) ? raw : 'run';
+  return RTL_STEP_IDS.has(raw) ? raw : 'inbox';
+}
+
+function readStoredActor(key, fallback) {
+  try {
+    const v = localStorage.getItem(key);
+    return v && v.trim() ? v.trim() : fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 function initialViewFromUrl() {
   const params = new URLSearchParams(location.search);
@@ -118,7 +160,14 @@ function buildVerifiedJudgmentRecord(j, obsN, hit) {
 
 export function App({ initialView = null, startTour = false, onBackHome = null, registerNavigator = null } = {}) {
   const store = useRelateStore();
-  const [view, setViewState] = useState(() => initialView || initialViewFromUrl());
+  const [desk, setDesk] = useState(() => initialDeskFromUrl(initialView));
+  const [dvStep, setDvStep] = useState(() => initialStepFromUrl('dv'));
+  const [rtlStep, setRtlStep] = useState(() => initialStepFromUrl('rtl'));
+  const [selectedClusterId, setSelectedClusterId] = useState(() => new URLSearchParams(location.search).get('cluster') || '');
+  const [selectedBugId, setSelectedBugId] = useState(() => new URLSearchParams(location.search).get('bug') || '');
+  const [dvActor, setDvActorState] = useState(() => readStoredActor('rtl-actor-dv', 'dv_engineer'));
+  const [rtlActor, setRtlActorState] = useState(() => readStoredActor('rtl-actor-rtl', 'rtl_designer'));
+  const [view, setViewState] = useState(() => (['overview', 'debug', 'rtl', 'graph'].includes(initialView) ? initialView : initialViewFromUrl()));
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
   const [queriesOpen, setQueriesOpen] = useState(false);
   const [highlightQueryIdx, setHighlightQueryIdx] = useState(null);
@@ -136,9 +185,48 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
   const urlHydratedRef = useRef(false);
   const hydratedHandoffRef = useRef({ active: false, caseId: null, obsId: null });
 
+  const setDvActor = useCallback(val => {
+    setDvActorState(val);
+    try { localStorage.setItem('rtl-actor-dv', val); } catch {}
+  }, []);
+
+  const setRtlActor = useCallback(val => {
+    setRtlActorState(val);
+    try { localStorage.setItem('rtl-actor-rtl', val); } catch {}
+  }, []);
+
   const setView = useCallback(next => {
+    setDesk('classic');
     setViewState(next === 'triage' ? 'overview' : next);
   }, []);
+
+  const handleSelectRole = useCallback(nextRole => {
+    setQueriesOpen(false);
+    if (nextRole === 'dv') {
+      setDesk('dv');
+      setDvStep('run');
+    } else if (nextRole === 'rtl') {
+      setDesk('rtl');
+      setRtlStep('inbox');
+      store.refreshWorkflowState({ force: true });
+    } else {
+      setDesk('role');
+    }
+  }, [store]);
+
+  const handleSwitchDesk = useCallback(nextRole => {
+    setQueriesOpen(false);
+    if (nextRole === 'dv') {
+      setDesk('dv');
+      store.refreshWorkflowState({ force: true });
+    } else if (nextRole === 'rtl') {
+      setDesk('rtl');
+      setRtlStep('inbox');
+      store.refreshWorkflowState({ force: true });
+    } else {
+      setDesk('role');
+    }
+  }, [store]);
 
   const closeTestModal = useCallback(() => setTestModalOpen(false), []);
   const closeHandoffModal = useCallback(() => setHandoffModal(prev => ({ ...prev, open: false })), []);
@@ -148,14 +236,24 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
   // Expose live imperative navigation for zero-reload switches from the Hero Landing Page
   useEffect(() => {
     if (typeof registerNavigator !== 'function') return;
-    registerNavigator(({ view: nextView, startTour: nextTour } = {}) => {
-      if (nextView) setViewState(nextView === 'triage' ? 'overview' : nextView);
+    registerNavigator(({ view: nextView, role: nextRole, startTour: nextTour } = {}) => {
+      setQueriesOpen(false);
+      if (nextRole === 'dv' || nextRole === 'rtl') {
+        setDesk(nextRole);
+        if (nextRole === 'rtl') store.refreshWorkflowState({ force: true });
+      } else if (nextView === 'role') {
+        setDesk('role');
+      } else if (nextView) {
+        setDesk('classic');
+        setViewState(nextView === 'triage' ? 'overview' : nextView);
+      }
       if (nextTour) {
+        setDesk('classic');
         if (store.ready) setTourOpen(true);
         else setPendingTourOpen(true);
       }
     });
-  }, [registerNavigator, store.ready]);
+  }, [registerNavigator, store.ready, store]);
 
   // One-shot strict URL handoff hydration once initial store is ready.
   // M5.1: Only treat a URL as a handoff when it carries an explicit handoff marker (handoff=1 or sha/path/judgments/note).
@@ -361,19 +459,56 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
     }
     p.set('app', '1');
     p.set('case', curCaseId);
-    if (view !== 'overview') p.set('view', view);
-    else p.delete('view');
 
-    if (view === 'debug' && curObs && !store.handoffError) {
-      p.set('obsId', curObs.id);
-      if (store.waveWindow) p.set('win', `${store.waveWindow.start}:${store.waveWindow.end}`);
-      else p.delete('win');
-    } else if (!hydratedHandoffRef.current.active) {
+    if (desk === 'role') {
+      p.delete('role');
+      p.delete('step');
+      p.delete('cluster');
+      p.delete('bug');
+      p.delete('view');
       p.delete('obsId');
       p.delete('win');
+    } else if (desk === 'dv') {
+      p.set('role', 'dv');
+      p.set('step', dvStep);
+      if (selectedClusterId) p.set('cluster', selectedClusterId);
+      else p.delete('cluster');
+      p.delete('bug');
+      p.delete('view');
+      p.delete('obsId');
+      p.delete('win');
+    } else if (desk === 'rtl') {
+      p.set('role', 'rtl');
+      p.set('step', rtlStep);
+      if (selectedBugId) p.set('bug', selectedBugId);
+      else p.delete('bug');
+      p.delete('cluster');
+      p.delete('view');
+      if (rtlStep !== 'inbox' && curObs && !store.handoffError) p.set('obsId', curObs.id);
+      else p.delete('obsId');
+      p.delete('win');
+    } else {
+      p.delete('role');
+      p.delete('step');
+      p.delete('cluster');
+      p.delete('bug');
+      if (view !== 'overview') p.set('view', view);
+      else p.delete('view');
+
+      if (view === 'debug' && curObs && !store.handoffError) {
+        p.set('obsId', curObs.id);
+        if (store.waveWindow) p.set('win', `${store.waveWindow.start}:${store.waveWindow.end}`);
+        else p.delete('win');
+      } else if (!hydratedHandoffRef.current.active) {
+        p.delete('obsId');
+        p.delete('win');
+      }
     }
     history.replaceState(null, '', `?${p.toString()}`);
-  }, [store.activeCase?.id, store.ready, view, store.sel, store.waveWindow?.start, store.waveWindow?.end, store.handoffError]);
+  }, [
+    store.activeCase?.id, store.ready, desk, dvStep, rtlStep, selectedClusterId, selectedBugId,
+    view, store.sel, store.waveWindow?.start, store.waveWindow?.end, store.handoffError,
+  ]);
 
   // Honor startTour prop or ?tour=1 / ?tour=coach once WASM store is ready
   useEffect(() => {
@@ -1046,8 +1181,13 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
       replayCommand: packet.reproduction?.replay_command || '',
     });
 
-    if (selectedObs) setViewState('debug');
-    else setViewState('overview');
+    if (selectedObs) {
+      setDesk('classic');
+      setViewState('debug');
+    } else {
+      setDesk('classic');
+      setViewState('overview');
+    }
 
     return {
       ok: true,
@@ -1056,21 +1196,30 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
     };
   }, [store]);
 
+  const dvQueryCount = store.qlog.filter(q => q.roleScope === 'dv').length;
+
   return (
     <MotionConfig reducedMotion="user">
       <div className="app-shell">
         <Header
+          deskMode={desk}
+          onSwitchDesk={handleSwitchDesk}
+          dvQueryCount={dvQueryCount}
           view={view}
           onSetView={setView}
           cases={store.cases}
           ci={store.ci}
           onSelectCase={idx => {
             hydratedHandoffRef.current = { active: false, caseId: null, obsId: null };
+            setSelectedClusterId('');
+            setSelectedBugId('');
             const p = new URLSearchParams(location.search);
             for (const k of HANDOFF_ONLY_PARAMS) p.delete(k);
             p.delete('obs');
             p.delete('obsId');
             p.delete('win');
+            p.delete('cluster');
+            p.delete('bug');
             const nextCase = store.cases[idx];
             if (nextCase?.id) p.set('case', nextCase.id);
             history.replaceState(null, '', `?${p.toString()}`);
@@ -1086,7 +1235,7 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
           queryBump={store.queryBump}
           queriesOpen={queriesOpen}
           onToggleQueries={() => setQueriesOpen(v => !v)}
-          onStartTour={() => setTourOpen(true)}
+          onStartTour={() => { setDesk('classic'); setTourOpen(true); }}
           ready={store.ready}
           counts={store.counts}
           buildMs={store.buildMs}
@@ -1122,7 +1271,7 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
         <main className="app-main">
           {/* Persistent single-instance GraphHost — NEVER unmounted on view switch so explorer.js stays clean */}
           <GraphHost
-            visible={store.ready && view === 'graph'}
+            visible={store.ready && desk === 'classic' && view === 'graph'}
             store={store}
             focusRequest={graphFocus}
             onFocusHandled={() => setGraphFocus(null)}
@@ -1130,7 +1279,44 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
             onInspectQuery={idx => openQueriesAt(idx)}
           />
 
-          {store.ready && view !== 'graph' && (
+          {store.ready && desk === 'role' && (
+            <div className="view-frame">
+              <RolePicker store={store} onSelectRole={handleSelectRole} />
+            </div>
+          )}
+
+          {store.ready && desk === 'dv' && (
+            <div className="view-frame">
+              <DvDesk
+                store={store}
+                step={dvStep}
+                onSetStep={setDvStep}
+                selectedClusterId={selectedClusterId}
+                onSelectClusterId={setSelectedClusterId}
+                actor={dvActor}
+                onSetActor={setDvActor}
+                onBackRoles={() => setDesk('role')}
+                onSwitchDesk={handleSwitchDesk}
+              />
+            </div>
+          )}
+
+          {store.ready && desk === 'rtl' && (
+            <div className="view-frame">
+              <RtlDesk
+                store={store}
+                step={rtlStep}
+                onSetStep={setRtlStep}
+                selectedBugId={selectedBugId}
+                onSelectBugId={setSelectedBugId}
+                actor={rtlActor}
+                onSetActor={setRtlActor}
+                onBackRoles={() => setDesk('role')}
+              />
+            </div>
+          )}
+
+          {store.ready && desk === 'classic' && view !== 'graph' && (
             <AnimatePresence mode="wait">
               {view === 'overview' && (
                 <motion.div
@@ -1254,6 +1440,16 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
           onClose={closeQueries}
           store={store}
           highlightIndex={highlightQueryIdx}
+          desk={desk === 'dv' ? 'dv' : desk === 'rtl' ? 'rtl' : 'classic'}
+          onOpenRtl={desk === 'rtl' ? () => openRtlAtLine(rtlSavedLine) : undefined}
+          onOpenGraph={desk === 'rtl' ? () => setView('graph') : undefined}
+          onOpenClassicDebug={desk === 'rtl' ? () => setView('debug') : undefined}
+          onOpenImportPacket={desk === 'rtl' ? () => setHandoffModal({ open: true, mode: 'import', obs: null, includeInternalPath: true }) : undefined}
+          reveal={store.reveal}
+          onToggleReveal={desk === 'rtl' ? store.setReveal : undefined}
+          theme={theme}
+          onToggleTheme={desk === 'rtl' ? toggleTheme : undefined}
+          onStartTour={desk === 'rtl' ? () => { setDesk('classic'); setTourOpen(true); } : undefined}
         />
 
         <TestcaseModal

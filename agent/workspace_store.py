@@ -341,15 +341,27 @@ def dut_rtl_info(case_id: str, source_store: Path) -> dict:
     short = case_id.split('-', 1)[1] if str(case_id).startswith('picorv32-') else case_id
     dut = ROOT / 'examples' / 'picorv32' / 'cases' / short / 'project.v'
     if dut.is_file():
+        rtl_sha = _sha256_file(dut) or ''
         return {
+            'id': f"rev-{case_id}-{(rtl_sha or 'unknown')[:12]}",
+            'case_id': case_id,
             'rtl_path': f'examples/picorv32/cases/{short}/project.v',
-            'rtl_sha': _sha256_file(dut),
-            'label': f'{case_id} DUT ({short}/project.v)',
+            'rtl_sha': rtl_sha,
+            'label': f'{case_id} DUT revision',
+            'oracle': 'Differential golden RTL (open-loop Yosys pin replay for archived programs)',
+            'sample_phase': 'pre-posedge (edge_ns + 9.999 ns)',
+            'replay_command': f'yosys -s examples/picorv32/cases/{short}/run.ys',
         }
+    src_sha = _sha256_file(Path(source_store).resolve()) or ''
     return {
+        'id': f"rev-{case_id}-{(src_sha or 'unknown')[:12]}",
+        'case_id': case_id,
         'rtl_path': None,
-        'rtl_sha': _sha256_file(Path(source_store).resolve()),
+        'rtl_sha': src_sha,
         'label': f'{case_id} store',
+        'oracle': 'Custom .rl store evidence',
+        'sample_phase': 'recorded sample phase',
+        'replay_command': f'python3 agent/server.py --store {source_store}',
     }
 
 
@@ -382,6 +394,140 @@ def compute_evidence_digest(db) -> dict:
         'counts': counts,
         'sha256': hashlib.sha256(payload.encode('utf-8')).hexdigest(),
     }
+
+
+def _ensure_baseline_run_in_db(db, case_id: str, rev: dict) -> dict:
+    run_id = f'run-archived-{case_id}'
+    existing = _q(db, 'MATCH (r:Run {id: $id}) RETURN r.id AS id', {'id': run_id})
+    if existing:
+        return existing[0]
+    meta = _q(db, 'MATCH (m:CaseMeta) RETURN m.total_obs AS tot, m.fail_obs AS f, m.pass_obs AS p LIMIT 1')
+    m = meta[0] if meta else {}
+    tot = int(m.get('tot') or 0)
+    fails = int(m.get('f') or 0)
+    passes = int(m.get('p') or max(0, tot - fails))
+    created_at = _now_iso()
+    _q(db, """
+        MATCH (rev:Revision {id: $rev_id})
+        CREATE (run:Run {
+            id: $run_id, kind: 'archived_suite', test: 'archived_suite',
+            total_obs: $tot, fail_obs: $f, pass_obs: $p, passed: $passed,
+            asm_sha256: '', rtl_sha: $rtl_sha,
+            actor: 'dv_regression', role: 'DV', created_at: $created_at
+        })-[:ON_REVISION]->(rev)
+    """, {
+        'rev_id': rev['id'], 'run_id': run_id, 'tot': tot, 'f': fails, 'p': passes,
+        'passed': fails == 0 and tot > 0, 'rtl_sha': rev.get('rtl_sha') or '',
+        'created_at': created_at,
+    })
+    return {'id': run_id}
+
+
+def _compute_dv_clusters_in_db(db) -> list[dict]:
+    """Group failing Obs by shared upstream divergence site using Relate Cypher, returning strictly DV-safe fields (E2.1, E4.4)."""
+    rows = _q(db, """
+        MATCH (o:Obs {fail: true})-[:ROOT_EVENT]->(:Event)-[:CAUSED_BY]->*(e:Event {kind: 'assign'})-[:AT]->(l:Line)
+        WHERE e.delta = 'different'
+        WITH l.no AS site_no,
+             count(DISTINCT o) AS fail_count,
+             min(o.start_edge) AS first_edge,
+             collect(DISTINCT o.id) AS obs_ids,
+             collect(DISTINCT o.test) AS programs,
+             collect(DISTINCT o.out) AS pins
+        ORDER BY fail_count DESC, first_edge ASC, site_no ASC
+        RETURN obs_ids, programs, pins, fail_count, first_edge
+    """)
+    seen_sets = set()
+    clusters = []
+    letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+    for r in rows:
+        obs_ids = sorted(set(str(x) for x in (r.get('obs_ids') or []) if x))
+        if not obs_ids:
+            continue
+        sig = tuple(obs_ids)
+        if sig in seen_sets:
+            continue
+        seen_sets.add(sig)
+        idx = len(clusters)
+        code = letters[idx] if idx < len(letters) else f'{idx + 1}'
+        programs = sorted(set(str(x) for x in (r.get('programs') or []) if x))
+        pins = sorted(set(str(x) for x in (r.get('pins') or []) if x))
+        first_row = _q(db, """
+            MATCH (o:Obs) WHERE o.id IN $ids
+            RETURN o.id AS id, o.n AS n, o.test AS test, o.out AS out,
+                   o.start_edge AS edge, o.actual AS actual, o.expected AS expected
+            ORDER BY o.start_edge ASC, o.n ASC LIMIT 1
+        """, {'ids': obs_ids})
+        rep = first_row[0] if first_row else {'id': obs_ids[0], 'edge': r.get('first_edge') or 0}
+        clusters.append({
+            'cluster_id': f'cluster-{code}',
+            'label': f'Shared upstream cause site {code}',
+            'fail_count': len(obs_ids),
+            'first_edge': int(rep.get('edge') if rep.get('edge') is not None else (r.get('first_edge') or 0)),
+            'programs': programs,
+            'pins': pins,
+            'obs_ids': obs_ids,
+            'sample_obs_id': rep.get('id') or obs_ids[0],
+            'sample_obs_n': rep.get('n'),
+            'sample_out': rep.get('out') or (pins[0] if pins else ''),
+            'sample_actual': rep.get('actual'),
+            'sample_expected': rep.get('expected'),
+        })
+        if len(clusters) >= 8:
+            break
+    if not clusters:
+        fb = _q(db, """
+            MATCH (o:Obs {fail: true})
+            WITH o.test AS prog, o.out AS pin,
+                 count(DISTINCT o) AS fail_count,
+                 min(o.start_edge) AS first_edge,
+                 collect(DISTINCT o.id) AS obs_ids
+            ORDER BY fail_count DESC, first_edge ASC, prog ASC, pin ASC
+            RETURN prog, pin, fail_count, first_edge, obs_ids
+        """)
+        for idx, r in enumerate(fb[:8]):
+            code = letters[idx] if idx < len(letters) else f'{idx + 1}'
+            obs_ids = sorted(set(str(x) for x in (r.get('obs_ids') or []) if x))
+            if not obs_ids:
+                continue
+            clusters.append({
+                'cluster_id': f'cluster-{code}',
+                'label': f'Output mismatch group {code}',
+                'fail_count': len(obs_ids),
+                'first_edge': int(r.get('first_edge') or 0),
+                'programs': [str(r['prog'])],
+                'pins': [str(r['pin'])],
+                'obs_ids': obs_ids,
+                'sample_obs_id': obs_ids[0],
+                'sample_obs_n': None,
+                'sample_out': str(r['pin']),
+                'sample_actual': None,
+                'sample_expected': None,
+            })
+    return clusters
+
+
+def find_duplicate_bugs(case_id: str, source_store: Path, obs_ids: list[str]) -> list[dict]:
+    """Read-only Cypher check for open bugs sharing an upstream cause site with obs_ids (zero RTL leak, zero copy-on-write)."""
+    clean_ids = [str(x).strip() for x in (obs_ids or []) if str(x).strip()]
+    if not clean_ids:
+        return []
+    ws = workspace_store_path(case_id, source_store)
+    if not ws.is_file():
+        return []
+    relate = _require_relate()
+    db = relate.connect(str(ws), read_only=True)
+    try:
+        return _q(db, """
+            MATCH (o1:Obs)-[:ROOT_EVENT]->(:Event)-[:CAUSED_BY]->*(e1:Event)-[:AT]->(l:Line)
+            WHERE o1.id IN $obs_ids AND e1.delta = 'different'
+            MATCH (b:Bug)-[:EVIDENCED_BY]->(o2:Obs)-[:ROOT_EVENT]->(:Event)-[:CAUSED_BY]->*(e2:Event)-[:AT]->(l)
+            WHERE b.status IN ['filed', 'confirmed', 'fixed_unverified'] AND e2.delta = 'different'
+            RETURN DISTINCT b.id AS bug_id, b.title AS title, b.status AS status, count(DISTINCT l) AS shared_sites
+            ORDER BY shared_sites DESC, b.id ASC
+        """, {'obs_ids': clean_ids})
+    finally:
+        db.close()
 
 
 def _ensure_revision_in_db(db, case_id: str, source_store: Path) -> dict:
@@ -663,6 +809,7 @@ def append_probe_to_workspace(
         """, {'tot': len(obs_rows), 'f': fail_cnt, 'p': pass_cnt, 'tests': next_tests})
 
         rev = _ensure_revision_in_db(db, case_id, source_store)
+        _ensure_baseline_run_in_db(db, case_id, rev)
         rm = run_meta or {}
         run_id = rm.get('run_id') or safe.get('run_id') or f"run-probe-{safe['test']}"
         safe_delta_json = json.dumps(safe, ensure_ascii=False, separators=(',', ':'))
@@ -745,8 +892,11 @@ def get_workflow_state(case_id: str, source_store: Path, include_probes: bool = 
             OPTIONAL MATCH (b)-[:ON_REVISION]->(rev:Revision)
             RETURN b.id AS id, b.title AS title, b.status AS status,
                    b.actor AS actor, b.role AS role, b.owner_role AS owner_role,
-                   b.cluster_id AS cluster_id, b.disposition AS disposition,
+                   b.cluster_id AS cluster_id, b.cluster_label AS cluster_label,
+                   b.disposition AS disposition,
                    b.question AS question, b.hypothesis AS hypothesis,
+                   b.oracle AS oracle, b.sample_phase AS sample_phase,
+                   b.replay_command AS replay_command,
                    b.created_at AS created_at, rev.id AS revision_id,
                    collect(DISTINCT o.id) AS obs_ids,
                    collect(DISTINCT e.n) AS event_ns
@@ -795,12 +945,33 @@ def get_workflow_state(case_id: str, source_store: Path, include_probes: bool = 
             ORDER BY run.created_at ASC, run.id ASC
         """)
         ev_digest = compute_evidence_digest(db)
+        counts = _workspace_counts(db)
+        dv_clusters = _compute_dv_clusters_in_db(db)
+        default_archived_run = {
+            'id': f'run-archived-{case_id}',
+            'kind': 'archived_suite',
+            'test': 'archived_suite',
+            'total_obs': counts['total_obs'],
+            'fail_obs': counts['fail_obs'],
+            'pass_obs': counts['pass_obs'],
+            'passed': counts['fail_obs'] == 0 and counts['total_obs'] > 0,
+            'asm_sha256': '',
+            'rtl_sha': rev_default['rtl_sha'],
+            'actor': 'dv_regression',
+            'role': 'DV',
+            'created_at': '',
+            'revision_id': rev_default['id'],
+            'fix_id': None,
+            'bug_id': None,
+        }
         out = {
             'case_id': case_id,
             'workspace_exists': ws_exists,
             'default_revision': rev_default,
+            'default_archived_run': default_archived_run,
+            'dv_clusters': dv_clusters,
             'evidence_digest': ev_digest,
-            'counts': _workspace_counts(db),
+            'counts': counts,
             'revisions': revisions,
             'bugs': bugs,
             'verdicts': verdicts,
@@ -825,9 +996,9 @@ def create_bug(case_id: str, source_store: Path, payload: dict) -> dict:
         raise ValueError('Bug requires at least one obs_id in obs_ids.')
 
     actor = str(payload.get('actor') or '').strip()
-    role = str(payload.get('role') or '').strip()
-    if not actor or not role:
-        raise ValueError('Bug requires explicit actor and role (no hardcoded default).')
+    role = str(payload.get('role') or '').strip().upper()
+    if not actor or role not in ('DV', 'RTL'):
+        raise ValueError('Bug requires explicit actor and role (DV or RTL; no hardcoded default).')
 
     ws_path = ensure_workspace_store(case_id, source_store)
     db = relate.connect(str(ws_path))
@@ -849,6 +1020,8 @@ def create_bug(case_id: str, source_store: Path, payload: dict) -> dict:
         """, {'obs_ids': obs_ids})
 
         rev = _ensure_revision_in_db(db, case_id, source_store)
+        _ensure_baseline_run_in_db(db, case_id, rev)
+        dut_meta = dut_rtl_info(case_id, source_store)
         existing_cnt = int(_q(db, 'MATCH (b:Bug) RETURN count(b) AS c')[0]['c'])
         bug_id = str(payload.get('id') or f'BUG-{existing_cnt + 1}').strip()
         while _q(db, 'MATCH (b:Bug {id: $id}) RETURN b.id AS id', {'id': bug_id}):
@@ -858,9 +1031,13 @@ def create_bug(case_id: str, source_store: Path, payload: dict) -> dict:
         created_at = _now_iso()
         title = str(payload.get('title') or f'Mismatch on {obs_ids[0]}').strip()[:200]
         cluster_id = str(payload.get('cluster_id') or '').strip()
+        cluster_label = str(payload.get('cluster_label') or cluster_id).strip()[:160]
         disposition = str(payload.get('disposition') or 'needs_rtl_review').strip()
         question = str(payload.get('question') or '').strip()[:1000]
         hypothesis = str(payload.get('hypothesis') or '').strip()[:1000]
+        oracle = str(payload.get('oracle') or dut_meta.get('oracle') or '').strip()[:300]
+        sample_phase = str(payload.get('sample_phase') or dut_meta.get('sample_phase') or '').strip()[:160]
+        replay_command = str(payload.get('replay_command') or dut_meta.get('replay_command') or '').strip()[:400]
         owner_role = str(payload.get('owner_role') or 'RTL').strip()
 
         _q(db, """
@@ -868,15 +1045,17 @@ def create_bug(case_id: str, source_store: Path, payload: dict) -> dict:
             CREATE (b:Bug {
                 id: $id, title: $title, status: 'filed',
                 actor: $actor, role: $role, owner_role: $owner_role,
-                cluster_id: $cluster_id, disposition: $disposition,
-                question: $question, hypothesis: $hypothesis,
+                cluster_id: $cluster_id, cluster_label: $cluster_label,
+                disposition: $disposition, question: $question, hypothesis: $hypothesis,
+                oracle: $oracle, sample_phase: $sample_phase, replay_command: $replay_command,
                 created_at: $created_at
             })-[:ON_REVISION]->(rev)
         """, {
             'rev_id': rev['id'], 'id': bug_id, 'title': title,
             'actor': actor, 'role': role, 'owner_role': owner_role,
-            'cluster_id': cluster_id, 'disposition': disposition,
-            'question': question, 'hypothesis': hypothesis,
+            'cluster_id': cluster_id, 'cluster_label': cluster_label,
+            'disposition': disposition, 'question': question, 'hypothesis': hypothesis,
+            'oracle': oracle, 'sample_phase': sample_phase, 'replay_command': replay_command,
             'created_at': created_at,
         })
 
@@ -899,8 +1078,9 @@ def create_bug(case_id: str, source_store: Path, payload: dict) -> dict:
             'bug': {
                 'id': bug_id, 'title': title, 'status': 'filed',
                 'actor': actor, 'role': role, 'owner_role': owner_role,
-                'cluster_id': cluster_id, 'disposition': disposition,
-                'question': question, 'hypothesis': hypothesis,
+                'cluster_id': cluster_id, 'cluster_label': cluster_label,
+                'disposition': disposition, 'question': question, 'hypothesis': hypothesis,
+                'oracle': oracle, 'sample_phase': sample_phase, 'replay_command': replay_command,
                 'created_at': created_at, 'revision_id': rev['id'],
                 'obs_ids': obs_ids, 'event_ns': event_ns,
             },
@@ -1026,20 +1206,31 @@ def create_counterfactual(case_id: str, source_store: Path, payload: dict) -> di
         db.close()
 
 
-def create_fix_and_run(case_id: str, source_store: Path, payload: dict) -> dict:
-    """Create (:Fix)-[:CLOSES]->(:Bug) and (:Run)-[:REVERIFIES]->(:Fix); verify Bug ONLY if fail_obs == 0."""
+def create_fix_and_run(case_id: str, source_store: Path, payload: dict, *, server_verified: bool = False) -> dict:
+    """Create (:Fix)-[:CLOSES]->(:Bug) and (:Run)-[:REVERIFIES]->(:Fix).
+
+    Transition & trust guard (Claude Day-1 audit guardrail #4):
+    - Requires explicit actor and valid role (DV or RTL).
+    - Requires target Bug to already be in confirmed / fixed_unverified / verified status.
+    - Sets Bug.status = 'verified' ONLY when server_verified=True (internal server regression engine)
+      with fail_obs == 0 and total_obs > 0; direct client HTTP calls always record 'fixed_unverified'.
+    """
     relate = _require_relate()
     bug_id = str(payload.get('bug_id') or '').strip()
     actor = str(payload.get('actor') or '').strip()
-    role = str(payload.get('role') or '').strip()
-    if not bug_id or not actor or not role:
-        raise ValueError('Fix requires bug_id, actor, and role.')
+    role = str(payload.get('role') or '').strip().upper()
+    if not bug_id or not actor or role not in ('DV', 'RTL'):
+        raise ValueError('Fix requires bug_id, explicit actor, and role (DV or RTL).')
 
     ws_path = ensure_workspace_store(case_id, source_store)
     db = relate.connect(str(ws_path))
     try:
-        if not _q(db, 'MATCH (b:Bug {id: $id}) RETURN b.id AS id', {'id': bug_id}):
+        bug_rows = _q(db, 'MATCH (b:Bug {id: $id}) RETURN b.id AS id, b.status AS status', {'id': bug_id})
+        if not bug_rows:
             raise ValueError(f'Bug {bug_id!r} not found in workspace store.')
+        cur_status = str(bug_rows[0].get('status') or '')
+        if cur_status not in ('confirmed', 'fixed_unverified', 'verified'):
+            raise ValueError(f'Bug {bug_id!r} has status {cur_status!r}; confirm it with a Verdict before recording a Fix.')
         fx_cnt = int(_q(db, 'MATCH (fx:Fix) RETURN count(fx) AS c')[0]['c'])
         fix_id = f'FIX-{fx_cnt + 1}'
         while _q(db, 'MATCH (fx:Fix {id: $id}) RETURN fx.id AS id', {'id': fix_id}):
@@ -1059,7 +1250,7 @@ def create_fix_and_run(case_id: str, source_store: Path, payload: dict) -> dict:
         total_obs = int(payload.get('total_obs') or 0)
         fail_obs = int(payload.get('fail_obs') or 0)
         pass_obs = int(payload.get('pass_obs') if payload.get('pass_obs') is not None else max(0, total_obs - fail_obs))
-        passed = bool(payload.get('passed')) and fail_obs == 0 and total_obs > 0
+        passed = bool(server_verified) and bool(payload.get('passed')) and fail_obs == 0 and total_obs > 0
         next_status = 'verified' if passed else 'fixed_unverified'
 
         rev_id = f"rev-{case_id}-{(rtl_sha or 'patched')[:12]}"
@@ -1157,3 +1348,28 @@ def record_regression_run(case_id: str, source_store: Path, payload: dict) -> di
         }
     finally:
         db.close()
+
+
+def seed_demo_bug(case_id: str, source_store: Path) -> dict:
+    """Explicit single-judge helper: seed one realistic DV bug from Cluster A if none exist yet."""
+    st = get_workflow_state(case_id, source_store)
+    if st['bugs']:
+        return {'ok': True, 'seeded': False, 'bug': st['bugs'][0]}
+    clusters = st.get('dv_clusters') or []
+    if not clusters:
+        raise ValueError(f'No failing observations available to seed a demo bug in {case_id}.')
+    c0 = clusters[0]
+    dut = st['default_revision']
+    return create_bug(case_id, source_store, {
+        'title': f"Output mismatch on {', '.join(c0['pins'][:2])} ({c0['fail_count']} checks in {', '.join(c0['programs'][:2])})",
+        'obs_ids': c0['obs_ids'],
+        'cluster_id': c0['cluster_id'],
+        'cluster_label': c0['label'],
+        'question': f"Why does {c0['sample_out']} diverge starting at Edge {c0['first_edge']} during {', '.join(c0['programs'][:2])}?",
+        'hypothesis': f"All {c0['fail_count']} mismatches in this cluster group to {c0['label']}.",
+        'oracle': dut.get('oracle') or '',
+        'sample_phase': dut.get('sample_phase') or '',
+        'replay_command': dut.get('replay_command') or '',
+        'actor': 'dv_demo',
+        'role': 'DV',
+    })

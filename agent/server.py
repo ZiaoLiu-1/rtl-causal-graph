@@ -653,6 +653,22 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(400, {'error': str(e)})
             except Exception as e:
                 return self.send_json(500, {'error': f'{type(e).__name__}: {e}'})
+        if path_only == '/api/workflow/duplicates':
+            qs = parse_qs(query_str)
+            case_id = (qs.get('case') or ['picorv32-m01'])[0]
+            raw_ids = (qs.get('obs_ids') or [''])[0]
+            obs_ids = [x.strip() for x in raw_ids.split(',') if x.strip()]
+            try:
+                dups = _worker.submit(
+                    _workflow_call,
+                    lambda cid, src: workspace_store.find_duplicate_bugs(cid, src, obs_ids),
+                    case_id,
+                ).result()
+                return self.send_json(200, {'case_id': case_id, 'possible_duplicates': dups})
+            except ValueError as e:
+                return self.send_json(400, {'error': str(e)})
+            except Exception as e:
+                return self.send_json(500, {'error': f'{type(e).__name__}: {e}'})
         if path_only == '/api/stimulus':
             qs = parse_qs(query_str)
             case_id = (qs.get('case') or [''])[0]
@@ -723,7 +739,16 @@ class Handler(SimpleHTTPRequestHandler):
 
             if path_only == '/api/workflow/fix':
                 case_id = str(req.get('case') or 'picorv32-m01')
-                res = _worker.submit(_workflow_call, workspace_store.create_fix_and_run, case_id, req).result()
+                res = _worker.submit(
+                    _workflow_call,
+                    lambda cid, src: workspace_store.create_fix_and_run(cid, src, req, server_verified=False),
+                    case_id,
+                ).result()
+                return self.send_json(200, res)
+
+            if path_only == '/api/workflow/seed_demo':
+                case_id = str(req.get('case') or 'picorv32-m01')
+                res = _worker.submit(_workflow_call, workspace_store.seed_demo_bug, case_id).result()
                 return self.send_json(200, res)
 
             if path_only == '/api/workflow/run':

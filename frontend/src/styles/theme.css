@@ -1686,3 +1686,578 @@ html[data-theme="dark"] .delta-unknown { color: #fb923c; }
   .debug-story { padding: 12px 10px 28px; }
   .handoff-url-row { flex-direction: column; }
 }
+
+/* =========================================================================
+   DAY 2: ROLE PICKER & TWO-DESK GUIDED WORKFLOWS (E1.1, E1.2, E1.3, E2.1-E2.4)
+   ========================================================================= */
+.bar.bar-desk {
+  height: 46px;
+  min-height: 46px;
+  padding: 0 14px;
+  gap: 10px;
+}
+.desk-case-picker {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.desk-header-select {
+  height: 30px;
+  max-width: 260px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--rule-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font: 500 0.78rem var(--ui);
+}
+.drawer-rtl-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--rule);
+}
+
+/* Role Picker (E1.1) */
+.role-picker-view {
+  height: 100%;
+  overflow-y: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 20px;
+  background: var(--ground);
+}
+.role-picker-inner {
+  width: 100%;
+  max-width: 920px;
+  display: grid;
+  gap: 20px;
+}
+.role-picker-head {
+  display: grid;
+  gap: 6px;
+  text-align: center;
+}
+.role-picker-kicker {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--ink-3);
+}
+.role-picker-title {
+  margin: 0;
+  font-size: 1.75rem;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  color: var(--ink);
+}
+.role-picker-sub {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--ink-2);
+}
+.role-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+.role-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 22px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  box-shadow: var(--elev-1);
+}
+.role-card-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-md);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.role-card-icon.dv {
+  background: var(--path-tint);
+  color: var(--path-ink);
+}
+.role-card-icon.rtl {
+  background: var(--expected-tint);
+  color: var(--expected-ink);
+}
+.role-card h2 {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+.role-card-desc {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+.role-card-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 5px;
+  font-size: 0.78rem;
+  color: var(--ink-3);
+}
+.role-enter-btn {
+  margin-top: auto;
+  justify-content: space-between;
+  padding: 9px 14px;
+  font-size: 0.85rem;
+}
+
+/* Guided Desk Shell (DV & RTL) */
+.desk-shell {
+  height: 100%;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--ground);
+}
+.desk-stepper {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--rule);
+  min-height: 42px;
+}
+.desk-stepper-role {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.desk-pill {
+  padding: 2px 9px;
+  border-radius: var(--radius-full);
+  font: 600 0.72rem var(--ui);
+  white-space: nowrap;
+}
+.desk-pill.dv { background: var(--path-tint); color: var(--path-ink); }
+.desk-pill.rtl { background: var(--expected-tint); color: var(--expected-ink); }
+.desk-stepper-title {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stepper-track {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+.stepper-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: var(--radius-full);
+  font-size: 0.72rem;
+  color: var(--ink-3);
+  background: var(--surface-2);
+  white-space: nowrap;
+}
+.stepper-node.is-current {
+  background: var(--path-tint);
+  color: var(--path-ink);
+  font-weight: 600;
+}
+.stepper-node.is-done {
+  background: var(--expected-tint);
+  color: var(--expected-ink);
+}
+.stepper-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--surface);
+  font: 600 0.66rem var(--mono);
+}
+
+.desk-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 14px 18px;
+}
+.desk-body.is-trace {
+  overflow: hidden;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+}
+.desk-panel {
+  max-width: 1120px;
+  margin: 0 auto;
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+.desk-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.desk-h1 {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.desk-h2 {
+  margin: 4px 0 0;
+  font-size: 0.96rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+.desk-lead {
+  margin: 4px 0 0;
+  font-size: 0.82rem;
+  color: var(--ink-2);
+  line-height: 1.45;
+}
+.desk-meta-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--rule);
+}
+.desk-meta-item {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  font-size: 0.78rem;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.desk-meta-k {
+  font-size: 0.68rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-3);
+}
+.desk-control-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.desk-control-row.compact {
+  flex: 0 0 auto;
+  gap: 8px;
+}
+.desk-field-label {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.desk-select,
+.desk-input,
+.desk-textarea {
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--rule-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.8rem;
+  font-family: inherit;
+  min-width: 0;
+}
+.desk-select { max-width: 100%; }
+.desk-select.narrow { width: 160px; }
+.desk-input,
+.desk-textarea { width: 100%; }
+.desk-form-grid {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--rule);
+}
+.desk-form-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 240px) minmax(0, 1fr);
+  gap: 10px;
+}
+.desk-field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.desk-inline-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.desk-hint {
+  font-size: 0.75rem;
+  color: var(--ink-3);
+}
+.desk-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 0.8rem;
+  line-height: 1.45;
+  border: 1px solid var(--rule);
+}
+.desk-notice.info { background: var(--path-tint); color: var(--path-ink); border-color: color-mix(in srgb, var(--path) 28%, transparent); }
+.desk-notice.warn { background: var(--wrong-tint); color: var(--wrong-ink); border-color: color-mix(in srgb, var(--wrong) 35%, transparent); }
+.desk-notice.ok { background: var(--expected-tint); color: var(--expected-ink); border-color: color-mix(in srgb, var(--expected) 35%, transparent); }
+.desk-empty {
+  margin: 0;
+  padding: 14px;
+  font-size: 0.82rem;
+  color: var(--ink-3);
+}
+.desk-brief-card {
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  display: grid;
+  gap: 8px;
+}
+.desk-brief-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.desk-brief-q {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--ink-2);
+}
+.desk-table-wrap {
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  overflow: auto;
+  max-height: 310px;
+}
+#rtl-upstream-report.desk-table-wrap {
+  max-height: 190px;
+}
+.desk-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.77rem;
+  font-variant-numeric: tabular-nums;
+}
+.desk-table th,
+.desk-table td {
+  padding: 7px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+}
+.desk-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-2);
+  color: var(--ink-3);
+  font-size: 0.69rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.desk-table tbody tr:last-child td { border-bottom: 0; }
+.desk-table tbody tr.is-selected { background: var(--path-tint); }
+.desk-cell-sub {
+  font-size: 0.71rem;
+  color: var(--ink-3);
+  margin-top: 2px;
+  font-family: var(--ui);
+}
+.val-bad { color: var(--wrong-ink); font-weight: 600; }
+.val-exp { color: var(--expected-ink); font-weight: 600; }
+
+.desk-footer {
+  flex: 0 0 auto;
+  height: 52px;
+  padding: 0 16px;
+  background: var(--surface);
+  border-top: 1px solid var(--rule);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.desk-footer-meta {
+  font-size: 0.76rem;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* RTL Step 2: Non-overlapping Waveform + Synced Verilog Source (E1.3) */
+.rtl-trace-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: hidden;
+}
+.rtl-bug-strip {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  overflow: hidden;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  font-size: 0.75rem;
+}
+.rtl-bug-strip > span:first-child {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.rtl-bug-q {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink);
+}
+.rtl-bug-meta {
+  flex: 0 1 auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink-3);
+  font-size: 0.72rem;
+}
+.rtl-bug-replay {
+  flex: 0 0 auto;
+  font-size: 0.7rem;
+  color: var(--path-ink);
+  max-width: 240px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rtl-split-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.96fr);
+  gap: 10px;
+  overflow: hidden;
+}
+.rtl-pane {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  overflow: hidden;
+}
+.rtl-pane-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 11px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--rule);
+  font-size: 0.76rem;
+}
+.rtl-fail-bar {
+  flex: 0 0 auto;
+  display: block;
+  padding: 7px 11px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--rule);
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+.rtl-diagram-box {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 4px;
+  background: var(--code-bg);
+}
+.rtl-origin-strip {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 11px;
+  background: var(--surface);
+  border-top: 1px solid var(--rule);
+  font-size: 0.76rem;
+}
+.rtl-pane .code-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  background: var(--code-bg);
+}
+.rtl-pane .code-scroll .ln {
+  font-size: 0.72rem;
+}
+
+@media (max-width: 1120px) {
+  .stepper-lbl { display: none; }
+  .rtl-bug-replay { display: none; }
+  .desk-body { padding: 10px 14px; }
+  .desk-table-wrap { max-height: 245px; }
+  .role-picker-view { padding: 14px 16px; }
+  .role-card { padding: 16px; gap: 9px; }
+  .role-picker-title { font-size: 1.45rem; }
+}

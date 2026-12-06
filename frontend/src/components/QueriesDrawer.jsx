@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Check, Copy, Play, X } from 'lucide-react';
+import { Check, Compass, Copy, FileCode2, FileJson, GitBranch, Moon, Play, Sun, Terminal, X } from 'lucide-react';
 import { copyToClipboard, fmt, plural, tidyCypher, tokenizeCypher } from '../engine/runtime.js';
 
 function CypherBlock({ code }) {
@@ -17,15 +17,33 @@ function CypherBlock({ code }) {
   );
 }
 
-export function QueriesDrawer({ open, onClose, store, highlightIndex }) {
-  const examples = store.modsRef.current?.EXAMPLES || [];
+export function QueriesDrawer({
+  open,
+  onClose,
+  store,
+  highlightIndex,
+  desk = 'classic',
+  onOpenRtl,
+  onOpenGraph,
+  onOpenClassicDebug,
+  onOpenImportPacket,
+  reveal,
+  onToggleReveal,
+  theme,
+  onToggleTheme,
+  onStartTour,
+}) {
+  const isDv = desk === 'dv';
+  const isRtl = desk === 'rtl';
+  const examples = isDv ? [] : (store.modsRef.current?.EXAMPLES || []);
+  const visibleLog = isDv ? store.qlog.filter(q => q.roleScope === 'dv') : store.qlog;
   const [input, setInput] = useState('');
   const [copiedIdx, setCopiedIdx] = useState(null);
   const listRef = useRef(null);
 
   useEffect(() => {
-    if (!input && examples.length) setInput(examples[0][1]);
-  }, [examples, input]);
+    if (!isDv && !input && examples.length) setInput(examples[0][1]);
+  }, [isDv, examples, input]);
 
   useEffect(() => {
     if (!open) return;
@@ -66,6 +84,7 @@ export function QueriesDrawer({ open, onClose, store, highlightIndex }) {
           <motion.aside
             id="queries"
             className="queries-drawer"
+            data-desk={desk}
             role="dialog"
             aria-modal="true"
             aria-labelledby="queries-title"
@@ -76,9 +95,11 @@ export function QueriesDrawer({ open, onClose, store, highlightIndex }) {
           >
             <div className="drawer-head">
               <div>
-                <h2 id="queries-title">Live Relate Cypher Receipts</h2>
+                <h2 id="queries-title">{isDv ? 'DV Relate Cypher Evidence' : 'Live Relate Cypher Receipts'}</h2>
                 <span style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>
-                  Read-only in-tab Relate WASM console · {fmt(store.qbuild.length)} build + {fmt(store.qlog.length)} read queries
+                  {isDv
+                    ? `DV-scoped Relate WASM views · ${fmt(visibleLog.length)} read queries`
+                    : `Read-only in-tab Relate WASM console · ${fmt(store.qbuild.length)} build + ${fmt(visibleLog.length)} read queries`}
                 </span>
               </div>
               <button type="button" className="btn xs" onClick={onClose} aria-label="Close queries drawer">
@@ -86,8 +107,54 @@ export function QueriesDrawer({ open, onClose, store, highlightIndex }) {
               </button>
             </div>
 
+            {isRtl && (
+              <div className="drawer-rtl-tools" aria-label="Secondary RTL tools">
+                {onOpenRtl && (
+                  <button type="button" id="nav-rtl" className="btn xs" onClick={() => { onClose(); onOpenRtl(); }}>
+                    <FileCode2 size={12} aria-hidden="true" /> Browse RTL
+                  </button>
+                )}
+                {onOpenGraph && (
+                  <button type="button" id="nav-graph" className="btn xs" onClick={() => { onClose(); onOpenGraph(); }}>
+                    <GitBranch size={12} aria-hidden="true" /> Suite Graph
+                  </button>
+                )}
+                {onOpenClassicDebug && (
+                  <button type="button" id="nav-debug" className="btn xs" onClick={() => { onClose(); onOpenClassicDebug(); }}>
+                    <Terminal size={12} aria-hidden="true" /> Full Debugger
+                  </button>
+                )}
+                {onOpenImportPacket && (
+                  <button type="button" id="open-import-packet" className="btn xs" onClick={() => { onClose(); onOpenImportPacket(); }}>
+                    <FileJson size={12} aria-hidden="true" /> Import Packet
+                  </button>
+                )}
+                {onToggleReveal && (
+                  <label className="check-toggle" style={{ fontSize: 11.5 }}>
+                    <input
+                      type="checkbox"
+                      id="reveal"
+                      checked={Boolean(reveal)}
+                      onChange={e => onToggleReveal(e.target.checked)}
+                    />
+                    <span>Planted diff</span>
+                  </label>
+                )}
+                {onStartTour && (
+                  <button type="button" id="open-guide" className="btn xs" onClick={() => { onClose(); onStartTour(); }}>
+                    <Compass size={12} aria-hidden="true" /> 6-step tour
+                  </button>
+                )}
+                {onToggleTheme && (
+                  <button type="button" id="theme-toggle" className="btn xs" onClick={onToggleTheme}>
+                    {theme === 'dark' ? <Sun size={12} /> : <Moon size={12} />} {theme === 'dark' ? 'Light' : 'Dark'}
+                  </button>
+                )}
+              </div>
+            )}
+
             <ol ref={listRef} className="qlog-list" id="qlog">
-              {store.qbuild.length > 0 && (
+              {!isDv && store.qbuild.length > 0 && (
                 <li className="q-item">
                   <details>
                     <summary style={{ cursor: 'pointer', fontSize: 12, color: 'var(--path-ink)', fontWeight: 500 }}>
@@ -106,7 +173,7 @@ export function QueriesDrawer({ open, onClose, store, highlightIndex }) {
                 </li>
               )}
 
-              {store.qlog.map((q, idx) => (
+              {visibleLog.map((q, idx) => (
                 <li key={idx} data-qidx={idx} className={`q-item${highlightIndex === idx ? ' is-hi' : ''}`}>
                   <div className="q-item-head">
                     <strong>{q.name}</strong>
@@ -149,7 +216,7 @@ export function QueriesDrawer({ open, onClose, store, highlightIndex }) {
               ))}
             </ol>
 
-            {store.sessionTainted && (
+            {!isDv && store.sessionTainted && (
               <div
                 id="console-tainted-banner"
                 role="alert"
@@ -162,32 +229,34 @@ export function QueriesDrawer({ open, onClose, store, highlightIndex }) {
               </div>
             )}
 
-            <div className="q-console">
-              <textarea
-                id="qinput"
-                rows={4}
-                spellCheck={false}
-                value={input}
-                onChange={e => setInput(e.target.value)}
-                onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); store.runCustomQuery(input); } }}
-                placeholder="Type a read-only Cypher query (MATCH … RETURN …)…"
-              />
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <button type="button" className="btn sm primary" onClick={() => store.runCustomQuery(input)}>
-                  <Play size={13} /> Run Cypher
-                </button>
-                <select
-                  aria-label="Example Cypher queries"
-                  value=""
-                  onChange={e => { if (e.target.value !== '') setInput(examples[Number(e.target.value)][1]); }}
-                  style={{ padding: '4px 8px', borderRadius: 6, background: 'var(--surface-2)', border: '1px solid var(--rule-strong)', fontSize: 12 }}
-                >
-                  <option value="">Load example query…</option>
-                  {examples.map(([lbl], i) => <option key={lbl} value={i}>{lbl}</option>)}
-                </select>
-                <span style={{ marginLeft: 'auto', fontSize: 11.5, color: 'var(--ink-3)' }}>Ctrl+Enter runs</span>
+            {!isDv && (
+              <div className="q-console">
+                <textarea
+                  id="qinput"
+                  rows={4}
+                  spellCheck={false}
+                  value={input}
+                  onChange={e => setInput(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); store.runCustomQuery(input); } }}
+                  placeholder="Type a read-only Cypher query (MATCH … RETURN …)…"
+                />
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <button type="button" className="btn sm primary" onClick={() => store.runCustomQuery(input)}>
+                    <Play size={13} /> Run Cypher
+                  </button>
+                  <select
+                    aria-label="Example Cypher queries"
+                    value=""
+                    onChange={e => { if (e.target.value !== '') setInput(examples[Number(e.target.value)][1]); }}
+                    style={{ padding: '4px 8px', borderRadius: 6, background: 'var(--surface-2)', border: '1px solid var(--rule-strong)', fontSize: 12 }}
+                  >
+                    <option value="">Load example query…</option>
+                    {examples.map(([lbl], i) => <option key={lbl} value={i}>{lbl}</option>)}
+                  </select>
+                  <span style={{ marginLeft: 'auto', fontSize: 11.5, color: 'var(--ink-3)' }}>Ctrl+Enter runs</span>
+                </div>
               </div>
-            </div>
+            )}
           </motion.aside>
         </>
       )}

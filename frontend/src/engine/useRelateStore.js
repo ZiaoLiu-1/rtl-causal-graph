@@ -267,6 +267,18 @@ export function useRelateStore() {
   const [reference, setReference] = useState(null);
   const [referenceStatus, setReferenceStatus] = useState('');
 
+  // Day-2 Relate-backed workflow & DV-safe query projections (E2.1, E3.1, E3.2, E4.1, E4.4)
+  const [workflowState, setWorkflowState] = useState(null);
+  const [workflowRevision, setWorkflowRevision] = useState(0);
+  const [dvClusters, setDvClusters] = useState([]);
+  const [dvSuiteRows, setDvSuiteRows] = useState([]);
+  const [dvFailingObsRows, setDvFailingObsRows] = useState([]);
+  const [workflowRevisionRows, setWorkflowRevisionRows] = useState([]);
+  const [workflowInboxRows, setWorkflowInboxRows] = useState([]);
+  const [workflowBoardRows, setWorkflowBoardRows] = useState([]);
+  const [workflowReportRows, setWorkflowReportRows] = useState([]);
+  const lastWorkflowSigRef = useRef('');
+
   // Local server / agent capabilities
   const [agent, setAgent] = useState({
     on: false, busy: false, model: null, runner: false, draft: false,
@@ -281,14 +293,18 @@ export function useRelateStore() {
     sel, chain, allObsCauses, byN, kids, touchByLine,
     path, pathSource, focus, wave, waveWindow, waveBounds, ruledBranches, dvHandoff, dvHandoffByScope,
     generatedTests, agent, ready, sessionTainted, sessionTaintReason,
+    workflowState, dvClusters, workflowInboxRows, workflowBoardRows, workflowReportRows,
   };
 
   const logQuery = useCallback((name, cypher, ms, rows, params = null, sampleRows = [], scope = 'In-tab Relate WASM') => {
     const s = snapRef.current;
+    const isDvSafe = /^(DV:|Workflow:)/.test(String(name || ''))
+      && !/\b(Line|Event|WaveSample|CAUSED_BY|TOUCHES|AT|ROOT_EVENT)\b/.test(String(cypher || ''));
     qlogRef.current = [
       ...qlogRef.current,
       {
         name, cypher, ms, rows, params, sampleRows, scope,
+        roleScope: isDvSafe ? 'dv' : 'rtl',
         caseId: s.cases[s.ci]?.id || '',
         obsN: s.sel,
       },
@@ -928,6 +944,297 @@ export function useRelateStore() {
     refreshGraphFromDb(rollbackHandle.prevData);
   }, [getDbSnapshot, refreshGraphFromDb]);
 
+  const computeLocalDvClusters = useCallback(() => {
+    // Offline/static fallback: group failing Obs by shared upstream cause site without logging internal Line/Event queries into DV log.
+    if (!dbRef.current) return [];
+    try {
+      const raw = dbRef.current.execute(`
+        MATCH (o:Obs {fail: true})-[:ROOT_EVENT]->(:Event)-[:CAUSED_BY]->*(e:Event {kind: 'assign'})-[:AT]->(l:Line)
+        WHERE e.delta = 'different'
+        WITH l.no AS site_no,
+             count(DISTINCT o) AS fail_count,
+             min(o.start_edge) AS first_edge,
+             collect(DISTINCT o.id) AS obs_ids,
+             collect(DISTINCT o.test) AS programs,
+             collect(DISTINCT o.out) AS pins
+        ORDER BY fail_count DESC, first_edge ASC, site_no ASC
+        RETURN obs_ids, programs, pins, fail_count, first_edge
+      `, null);
+      const parsed = JSON.parse(raw);
+      const rows = Array.isArray(parsed) ? parsed : (parsed?.rows || []);
+      const seen = new Set();
+      const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+      const out = [];
+      const fById = snapRef.current.failById || new Map();
+      for (const r of rows) {
+        const obsIds = [...new Set((r.obs_ids || []).filter(Boolean))].sort();
+        if (!obsIds.length) continue;
+        const sig = obsIds.join('|');
+        if (seen.has(sig)) continue;
+        seen.add(sig);
+        const idx = out.length;
+        const code = idx < letters.length ? letters[idx] : String(idx + 1);
+        const sortedObs = obsIds.map(id => fById.get(id)).filter(Boolean).sort((a, b) => a.edge - b.edge || a.n - b.n);
+        const rep = sortedObs[0] || null;
+        out.push({
+          cluster_id: `cluster-${code}`,
+          label: `Shared upstream cause site ${code}`,
+          fail_count: obsIds.length,
+          first_edge: rep?.edge ?? Number(r.first_edge || 0),
+          programs: [...new Set((r.programs || []).filter(Boolean))].sort(),
+          pins: [...new Set((r.pins || []).filter(Boolean))].sort(),
+          obs_ids: obsIds,
+          sample_obs_id: rep?.id || obsIds[0],
+          sample_obs_n: rep?.n ?? null,
+          sample_out: rep?.out || (r.pins || [])[0] || '',
+          sample_actual: rep?.actual ?? null,
+          sample_expected: rep?.expected ?? null,
+        });
+        if (out.length >= 8) break;
+      }
+      if (!out.length) {
+        const byGroup = new Map();
+        for (const obs of (snapRef.current.fails || [])) {
+          const key = `${obs.test}::${obs.out}`;
+          if (!byGroup.has(key)) byGroup.set(key, []);
+          byGroup.get(key).push(obs);
+        }
+        const sortedGroups = [...byGroup.values()].sort((a, b) => b.length - a.length || a[0].edge - b[0].edge);
+        sortedGroups.slice(0, 8).forEach((grp, idx) => {
+          const code = idx < letters.length ? letters[idx] : String(idx + 1);
+          const sortedObs = [...grp].sort((a, b) => a.edge - b.edge || a.n - b.n);
+          const rep = sortedObs[0];
+          out.push({
+            cluster_id: `cluster-${code}`,
+            label: `Output mismatch group ${code}`,
+            fail_count: sortedObs.length,
+            first_edge: rep.edge,
+            programs: [rep.test],
+            pins: [rep.out],
+            obs_ids: sortedObs.map(o => o.id).sort(),
+            sample_obs_id: rep.id,
+            sample_obs_n: rep.n,
+            sample_out: rep.out,
+            sample_actual: rep.actual,
+            sample_expected: rep.expected,
+          });
+        });
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  }, []);
+
+  const runNamedWorkflowQueries = useCallback(({ logViews = true } = {}) => {
+    const mods = modsRef.current;
+    if (!dbRef.current || !mods?.Q) return;
+    const execView = (name, cypher) => {
+      if (logViews && runRef.current) return runRef.current(name, cypher);
+      const parsed = JSON.parse(dbRef.current.execute(cypher, null));
+      if (parsed?.error) throw new Error(parsed.error);
+      return Array.isArray(parsed) ? parsed : (parsed?.rows || []);
+    };
+    try {
+      setDvSuiteRows(execView('DV: Suite pass/fail summary', mods.Q.dvSuiteSummary));
+      setDvFailingObsRows(execView('DV: Failing pin observations', mods.Q.dvFailingObservations));
+      setWorkflowRevisionRows(execView('Workflow: DUT Revision & Runs', mods.Q.workflowRevision));
+      setWorkflowInboxRows(execView('Workflow: RTL Bug Inbox', mods.Q.workflowInbox));
+      setWorkflowBoardRows(execView('Workflow: Bug & Verdict Status Board', mods.Q.workflowStatusBoard));
+      setWorkflowReportRows(execView('Workflow: Upstream Evidence Report', mods.Q.workflowUpstreamReport));
+    } catch (err) {
+      console.warn('Workflow Cypher view query warning:', err);
+    }
+  }, []);
+
+  const queryWorkflowView = useCallback((kind) => {
+    const mods = modsRef.current;
+    if (!runRef.current || !mods?.Q) return [];
+    if (kind === 'inbox') {
+      const rows = runRef.current('Workflow: RTL Bug Inbox', mods.Q.workflowInbox);
+      setWorkflowInboxRows(rows);
+      return rows;
+    }
+    if (kind === 'board') {
+      const rows = runRef.current('Workflow: Bug & Verdict Status Board', mods.Q.workflowStatusBoard);
+      setWorkflowBoardRows(rows);
+      return rows;
+    }
+    if (kind === 'report') {
+      const rows = runRef.current('Workflow: Upstream Evidence Report', mods.Q.workflowUpstreamReport);
+      setWorkflowReportRows(rows);
+      return rows;
+    }
+    if (kind === 'revision') {
+      const rows = runRef.current('Workflow: DUT Revision & Runs', mods.Q.workflowRevision);
+      setWorkflowRevisionRows(rows);
+      return rows;
+    }
+    if (kind === 'dv_suite') {
+      const rows = runRef.current('DV: Suite pass/fail summary', mods.Q.dvSuiteSummary);
+      setDvSuiteRows(rows);
+      return rows;
+    }
+    if (kind === 'dv_fails') {
+      const rows = runRef.current('DV: Failing pin observations', mods.Q.dvFailingObservations);
+      setDvFailingObsRows(rows);
+      return rows;
+    }
+    return [];
+  }, []);
+
+  const applyWorkflowStateToWasm = useCallback((wsState, { logViews = true, force = false } = {}) => {
+    const mods = modsRef.current;
+    if (!dbRef.current || !mods?.syncWorkflowNodesToWasm || !wsState) return false;
+    const sig = JSON.stringify({
+      revisions: wsState.revisions || [],
+      bugs: wsState.bugs || [],
+      verdicts: wsState.verdicts || [],
+      counterfactuals: wsState.counterfactuals || [],
+      fixes: wsState.fixes || [],
+      runs: wsState.runs || [],
+      default_revision: wsState.default_revision || null,
+      dv_clusters_len: (wsState.dv_clusters || []).length,
+    });
+    if (!force && sig === lastWorkflowSigRef.current) return false;
+    lastWorkflowSigRef.current = sig;
+    mods.syncWorkflowNodesToWasm(dbRef.current, wsState);
+    setWorkflowState(wsState);
+    if (Array.isArray(wsState.dv_clusters) && wsState.dv_clusters.length) {
+      setDvClusters(wsState.dv_clusters);
+    } else {
+      setDvClusters(computeLocalDvClusters());
+    }
+    runNamedWorkflowQueries({ logViews });
+    setWorkflowRevision(v => v + 1);
+    return true;
+  }, [computeLocalDvClusters, runNamedWorkflowQueries]);
+
+  const refreshWorkflowState = useCallback(async ({ silent = false, force = false } = {}) => {
+    const curCase = snapRef.current.cases[snapRef.current.ci];
+    const cid = curCase?.id;
+    const startToken = loadTokenRef.current;
+    if (!cid || !dbRef.current) return null;
+    if (!serverOnlineRef.current || curCase?.embedded) {
+      const digest = snapRef.current.exportSha256 || exportSha256Ref.current || '';
+      const localRev = {
+        id: `rev-${cid}-${(digest || 'local').slice(0, 12)}`,
+        case_id: cid,
+        rtl_sha: digest,
+        rtl_path: '',
+        label: `${curCase?.name || cid} (local store)`,
+        oracle: 'Differential golden RTL (archived export)',
+        sample_phase: 'pre-posedge',
+        replay_command: `python3 agent/server.py`,
+        created_at: '',
+      };
+      const localState = {
+        case_id: cid,
+        workspace_exists: false,
+        default_revision: localRev,
+        default_archived_run: {
+          id: `run-archived-${cid}`, kind: 'archived_suite', test: 'archived_suite',
+          total_obs: snapRef.current.meta?.total_obs || 0,
+          fail_obs: snapRef.current.meta?.fail_obs || 0,
+          pass_obs: snapRef.current.meta?.pass_obs || 0,
+          passed: (snapRef.current.meta?.fail_obs || 0) === 0,
+          asm_sha256: '', rtl_sha: digest, actor: 'dv_regression', role: 'DV',
+          created_at: '', revision_id: localRev.id, fix_id: null, bug_id: null,
+        },
+        dv_clusters: computeLocalDvClusters(),
+        revisions: [], bugs: [], verdicts: [], counterfactuals: [], fixes: [], runs: [],
+      };
+      applyWorkflowStateToWasm(localState, { logViews: !silent, force });
+      return localState;
+    }
+    try {
+      const r = await fetch(resolveAsset(`api/workflow/state?case=${encodeURIComponent(cid)}`), { cache: 'no-store' });
+      if (!r.ok) return null;
+      const st = await r.json();
+      if (loadTokenRef.current !== startToken || snapRef.current.cases[snapRef.current.ci]?.id !== cid) return null;
+      if (st?.workspace_exists) workspaceCasesRef.current.add(cid);
+      applyWorkflowStateToWasm(st, { logViews: !silent, force });
+      return st;
+    } catch {
+      return null;
+    }
+  }, [applyWorkflowStateToWasm, computeLocalDvClusters]);
+
+  const checkDuplicateBugs = useCallback(async (obsIds, clusterId = '') => {
+    const mods = modsRef.current;
+    const merged = new Map();
+    if (clusterId && runRef.current && mods?.Q?.workflowDuplicateByCluster) {
+      try {
+        const localRows = runRef.current('Workflow: Duplicate Bug Check', mods.Q.workflowDuplicateByCluster, { cluster_id: clusterId });
+        for (const r of localRows || []) {
+          if (r.bug_id) merged.set(r.bug_id, { bug_id: r.bug_id, title: r.title, status: r.status, shared_sites: 1 });
+        }
+      } catch {}
+    }
+    const curCase = snapRef.current.cases[snapRef.current.ci];
+    if (serverOnlineRef.current && curCase?.id && Array.isArray(obsIds) && obsIds.length) {
+      try {
+        const qs = `case=${encodeURIComponent(curCase.id)}&obs_ids=${encodeURIComponent(obsIds.join(','))}`;
+        const r = await fetch(resolveAsset(`api/workflow/duplicates?${qs}`), { cache: 'no-store' });
+        if (r.ok) {
+          const data = await r.json();
+          for (const d of data.possible_duplicates || []) {
+            if (d.bug_id) merged.set(d.bug_id, d);
+          }
+        }
+      } catch {}
+    }
+    return [...merged.values()];
+  }, []);
+
+  const fileWorkflowBug = useCallback(async (payload) => {
+    const curCase = snapRef.current.cases[snapRef.current.ci];
+    if (!curCase?.id) throw new Error('No active case.');
+    if (!serverOnlineRef.current) throw new Error('Live server is required to persist workflow Bugs.');
+    const r = await fetch(resolveAsset('api/workflow/bug'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...payload, case: curCase.id }),
+    });
+    const res = await r.json();
+    if (!r.ok) throw new Error(res.error || `Bug filing failed (${r.status})`);
+    workspaceCasesRef.current.add(curCase.id);
+    await refreshWorkflowState({ force: true });
+    return res;
+  }, [refreshWorkflowState]);
+
+  const recordWorkflowVerdict = useCallback(async (payload) => {
+    const curCase = snapRef.current.cases[snapRef.current.ci];
+    if (!curCase?.id) throw new Error('No active case.');
+    if (!serverOnlineRef.current) throw new Error('Live server is required to persist Verdicts.');
+    const r = await fetch(resolveAsset('api/workflow/verdict'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...payload, case: curCase.id }),
+    });
+    const res = await r.json();
+    if (!r.ok) throw new Error(res.error || `Verdict recording failed (${r.status})`);
+    workspaceCasesRef.current.add(curCase.id);
+    await refreshWorkflowState({ force: true });
+    return res;
+  }, [refreshWorkflowState]);
+
+  const seedDemoWorkflowBug = useCallback(async () => {
+    const curCase = snapRef.current.cases[snapRef.current.ci];
+    if (!curCase?.id) throw new Error('No active case.');
+    if (!serverOnlineRef.current) throw new Error('Live server is required to seed a demo bug.');
+    const r = await fetch(resolveAsset('api/workflow/seed_demo'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ case: curCase.id }),
+    });
+    const res = await r.json();
+    if (!r.ok) throw new Error(res.error || `Could not seed demo bug (${r.status})`);
+    workspaceCasesRef.current.add(curCase.id);
+    await refreshWorkflowState({ force: true });
+    return res;
+  }, [refreshWorkflowState]);
+
   // M7.1: Rehydrate all previously persisted server workspace probes in canonical obs.n / event.n order.
   // Strictly bound to (caseId, originSha, startToken) so a case switch during fetch NEVER mutates a foreign graph!
   const syncWorkspaceProbesFromServer = useCallback(async (caseId, { baseData = null, token = null, expectedBaseSha = null } = {}) => {
@@ -995,7 +1302,7 @@ export function useRelateStore() {
         });
       }
     }
-    return { syncedCount, workingData, refreshed: lastRefreshed };
+    return { syncedCount, workingData, refreshed: lastRefreshed, workflowState: st };
   }, [commitDeltaToLiveDb]);
 
   const openCase = useCallback(async (index, { initialObs = null, initialObsId = null, caseList = null, expectedSha = null, preserveHandoff = false, preloaded = null, checkWorkspace = true } = {}) => {
@@ -1144,9 +1451,10 @@ export function useRelateStore() {
       let workingData = raw;
       let { failRows, fByN, fById } = refreshGraphFromDb(workingData);
 
-      // M7.1: Rehydrate server workspace probes (preserving canonical obs.n / event.n) BEFORE local replay or selection!
+      // M7.1 & E3.1/E3.2: Rehydrate server workspace probes & workflow nodes BEFORE local replay or selection!
+      let hydratedWsState = null;
       if (!c.custom && !c.embedded && serverOnlineRef.current && (checkWorkspace || workspaceCasesRef.current.has(c.id))) {
-        const wsSync = await syncWorkspaceProbesFromServer(c.id, { baseData: workingData, token });
+        const wsSync = await syncWorkspaceProbesFromServer(c.id, { baseData: workingData, token, expectedBaseSha: digest });
         if (token !== loadTokenRef.current) return null;
         if (wsSync.workingData) workingData = wsSync.workingData;
         if (wsSync.refreshed) {
@@ -1154,6 +1462,7 @@ export function useRelateStore() {
           fByN = wsSync.refreshed.fByN;
           fById = wsSync.refreshed.fById;
         }
+        if (wsSync.workflowState) hydratedWsState = wsSync.workflowState;
       }
 
       // Replay any saved/deferred custom probe runs belonging strictly to this (caseId, fullBaseSha256)
@@ -1242,10 +1551,43 @@ export function useRelateStore() {
 
       // Final drain in case an in-flight probe completed while openCase was selecting initial observation
       drainSavedForCase();
+      lastWorkflowSigRef.current = '';
+      if (hydratedWsState) {
+        applyWorkflowStateToWasm(hydratedWsState, { logViews: true, force: true });
+      } else {
+        // Synthesize immediate local Revision + DV clusters synchronously (0ms network wait for E1.4), then refresh live server workflow state right after ready!
+        const localRev = {
+          id: `rev-${c.id}-${(digest || 'local').slice(0, 12)}`,
+          case_id: c.id,
+          rtl_sha: digest,
+          rtl_path: '',
+          label: `${c.name} DUT`,
+          oracle: 'Differential golden RTL (open-loop Yosys pin replay for archived programs)',
+          sample_phase: 'pre-posedge (edge_ns + 9.999 ns)',
+          replay_command: `yosys -s examples/picorv32/cases/${c.id.replace(/^picorv32-/, '')}/run.ys`,
+          created_at: '',
+        };
+        applyWorkflowStateToWasm({
+          case_id: c.id,
+          workspace_exists: false,
+          default_revision: localRev,
+          default_archived_run: {
+            id: `run-archived-${c.id}`, kind: 'archived_suite', test: 'archived_suite',
+            total_obs: raw?.case?.total_obs || 0, fail_obs: raw?.case?.fail_obs || 0, pass_obs: raw?.case?.pass_obs || 0,
+            passed: (raw?.case?.fail_obs || 0) === 0, asm_sha256: '', rtl_sha: digest,
+            actor: 'dv_regression', role: 'DV', created_at: '', revision_id: localRev.id, fix_id: null, bug_id: null,
+          },
+          dv_clusters: computeLocalDvClusters(),
+          revisions: [], bugs: [], verdicts: [], counterfactuals: [], fixes: [], runs: [],
+        }, { logViews: true, force: true });
+      }
       snapRef.current.ready = true;
       setReady(true);
       setLoader({ visible: false, title: '', steps: [], error: null });
       loadGeistFontsDeferred();
+      if (!hydratedWsState && !c.custom && !c.embedded && serverOnlineRef.current) {
+        refreshWorkflowState({ silent: true, force: true });
+      }
       return { exportSha256: digest, failRows, fByN, fById };
     } catch (err) {
       if (token !== loadTokenRef.current) return null;
@@ -1259,7 +1601,7 @@ export function useRelateStore() {
     } finally {
       if (db) db.free();
     }
-  }, [commitDeltaToLiveDb, computeInputTrace, logQuery, refreshGraphFromDb, selectObs, syncWorkspaceProbesFromServer]);
+  }, [applyWorkflowStateToWasm, commitDeltaToLiveDb, computeInputTrace, computeLocalDvClusters, logQuery, refreshGraphFromDb, refreshWorkflowState, selectObs, syncWorkspaceProbesFromServer]);
 
   // Boot WASM + manifest in parallel (consuming window.__rtlBoot preloaded promises/DB when available for E1.4)
   const boot = useCallback(async () => {
@@ -2238,6 +2580,21 @@ export function useRelateStore() {
     importProbeDelta,
     findHostedArchivedMatch,
     rollbackProbeCommit,
+    workflowState,
+    workflowRevision,
+    dvClusters,
+    dvSuiteRows,
+    dvFailingObsRows,
+    workflowRevisionRows,
+    workflowInboxRows,
+    workflowBoardRows,
+    workflowReportRows,
+    refreshWorkflowState,
+    queryWorkflowView,
+    checkDuplicateBugs,
+    fileWorkflowBug,
+    recordWorkflowVerdict,
+    seedDemoWorkflowBug,
     loadEmbeddedBaseExport,
     clearSelection,
     getDbSnapshot,
