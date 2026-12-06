@@ -1,0 +1,167 @@
+/* Zero-reload bridge between the Hero Landing Page and the React + Relate WASM Workbench.
+   Loads zero React/WASM bytes during initial landing render; dynamically imports ./app-bundle/workbench.js on intent. */
+
+let mounted = false;
+let wbModule = null;
+let wbStyleEl = null;
+let rootEl = null;
+let savedTheme = null;
+
+const LANDING_SELECTORS = '.nav, #top, .closing, .actionbar, .nav__sheet, [data-landing-only]';
+
+function setLandingDomHidden(hidden) {
+  document.querySelectorAll(LANDING_SELECTORS).forEach(el => {
+    el.hidden = hidden;
+    if (hidden) el.style.setProperty('display', 'none', 'important');
+    else el.style.removeProperty('display');
+  });
+}
+
+function setLandingSheetsDisabled(disabled) {
+  document.querySelectorAll('[data-landing-css]').forEach(el => {
+    if (el.id === 'surface-switch-rules') return;
+    el.disabled = disabled;
+    if (el.sheet) el.sheet.disabled = disabled;
+  });
+  // Also disable dynamically injected moment CSS (e.g. pinned-chapters/moment.css) when in workspace
+  document.querySelectorAll('link[rel="stylesheet"]').forEach(link => {
+    const href = link.getAttribute('href') || '';
+    if (href.includes('assets/moments/') || href.includes('assets/')) {
+      link.disabled = disabled;
+      if (link.sheet) link.sheet.disabled = disabled;
+    }
+  });
+}
+
+function ensureWorkbenchStyle() {
+  if (!wbStyleEl) {
+    wbStyleEl = document.createElement('link');
+    wbStyleEl.rel = 'stylesheet';
+    wbStyleEl.href = new URL('./app-bundle/workbench.css', document.baseURI).href;
+    wbStyleEl.dataset.workbenchCss = '1';
+    document.head.appendChild(wbStyleEl);
+  }
+  wbStyleEl.disabled = false;
+  if (wbStyleEl.sheet) wbStyleEl.sheet.disabled = false;
+}
+
+function normalizeTargetView(target) {
+  if (target === 'tour') return 'overview';
+  if (target === 'triage') return 'overview';
+  if (['overview', 'rtl', 'graph', 'debug'].includes(target)) return target;
+  return 'overview';
+}
+
+function hasWorkspaceDeepLink(params) {
+  return (
+    params.get('app') === '1'
+    || params.has('view')
+    || params.has('obs')
+    || params.has('obsId')
+    || params.has('handoff')
+    || params.has('case')
+  );
+}
+
+function returnToLanding({ push = true } = {}) {
+  document.documentElement.dataset.surface = 'landing';
+  if (savedTheme !== null) {
+    const tc = document.querySelector('meta[name="theme-color"]');
+    if (tc) tc.content = '#ffffff';
+  }
+  if (wbStyleEl) {
+    wbStyleEl.disabled = true;
+    if (wbStyleEl.sheet) wbStyleEl.sheet.disabled = true;
+  }
+  setLandingSheetsDisabled(false);
+  setLandingDomHidden(false);
+  if (rootEl) rootEl.style.display = 'none';
+  if (push) {
+    const url = new URL(window.location.href);
+    ['app', 'view', 'tour', 'case', 'obs', 'obsId', 'sha', 'focus', 'path', 'ruled', 'win', 'mode', 'ctx', 'handoff', 'line'].forEach(k => url.searchParams.delete(k));
+    history.pushState({ surface: 'landing' }, '', url.pathname + url.search);
+  }
+  window.scrollTo({ top: 0, behavior: 'instant' });
+}
+
+async function openWorkbench(target = 'overview', { push = true } = {}) {
+  const startTour = target === 'tour';
+  const initialView = normalizeTargetView(target);
+
+  try {
+    savedTheme = localStorage.getItem('rtl-theme-v2') || 'light';
+  } catch {
+    savedTheme = 'light';
+  }
+  document.documentElement.dataset.theme = savedTheme;
+
+  ensureWorkbenchStyle();
+  setLandingDomHidden(true);
+  setLandingSheetsDisabled(true);
+  document.documentElement.dataset.surface = 'workspace';
+
+  if (!rootEl) {
+    rootEl = document.createElement('div');
+    rootEl.id = 'root';
+    document.body.appendChild(rootEl);
+  }
+  rootEl.style.display = 'block';
+  window.scrollTo({ top: 0, behavior: 'instant' });
+
+  if (!wbModule) {
+    const entryUrl = new URL('./app-bundle/workbench.js', document.baseURI).href;
+    wbModule = await import(entryUrl);
+  }
+
+  if (!mounted) {
+    wbModule.mountWorkbench(rootEl, {
+      initialView,
+      startTour,
+      onBackHome: () => returnToLanding({ push: true }),
+    });
+    mounted = true;
+  } else if (typeof wbModule.navigateWorkbench === 'function') {
+    wbModule.navigateWorkbench({ view: initialView, startTour });
+  }
+
+  if (push) {
+    const url = new URL(window.location.href);
+    url.searchParams.set('app', '1');
+    url.searchParams.set('view', initialView);
+    if (startTour) url.searchParams.set('tour', '1');
+    else url.searchParams.delete('tour');
+    history.pushState({ surface: 'workspace', target }, '', url.pathname + url.search);
+  }
+  window.scrollTo({ top: 0, behavior: 'instant' });
+}
+
+// Intercept clicks on any [data-launch] link or button for zero-reload transition
+document.addEventListener('click', e => {
+  const trigger = e.target.closest?.('[data-launch]');
+  if (!trigger) return;
+  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+  e.preventDefault();
+  const target = trigger.getAttribute('data-launch') || 'overview';
+  openWorkbench(target, { push: true });
+});
+
+// Handle browser Back / Forward seamlessly between landing and workspace
+window.addEventListener('popstate', () => {
+  const params = new URLSearchParams(window.location.search);
+  if (hasWorkspaceDeepLink(params)) {
+    const target = params.get('tour') === '1' ? 'tour' : (params.get('view') || 'overview');
+    openWorkbench(target, { push: false });
+  } else if (document.documentElement.dataset.surface === 'workspace') {
+    returnToLanding({ push: false });
+  }
+});
+
+// Support direct deep links like /?app=1, /?view=debug, /?case=picorv32-m01&obs=...
+const initParams = new URLSearchParams(window.location.search);
+if (hasWorkspaceDeepLink(initParams)) {
+  const target = initParams.get('tour') === '1' ? 'tour' : (initParams.get('view') || 'overview');
+  openWorkbench(target, { push: false });
+}
+
+window.__rtlLaunchWorkbench = openWorkbench;
+window.__rtlReturnLanding = returnToLanding;

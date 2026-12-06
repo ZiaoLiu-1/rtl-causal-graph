@@ -1,0 +1,371 @@
+"""Graph tools the debugging agent can call. Every read tool is a read-only Cypher query against one
+case store (.rl); page tools record UI actions; run_generated_testcase simulates a targeted RV32I
+testcase and pushes its graph delta into the live browser Relate WASM store.
+
+Each query is logged with its Cypher, parameters, row count and time, so the page can show exactly what the
+agent asked the graph."""
+import json
+import re
+import sys
+import time
+from contextlib import ExitStack
+from pathlib import Path
+
+import relate
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / 'pipeline'))
+from mcp_blind import blind_snapshot  # noqa: E402
+from case_metadata import REFERENCE_FIELDS  # noqa: E402
+WRITE = re.compile(r'\b(CREATE|MERGE|DELETE|DETACH|SET|REMOVE|DROP|LOAD\s+CSV|FOREACH|ALTER|GRANT|DENY|REVOKE)\b', re.I)
+MAX_ROWS = 50
+
+
+def plain(v):
+    """JSON-safe copy of a Relate result value."""
+    if v is None or isinstance(v, (bool, int, float, str)):
+        return v
+    if isinstance(v, dict):
+        return {str(k): plain(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [plain(x) for x in v]
+    props = getattr(v, 'properties', None)
+    if props is not None:
+        out = dict(props() if callable(props) else props)
+        labels = getattr(v, 'labels', None)
+        if labels is not None:
+            out['_labels'] = sorted(labels)
+        rtype = getattr(v, 'type', None)
+        if isinstance(rtype, str):
+            out['_type'] = rtype
+        return plain(out)
+    return str(v)
+
+
+class CaseGraph:
+    """One case store, opened read-only, plus the log of every query run against it in this request."""
+
+    def __init__(self, path):
+        self.path = str(path)
+        with ExitStack() as resources:
+            snapshot = resources.enter_context(blind_snapshot(path))
+            self.db = relate.connect(str(snapshot), read_only=True)
+            resources.callback(self.db.close)
+            self._resources = resources.pop_all()
+        self.log = []
+
+    def close(self):
+        self._resources.close()
+
+    def q(self, name, cypher, **params):
+        return self._query(self.db, name, cypher, params)
+
+    def agent_query(self, cypher, params):
+        request = (cypher + json.dumps(params)).lower()
+        if any(key in request for key in REFERENCE_FIELDS):
+            raise ValueError('This query requests private case metadata')
+        return self._query(self.db, 'Agent query', cypher, params)
+
+    def _query(self, db, name, cypher, params):
+        t0 = time.perf_counter()
+        rows = [plain(dict(r)) for r in db.execute(cypher, params)]
+        if name == 'Agent query':
+            # A free-form projection can synthesize field names even on an empty graph.
+            captured = json.dumps(rows[:129]).lower()
+            if any(key in captured for key in REFERENCE_FIELDS):
+                raise ValueError('This query returns private case metadata fields')
+        graph_columns = {'event', 'signal', 'edge', 'effect', 'rid', 'kind'}
+        sample_limit = 129 if rows and graph_columns <= rows[0].keys() else 25
+        self.log.append(dict(name=name, cypher=cypher.strip(), params=params, sampleRows=rows[:sample_limit],
+                             ms=round((time.perf_counter() - t0) * 1000, 1), rows=len(rows)))
+        return rows
+
+    def events(self, ns):
+        """Details of the given events in order: signal, edge, value before and after, source line, relation."""
+        rows = self.q('Describe events on a path', """
+            MATCH (e:Event) WHERE e.n IN $ns
+            OPTIONAL MATCH (e)-[:AT]->(l:Line)
+            OPTIONAL MATCH (:Event)-[c:CAUSED_BY]->(e) WHERE coalesce(c.is_primary, true)
+            RETURN e.n AS event, e.kind AS kind, e.signal AS signal, e.edge AS edge, e.pre_value AS before,
+                   e.value AS value, e.expected_value AS expected, e.ref_value AS ref_value, e.delta AS delta,
+                   e.bit_mask AS bit_mask, l.no AS line, trim(l.text) AS code,
+                   c.via_kind AS relation, c.via_line AS decided_at""", ns=list(ns))
+        by = {r['event']: r for r in rows}
+        return [by[n] for n in ns if n in by]
+
+
+# ---------------------------------------------------------------------------------------------------- tool specs
+def fn(name, description, properties=None, required=()):
+    return {'type': 'function', 'name': name, 'description': description,
+            'parameters': {'type': 'object', 'properties': properties or {}, 'required': list(required),
+                           'additionalProperties': False}}
+
+
+INT = {'type': 'integer'}
+STR = {'type': 'string'}
+SPECS = [
+    fn('list_failures', 'Failing checks in this run: which output was wrong, at which clock edge, actual vs expected '
+       'value. Filter by test or output name. Returns obs numbers used by the other tools.',
+       {'test': STR, 'output': STR, 'limit': INT}),
+    fn('describe_failure', 'One failing check: the wrong pin value, the statement that wrote it, and its direct '
+       'causes (earlier register writes) with values, source lines and whether each fed the value (data) or '
+       'decided a branch (control).', {'obs': INT}, ['obs']),
+    fn('trace_value', 'Follow the wrong value back through the cause graph for as long as it is copied unchanged '
+       'from one register to the next. Stops at the write where the value was computed, and returns that '
+       'statement and the input values it read. This is the data path of the error.', {'obs': INT}, ['obs']),
+    fn('find_cause_paths', 'Shortest cause paths from a failing check back to writes made by a given source line '
+       'and/or to a given signal. Set data_only to follow only value flow (no branch decisions).',
+       {'obs': INT, 'to_line': INT, 'to_signal': STR, 'data_only': {'type': 'boolean'}, 'limit': INT}, ['obs']),
+    fn('suspicious_lines', 'Source lines ranked by how often they appear in the slices of failing checks versus '
+       'passing ones (Ochiai). A hint for where to look first, not proof.', {'limit': INT}),
+    fn('failures_sharing_line', 'Which failing checks have a given source line on their cause trail, grouped by '
+       'test. Use it to see how far one statement explains the failures.', {'line': INT}, ['line']),
+    fn('analyze_test_coverage', 'Analyze testcase coverage around a suspect source line: which tests failed with '
+       'this line on their CAUSED_BY trail, which tests passed, and what control branches gated it. Use before '
+       'generating a targeted testcase.', {'line': INT}, ['line']),
+    fn('run_generated_testcase', 'Assemble and simulate a new minimal RV32I testcase against Golden vs DUT PicoRV32, '
+       'slice its mismatches, and add its nodes/edges live to the web UI graph.',
+       {'name': STR, 'description': STR, 'asm': STR}, ['name', 'asm']),
+    fn('read_source', 'Source lines of the design, numbered (at most 60 lines).',
+       {'start': INT, 'end': INT}, ['start', 'end']),
+    fn('run_cypher', 'Run a read-only Cypher query against the case graph (at most 50 rows returned). Schema: '
+       '(:Obs {n,id,test,out,start_edge,actual,expected,diff_mask,fail}) -[:ROOT_EVENT]-> '
+       '(:Event {n,kind,signal,edge,value,pre_value,step}) -[:CAUSED_BY {via_kind,via_line,hop}]-> (:Event); '
+       '(:Event)-[:AT]->(:Line {no,text}); (:Obs)-[:TOUCHES {role,sig,post_val,first_edge}]->(:Line); '
+       '(:WaveSample {test,edge,...}); (:CaseMeta). CAUSED_BY points from an effect to its cause.',
+       {'query': STR, 'params': {'type': 'object'}}, ['query']),
+    fn('show_failure', 'Page action: open this failing check in the web page.', {'obs': INT}, ['obs']),
+    fn('show_path', 'Page action: draw a cause path in the page, from the failure root event to the last event. '
+       'Pass the event numbers in order, as returned by trace_value or find_cause_paths.',
+       {'obs': INT, 'events': {'type': 'array', 'items': INT}}, ['obs', 'events']),
+    fn('highlight_lines', 'Page action: highlight source lines in the page with a short label.',
+       {'lines': {'type': 'array', 'items': INT}, 'label': STR}, ['lines']),
+]
+
+
+# --------------------------------------------------------------------------------------------------- tool bodies
+class Tools:
+    def __init__(self, graph, case_id=''):
+        self.g = graph
+        self.case_id = case_id or graph.q('Case identifier', 'MATCH (m:CaseMeta) RETURN m.id AS id')[0]['id']
+        self.actions = []
+
+    def call(self, name, args):
+        f = getattr(self, 't_' + name, None)
+        if f is None:
+            return {'error': f'unknown tool {name}'}
+        try:
+            return f(**(args or {}))
+        except TypeError as e:
+            return {'error': f'bad arguments for {name}: {e}'}
+        except Exception as e:
+            return {'error': str(e)[:500]}
+
+    def root(self, obs):
+        r = self.g.q('Failure root event', """
+            MATCH (o:Obs {n: $n})-[:ROOT_EVENT]->(r:Event) RETURN r.n AS root, o.fail AS fail""", n=obs)
+        if not r:
+            raise ValueError(f'no observation {obs}')
+        return r[0]['root']
+
+    def t_list_failures(self, test=None, output=None, limit=20):
+        limit = max(1, min(int(limit or 20), 50))
+        rows = self.g.q('List failing checks', """
+            MATCH (o:Obs {fail: true})
+            WHERE ($test IS NULL OR o.test = $test) AND ($out IS NULL OR o.out = $out)
+            RETURN o.n AS obs, o.test AS test, o.out AS output, o.start_edge AS edge, o.actual AS got,
+                   o.expected AS expected, o.diff_mask AS wrong_bits
+            ORDER BY o.start_edge, o.test LIMIT $limit""", test=test, out=output, limit=limit)
+        total = self.g.q('Count failing checks', 'MATCH (o:Obs {fail: true}) RETURN count(o) AS n, '
+                         'collect(DISTINCT o.test) AS tests, collect(DISTINCT o.out) AS outputs')[0]
+        return {'total_failing': total['n'], 'tests': total['tests'], 'outputs': total['outputs'], 'failures': rows}
+
+    def t_describe_failure(self, obs):
+        r = self.g.q('Describe a failing check', """
+            MATCH (o:Obs {n: $n})-[:ROOT_EVENT]->(r:Event)
+            OPTIONAL MATCH (r)-[:AT]->(rl:Line)
+            RETURN o.test AS test, o.out AS output, o.start_edge AS edge, o.time_ns AS time_ns, o.actual AS got,
+                   o.expected AS expected, o.diff_mask AS wrong_bits, r.n AS root_event, r.pre_value AS before,
+                   rl.no AS written_at_line, trim(rl.text) AS written_by""", n=obs)
+        if not r:
+            return {'error': f'no failing check {obs}'}
+        causes = self.g.q('Direct causes of the wrong value', """
+            MATCH (o:Obs {n: $n})-[:ROOT_EVENT]->(r:Event)-[c:CAUSED_BY]->(k:Event)
+            OPTIONAL MATCH (k)-[:AT]->(l:Line)
+            RETURN k.n AS event, k.signal AS signal, k.edge AS edge, k.pre_value AS before, k.value AS value,
+                   l.no AS line, trim(l.text) AS code, c.via_kind AS relation, c.via_line AS decided_at
+            ORDER BY c.via_kind, k.edge DESC""", n=obs)
+        size = self.g.q('Size of the cause tree', """
+            MATCH (o:Obs {n: $n})-[:ROOT_EVENT]->(r:Event)-[:CAUSED_BY]->*(e:Event)
+            RETURN count(DISTINCT e) - 1 AS events""", n=obs)[0]['events']
+        return {'failure': r[0], 'direct_causes': causes, 'events_in_cause_tree': size}
+
+    def t_trace_value(self, obs):
+        cur = self.root(obs)
+        chain = [cur]
+        while len(chain) < 40:
+            nxt = self.g.q('Follow divergent equal-valued data input', """
+                MATCH (e:Event {n: $n})-[c:CAUSED_BY]->(k:Event)
+                WHERE k.value = e.value AND c.via_kind = 'data'
+                  AND coalesce(k.delta, 'no_ref') <> 'same'
+                RETURN k.n AS event ORDER BY k.edge DESC, event ASC LIMIT 1""", n=cur)
+            if not nxt:
+                break
+            cur = nxt[0]['event']
+            chain.append(cur)
+        steps = self.g.events(chain)
+        inputs = self.g.q('Inputs read by the write that computed the value', """
+            MATCH (e:Event {n: $n})-[c:CAUSED_BY]->(k:Event)
+            OPTIONAL MATCH (k)-[:AT]->(l:Line)
+            RETURN k.n AS event, k.signal AS signal, k.edge AS edge, k.value AS value,
+                   k.ref_value AS ref_value, k.delta AS delta, l.no AS line,
+                   c.via_kind AS relation ORDER BY c.via_kind, k.edge DESC, event ASC""", n=cur)
+        origin = steps[-1] if steps else None
+        data_ins = [x for x in inputs if x.get('relation') == 'data']
+        if origin and origin.get('delta') == 'different' and data_ins and all(x.get('delta') == 'same' for x in data_ins):
+            verdict = 'verified_divergence_origin'
+            note = 'Divergence begins at this write: its output disagrees with the reference while all direct data inputs matched the reference.'
+        elif origin and origin.get('delta') == 'different':
+            verdict = 'divergent_dependency'
+            note = 'This write diverges from the reference; inspect its direct inputs and guards to verify upstream contribution.'
+        else:
+            verdict = 'unverified_dependency_boundary'
+            note = 'Data-dependency boundary reached without internal reference values; cannot assert divergence origin without reference or counterfactual replay.'
+        return {'path_events': chain, 'steps': steps, 'verdict': verdict,
+                'computed_at': origin, 'inputs_of_that_write': inputs, 'note': note}
+
+    def t_find_cause_paths(self, obs, to_line=None, to_signal=None, data_only=False, limit=3):
+        if to_line is None and to_signal is None:
+            return {'error': 'give to_line or to_signal'}
+        limit = max(1, min(int(limit or 3), 10))
+        rel = "[:CAUSED_BY {via_kind: 'data'}]" if data_only else '[:CAUSED_BY]'
+        rows = self.g.q('Shortest cause paths to a line or signal', f"""
+            MATCH (o:Obs {{n: $n}})-[:ROOT_EVENT]->(root:Event)
+            MATCH p = (root)-{rel}->*(e:Event)
+            WHERE ($sig IS NULL OR e.signal = $sig) AND ($line IS NULL OR EXISTS {{ (e)-[:AT]->(:Line {{no: $line}}) }})
+            RETURN [x IN nodes(p) | x.n] AS events, length(p) AS steps ORDER BY steps ASC LIMIT $limit""",
+                        n=obs, sig=to_signal, line=to_line, limit=limit)
+        return {'paths': [{'events': r['events'], 'steps': self.g.events(r['events'])} for r in rows],
+                'found': len(rows)}
+
+    def t_suspicious_lines(self, limit=10):
+        limit = max(1, min(int(limit or 10), 30))
+        rows = self.g.q('Rank lines by Ochiai', """
+            MATCH (m:CaseMeta)
+            MATCH (o:Obs)-[:TOUCHES]->(l:Line)
+            WITH m.fail_obs AS F, l, sum(CASE WHEN o.fail THEN 1 ELSE 0 END) AS ef,
+                 sum(CASE WHEN o.fail THEN 0 ELSE 1 END) AS ep
+            WHERE ef > 0
+            RETURN l.no AS line, trim(l.text) AS code, ef AS failing_reads, ep AS passing_reads,
+                   toFloat(ef) / sqrt(toFloat(F) * toFloat(ef + ep)) AS ochiai
+            ORDER BY ochiai DESC, line ASC LIMIT $limit""", limit=limit)
+        return {'lines': rows, 'note': 'Ranking is a hint for where to look first, not proof.'}
+
+    def t_failures_sharing_line(self, line):
+        rows = self.g.q('Failing checks with this line on their cause trail', """
+            MATCH (o:Obs {fail: true})-[:ROOT_EVENT]->(:Event)-[:CAUSED_BY]->*(e:Event)-[:AT]->(:Line {no: $line})
+            WITH o.test AS test, collect(DISTINCT o.n) AS obs
+            RETURN test, size(obs) AS failures, obs[0..10] AS sample ORDER BY failures DESC""", line=line)
+        total = self.g.q('Count failing checks', 'MATCH (o:Obs {fail: true}) RETURN count(o) AS n')[0]['n']
+        return {'line': line, 'by_test': rows, 'explained': sum(r['failures'] for r in rows), 'total_failing': total}
+
+    def t_analyze_test_coverage(self, line):
+        line = int(line)
+        src_row = self.g.q('Read target source line', 'MATCH (l:Line {no: $line}) RETURN trim(l.text) AS code', line=line)
+        code = src_row[0]['code'] if src_row else ''
+        failing = self.g.q('Tests failing with line on causal trail', """
+            MATCH (o:Obs {fail: true})-[:ROOT_EVENT]->(:Event)-[:CAUSED_BY]->*(e:Event)-[:AT]->(:Line {no: $line})
+            RETURN o.test AS test, count(DISTINCT o) AS failures ORDER BY failures DESC, test ASC""", line=line)
+        all_tests = self.g.q('All tests pass/fail totals', """
+            MATCH (o:Obs)
+            RETURN o.test AS test, sum(CASE WHEN o.fail THEN 1 ELSE 0 END) AS fail_obs, count(o) AS total_obs
+            ORDER BY test ASC""")
+        gating = self.g.q('Control branches gating this line', """
+            MATCH (e:Event)-[:AT]->(:Line {no: $line})
+            MATCH (e)-[c:CAUSED_BY {via_kind: 'control'}]->(k:Event)
+            RETURN c.via_line AS decision_line, k.signal AS signal, count(*) AS times
+            ORDER BY times DESC LIMIT 6""", line=line)
+        passing_tests = [r['test'] for r in all_tests if r['fail_obs'] == 0]
+        return {
+            'line': line,
+            'code': code,
+            'failing_tests': failing,
+            'failing_count': sum(r['failures'] for r in failing),
+            'passing_tests': passing_tests,
+            'gating_controls': gating,
+        }
+
+    def t_run_generated_testcase(self, name, asm, description='Agent-generated targeted probe'):
+        pipeline_dir = str(ROOT / 'pipeline')
+        if pipeline_dir not in sys.path:
+            sys.path.insert(0, pipeline_dir)
+        from run_testcase import run_pico_testcase  # noqa: E402
+
+        max_obs = self.g.q('Next obs id', 'MATCH (o:Obs) RETURN coalesce(max(o.n), -1) + 1 AS next_n')[0]['next_n']
+        max_ev = self.g.q('Next event id', 'MATCH (e:Event) RETURN coalesce(max(e.n), -1) + 1 AS next_n')[0]['next_n']
+        res = run_pico_testcase(
+            case_id=self.case_id or 'picorv32-m06',
+            name=name,
+            description=description,
+            asm_text=asm,
+            next_obs_n=int(max_obs) + 500,  # safe offset above any prior generated tests in this session
+            next_event_n=int(max_ev) + 5000,
+        )
+        self.actions.append({'type': 'add_testcase', 'result': res})
+        if not res['passed'] and res.get('first_fail'):
+            self.actions.append({'type': 'select', 'obs': res['first_fail']['obs']})
+        return {
+            'test': res['test'],
+            'passed': res['passed'],
+            'total_obs': res['total_obs'],
+            'fail_obs': res['fail_obs'],
+            'first_fail': res['first_fail'],
+            'causal_lines': res['causal_lines'][:20],
+            'elapsed_s': res['elapsed_s'],
+        }
+
+    def t_read_source(self, start, end):
+        start, end = int(start), int(end)
+        end = min(end, start + 59)
+        rows = self.g.q('Read source lines', 'MATCH (l:Line) WHERE l.no >= $a AND l.no <= $b '
+                        'RETURN l.no AS no, l.text AS text ORDER BY no', a=start, b=end)
+        return {'lines': [f"{r['no']:>5}  {r['text']}" for r in rows]}
+
+    def t_run_cypher(self, query, params=None):
+        if WRITE.search(query):
+            return {'error': 'read-only: this tool cannot change the graph'}
+        rows = self.g.agent_query(query, params or {})
+        return {'rows': rows[:MAX_ROWS], 'total_rows': len(rows), 'truncated': len(rows) > MAX_ROWS}
+
+    # ---- page actions: recorded here, performed by the web page in order
+    def t_show_failure(self, obs):
+        self.root(obs)
+        self.actions.append({'type': 'select', 'obs': int(obs)})
+        return {'ok': True}
+
+    def t_show_path(self, obs, events):
+        events = [int(e) for e in events]
+        if not events:
+            return {'error': 'empty path'}
+        root = self.root(obs)
+        if events[0] != root:
+            events = [root] + events
+        pairs = [[a, b] for a, b in zip(events, events[1:])]
+        ok = self.g.q('Check the path is a chain of CAUSED_BY edges', """
+            UNWIND $pairs AS p
+            OPTIONAL MATCH (a:Event {n: p[0]})-[c:CAUSED_BY]->(b:Event {n: p[1]})
+            RETURN p[0] AS a, p[1] AS b, c IS NOT NULL AS linked""", pairs=pairs) if pairs else []
+        broken = [r for r in ok if not r['linked']]
+        if broken:
+            return {'error': f"not a cause path: no CAUSED_BY from {broken[0]['a']} to {broken[0]['b']}"}
+        self.actions.append({'type': 'path', 'obs': int(obs), 'events': events})
+        return {'ok': True, 'steps': len(events) - 1}
+
+    def t_highlight_lines(self, lines, label=''):
+        self.actions.append({'type': 'lines', 'lines': [int(x) for x in lines][:20], 'label': str(label)[:120]})
+        return {'ok': True}
+
+
+def tool_result_text(result):
+    s = json.dumps(result, ensure_ascii=False, separators=(',', ':'))
+    return s if len(s) <= 12000 else s[:12000] + '…(truncated)'

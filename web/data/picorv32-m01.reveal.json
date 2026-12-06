@@ -1,0 +1,1 @@
+{"has_ground_truth": true, "mutated_lines": [1042], "mutant_note": "instr_blt   <= is_beq_bne_blt_bge_bltu_bgeu && mem_rdata_q[14:12] == 3'b100;  ->  instr_blt   <= is_beq_bne_blt_bge_bltu_bgeu && mem_rdata_q[14:13] == 3'b100;"}

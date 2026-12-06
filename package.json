@@ -1,0 +1,46 @@
+{
+  "name": "rtl-causal-graph",
+  "version": "0.2.0",
+  "description": "Record Verilog/RTL simulation failures into portable Relate causal graphs (.rl) with an interactive browser debugger, Cypher agent, and relationship-driven testcase generator.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "rtl-graph": "./bin/rtl-graph.mjs",
+    "rtl-causal-graph": "./bin/rtl-graph.mjs"
+  },
+  "files": [
+    "bin/",
+    "pipeline/",
+    "agent/",
+    "web/",
+    "configs/",
+    "skills/",
+    "README.md",
+    "Dockerfile",
+    "docker-compose.yml",
+    "scripts/",
+    "requirements.txt",
+    "frontend/"
+  ],
+  "scripts": {
+    "open": "node bin/rtl-graph.mjs open",
+    "test": "node tests/test_web_queries.mjs && python3 -m unittest discover -s tests -v",
+    "docker": "node bin/rtl-graph.mjs docker",
+    "self-test": "node bin/rtl-graph.mjs self-test",
+    "build:ui": "rm -rf web/app-bundle && cd frontend && npm run build"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "verilog",
+    "rtl",
+    "hardware-verification",
+    "relate",
+    "neo4j",
+    "cypher",
+    "yosys",
+    "iverilog",
+    "mcp"
+  ]
+}

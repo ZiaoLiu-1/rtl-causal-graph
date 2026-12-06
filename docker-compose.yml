@@ -1,0 +1,16 @@
+services:
+  rtl-causal-graph:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: rtl-causal-graph:latest
+    container_name: rtl-causal-graph
+    ports:
+      - "${RTL_GRAPH_PORT:-8000}:8000"
+    environment:
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-5-mini}
+      - RTL_GRAPH_SKIP_SELFTEST=${RTL_GRAPH_SKIP_SELFTEST:-0}
+    volumes:
+      # Optional: mount your own Verilog repo at /workspace to run rtl-graph init/build
+      - ${RTL_WORKSPACE:-./examples}:/workspace:ro

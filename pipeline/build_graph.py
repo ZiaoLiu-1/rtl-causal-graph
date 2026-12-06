@@ -1,0 +1,549 @@
+"""Build one Relate store (.rl) for a simulation run with failing checks.
+
+Every output value the testbench checks is an observation (pass = matches the reference run, fail = differs).
+Each observation is sliced back through the design: a dynamic slice over the Yosys word-level netlist and the
+recorded waveform. Failing observations also get their causal events (register and memory writes) linked by
+CAUSED_BY, so a cause path is a graph path from the wrong pin back to a source line.
+
+Graph written to the store:
+  (:CaseMeta)                      design, tests, outputs, counts, and the planted change when there is one
+  (:Line {no, text})               the source, one node per line
+  (:Obs {n, id, test, out, ...})   one checked output value
+  (:Event {n, id, signal, edge, value, pre_value, ...})   one register or memory write on a failure's cause tree
+  (:WaveSample {test, edge, ...})  watched registers and outputs at every edge of a test that failed
+  (Obs)-[:ROOT_EVENT]->(Event)     the wrong pin value
+  (Event)-[:CAUSED_BY {hop, via_kind, via_line}]->(Event)
+  (Event)-[:AT]->(Line)            the statement that made the write
+  (Obs)-[:TOUCHES {first_edge, hop, role, sig, post_val}]->(Line)   lines in the observation's slice
+
+Observation and event numbers (n) are stored in the file, so the web page and the agent use the same ids.
+
+Usage:
+  python pipeline/build_graph.py --config configs/picorv32.json --golden examples/picorv32/golden \\
+      --cases examples/picorv32/cases --case m22 --out stores/picorv32-m22.rl
+"""
+import argparse
+import bisect
+import json
+import math
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from tracer import Design  # noqa: E402
+from slicer import Slicer  # noqa: E402
+import spectrum as engine  # noqa: E402
+
+ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+ap.add_argument('--config', required=True, type=Path, help='design config (top, clock, tests, outputs, watch)')
+ap.add_argument('--golden', required=True, type=Path, help='folder with one reference run per test')
+ap.add_argument('--cases', required=True, type=Path, help='folder with mutants.json and one folder per case')
+ap.add_argument('--case', required=True, help='case id, e.g. m22')
+ap.add_argument('--out', required=True, type=Path, help='output store, e.g. stores/picorv32-m22.rl')
+ap.add_argument('--name', default=None, help='display name for the case')
+ap.add_argument('--hops', type=int, default=2, help='control-dependence hops followed past each write')
+ap.add_argument('--tests', default='', help='comma-separated subset of tests, for quick runs')
+args = ap.parse_args()
+
+config = json.loads(args.config.read_text())
+engine.configure(args.golden.resolve(), args.cases.resolve(), config)
+tests = [t for t in engine.TESTS if not args.tests or t in args.tests.split(',')]
+outputs = list(config['outputs'])
+watch = list(config.get('watch', []))
+short = config.get('watch_short', {})
+defines = tuple(config['defines'] + config['case_defines'].get(args.case, []))
+case_dir = args.cases / args.case
+rtl = (case_dir / 'project.v').read_text()
+src = rtl.split('\n')
+
+
+def sanitize(lines, defines):
+    """One version of the source: inactive `ifdef branches, and the directives themselves, become blank lines."""
+    out, stack = [], []  # stack of (active, taken_any)
+    for ln in lines:
+        st = ln.strip()
+        m = re.match(r'`(ifdef|ifndef|elsif|else|endif)\b\s*(\w*)', st)
+        if m:
+            kw, name = m.groups()
+            if kw in ('ifdef', 'ifndef'):
+                on = (name in defines) == (kw == 'ifdef')
+                parent = all(a for a, _ in stack)
+                stack.append((parent and on, on))
+            elif kw == 'elsif':
+                _, taken = stack.pop()
+                parent = all(x for x, _ in stack)
+                on = not taken and name in defines
+                stack.append((parent and on, taken or on))
+            elif kw == 'else':
+                _, taken = stack.pop()
+                parent = all(x for x, _ in stack)
+                stack.append((parent and not taken, True))
+            else:
+                stack.pop()
+            out.append('')
+            continue
+        if stack and not all(a for a, _ in stack):
+            out.append('')
+            continue
+        out.append(ln.rstrip())
+    return out
+
+
+clean = sanitize(src, defines)
+meta = engine.meta.get(args.case, {})
+bug = ([meta['line']] + ([meta['line2']] if 'line2' in meta else [])) if meta else []
+
+
+def hexv(v, width):
+    """0x-prefixed hex; a value with unknown bits keeps one digit per nibble: x or z when the whole nibble is,
+    X when it is mixed."""
+    if isinstance(v, int):
+        return '0x' + format(v, 'x').rjust((width + 3) // 4, '0')
+    s = str(v).lower()
+    if not s or any(c not in '01xz' for c in s):
+        return str(v)
+    s = s.rjust(((len(s) + 3) // 4) * 4, s[0] if s[0] in 'xz' else '0')
+    digits = []
+    for i in range(0, len(s), 4):
+        nib = s[i:i + 4]
+        if all(c in '01' for c in nib):
+            digits.append(format(int(nib, 2), 'x'))
+        elif nib in ('xxxx', 'zzzz'):
+            digits.append(nib[0])
+        else:
+            digits.append('X')
+    return '0x' + ''.join(digits)
+
+
+
+def bits_mask(indices, width):
+    if not indices or width <= 0:
+        return None
+    m = 0
+    for idx in indices:
+        if isinstance(idx, int) and 0 <= idx < width:
+            m |= (1 << idx)
+    return hexv(m, width) if m else None
+
+
+def classify_delta(val, ref_val):
+    if ref_val is None:
+        return 'no_ref'
+    if val is None:
+        return 'unknown'
+    sv = str(val).lower().removeprefix('0x')
+    sr = str(ref_val).lower().removeprefix('0x')
+    if any(c in sv for c in 'xz') or any(c in sr for c in 'xz'):
+        return 'unknown'
+    return 'same' if sv == sr else 'different'
+
+
+def run_starts(Dg, E):
+    """1-based edges at which a run starts inside a test (config run_start: a signal rising, e.g. resetn)."""
+    rs = config.get('run_start')
+    if not rs or rs['signal'] not in Dg.m['netnames']:
+        return []
+    bits = Dg.m['netnames'][rs['signal']]['bits']
+    return [k + 1 for k in range(len(E) - 1)
+            if Dg.word(bits, E[k] - 1) == 0 and Dg.word(bits, E[k + 1] - 1) == 1]
+
+
+t_start = time.time()
+line_rows, obs_rows, touch_rows, ev_rows, cause_rows, root_rows, at_rows, wave_rows = [], [], [], [], [], [], [], []
+pass_rows = []
+ef, ep, F, P = {}, {}, 0, 0
+default_info = {}
+first_slicer = None
+
+for test in tests:
+    t_test = time.time()
+    Dm = Design(f'{case_dir}/{test}', clock=config['clock'], top=config['top'])
+    Dg = engine.golden(test)
+    S = Slicer(Dm, rtl, f'{case_dir}/{test}/pre.il', defines, hops=args.hops, cap=config['cap'],
+               compress=config['compress'])
+    first_slicer = first_slicer or S
+    E = Dm.edges
+
+    def tns(e1):  # 1-based edge -> ns
+        return E[e1 - 1] / 1000.0 if 1 <= e1 <= len(E) else None
+
+    starts = run_starts(Dg, E)
+
+    def rel(e1):
+        i = bisect.bisect_right(starts, e1) - 1
+        return (e1 - starts[i], f'run{i + 1}') if i >= 0 else (None, 'setup')
+
+    obs = engine.observations(Dm, Dg)
+    nxt = {}
+    for o in obs:
+        nxt.setdefault(o['out'], []).append(o['k'])
+    has_fail = any(o['fail'] for o in obs)
+    for o in obs:
+        if not o['bits']:
+            continue
+        k, out = o['k'], o['out']
+        oid = f'{test}:{out}:{k}'
+        mb, gb = Dm.m['netnames'][out]['bits'], Dg.m['netnames'][out]['bits']
+        a, x = Dm.word(mb, o['t']), Dg.word(gb, o['t'])
+        ks = nxt[out]
+        j = ks.index(k)
+        end = (ks[j + 1] - 1) if j + 1 < len(ks) else len(E) - 1
+        r, sub = rel(k)
+        obs_rows.append(dict(id=oid, test=test, subcase=sub, out=out, start_edge=k, end_edge=end, rel_edge=r,
+                             time_ns=tns(k), expected=hexv(x, len(mb)), actual=hexv(a, len(mb)), fail=o['fail'],
+                             diff_mask=hexv((a ^ x) if isinstance(a, int) and isinstance(x, int) else 'x', len(mb))))
+        L = S.slice(o['bits'], o['t'], record=True, signal=out)
+        G = S.G
+        if o['fail']:
+            F += 1
+        else:
+            P += 1
+        for ln in L:
+            tgt = ef if o['fail'] else ep
+            tgt[ln] = tgt.get(ln, 0) + 1
+
+        # ---- TOUCHES: per line, the latest edge it acted at, fewest hops there
+        def edge_of(n):
+            if n['kind'] in ('assign', 'hold', 'mem'):
+                return n['k'] + 1
+            if n['kind'] == 'root':
+                return k
+            return bisect.bisect_right(E, n['t']) + (0 if n.get('root') else 1)
+
+        best = {}
+        for key, n in G['nodes'].items():
+            for ln, role in n['lines']:
+                e1 = edge_of(n)
+                hop = args.hops - n.get('hops', args.hops)
+                cand = (e1, -hop)
+                if ln not in best or cand > best[ln][0]:
+                    best[ln] = (cand, key, role)
+        if not o['fail']:  # passing checks only feed the line counts: a bare TOUCHES edge per line
+            pass_rows.extend(dict(o=oid, l=ln) for ln in best)
+            continue
+        for ln, ((e1, nh), key, role) in best.items():
+            n = G['nodes'][key]
+            sig = pre = post = None
+            if n['kind'] == 'assign':
+                regbits = Dm.m['netnames'].get(n['reg'], {}).get('bits')
+                sig = n['reg']
+                if regbits:
+                    pre = hexv(Dm.word(regbits, E[n['k']] - 1), len(regbits))
+                    tp = E[n['k'] + 1] - 1 if n['k'] + 1 < len(E) else E[n['k']] + 1
+                    post = hexv(Dm.word(regbits, tp), len(regbits))
+            elif n['kind'] == 'mem':
+                c = Dm.cells[n['cell']]
+                sig = f"{c['parameters'].get('MEMID', 'mem').lstrip(chr(92))}[{n['addr']}]"
+                post = hexv(Dm.word(c['connections']['DATA'], n['t']), len(c['connections']['DATA']))
+            elif n['kind'] == 'comb':
+                c = Dm.cells[n['cell']]
+                if role in ('decision', 'label') and n.get('switch') is not None:
+                    sw = n['switch']
+                    if sw.is_if:
+                        c1 = next(x for x in sw.cases if not x.is_default)
+                        if c1.src and c1.src[0] == c1.src[2]:
+                            sig = src[c1.src[0] - 1][c1.src[1] - 1:c1.src[3] - 1].strip()
+                        else:
+                            sig = sw.sig.lstrip('\\')
+                        taken = S.case_at(sw, n['t'])
+                        post = 'true' if taken is not None and taken is not False and not taken.is_default else 'false'
+                    else:
+                        sig = re.sub(r'\\(\S+) \[', r'\1[', sw.sig).lstrip('\\')
+                        bits = S.sig_bits(sw.sig)
+                        post = hexv(Dm.word(bits, n['t']), len(bits)) if bits else None
+                else:
+                    outs = [p for p, d in c.get('port_directions', {}).items() if d == 'output']
+                    ob_ = c['connections'][outs[0]] if outs else []
+                    sig = Dm.label(ob_)
+                    post = hexv(Dm.word(ob_, n['t']), len(ob_)) if ob_ else None
+                    rr = S.rng.get(n['cell'])
+                    if (not sig or sig.startswith('(')) and rr and rr[0] == rr[2]:  # unnamed wire: its source text
+                        sig = src[rr[0] - 1][rr[1] - 1:rr[3] - 1].strip()[:60]
+            touch_rows.append(dict(o=oid, l=ln, first_edge=e1, first_time_ns=tns(e1), hop=-nh,
+                                   via_kind='data' if nh == 0 else 'control', role=role, sig=sig,
+                                   pre_val=pre, post_val=post))
+
+        # ---- causal events for a failing observation: contract the traversal to register-level events
+        nodes = G['nodes']
+        adj = {}
+        for u, v, dep in G['edges']:
+            adj.setdefault(u, []).append((v, dep))
+
+        def is_ev(key):
+            return key == 0 or nodes[key]['kind'] in ('assign', 'hold', 'mem')
+
+        def first_line(key, roles):
+            return next((ln for ln, rl in nodes[key]['lines'] if rl in roles), None)
+
+        contracted = {}
+        for ev in [key for key in nodes if is_ev(key)]:
+            # 0/1 BFS through combinational nodes: weight 1 for a control step
+            dist = {ev: (0, None)}
+            dq = [ev]
+            reached = {}
+            while dq:
+                u = dq.pop(0)
+                du, vl = dist[u]
+                for v, dep in adj.get(u, ()):
+                    w = 1 if dep == 'control' else 0
+                    nvl = vl if (vl is not None or dep != 'control') else first_line(u, ('decision', 'select', 'read', 'index'))
+                    cand = (du + w, nvl)
+                    if is_ev(v):
+                        if v != ev and (v not in reached or cand[0] < reached[v][0]):
+                            reached[v] = cand
+                        continue
+                    if v not in dist or cand[0] < dist[v][0]:
+                        dist[v] = cand
+                        (dq.insert(0, v) if w == 0 else dq.append(v))
+            contracted[ev] = reached
+
+        # one event per register (or memory word) write: bit groups of the same write are merged
+        def canon(key):
+            return key if key == 0 else (nodes[key]['kind'], nodes[key]['cell'], nodes[key]['k'])
+
+        rep_of, merged, merged_bits = {}, {}, {}
+        for u, reached in contracted.items():
+            cu = canon(u)
+            rep_of.setdefault(cu, u)
+            if u != 0:
+                merged_bits.setdefault(cu, set()).update(nodes[u].get('bits') or ())
+            for v, (hop, vl) in reached.items():
+                cv = canon(v)
+                rep_of.setdefault(cv, v)
+                if v != 0:
+                    merged_bits.setdefault(cv, set()).update(nodes[v].get('bits') or ())
+                if cu == cv:
+                    continue
+                cur = merged.setdefault(cu, {})
+                if cv not in cur or hop < cur[cv][0]:
+                    cur[cv] = (hop, vl)
+        def write_line(key):
+            """The statement that made this write: its assignment line, or else the first expression reached
+            through the data inputs of the write (the slicer does not always tag the assignment itself)."""
+            l_ = first_line(key, ('assign', 'mem_write'))
+            if l_:
+                return l_
+            seen, dq = {key}, [key]
+            while dq:
+                u = dq.pop(0)
+                for v, dep in adj.get(u, ()):
+                    if dep != 'data' or v in seen or is_ev(v):
+                        continue
+                    seen.add(v)
+                    l2 = first_line(v, ('assign', 'expr', 'mem_write'))
+                    if l2:
+                        return l2
+                    dq.append(v)
+            return None
+
+        ev_lines = {}
+        for key in nodes:
+            if is_ev(key) and key != 0:
+                l_ = write_line(key)
+                if l_:
+                    ev_lines.setdefault(canon(key), l_)
+        contracted = merged
+        nodes = dict(nodes)
+        nodes.update({cu: nodes[rv] for cu, rv in rep_of.items() if cu != 0})
+        # shortest-step tree from the root; among parents prefer data, then the latest event
+        step, parent = {0: 0}, {}
+        frontier = [0]
+        while frontier:
+            nxt_f = []
+            for u in frontier:
+                for v, (hop, vl) in sorted(contracted.get(u, {}).items(),
+                                           key=lambda kv: (kv[1][0], -nodes[kv[0]].get('k', 0))):
+                    if v not in step:
+                        step[v] = step[u] + 1
+                        parent[v] = (u, hop, vl)
+                        nxt_f.append(v)
+            frontier = nxt_f
+        # an output that is itself a register: the wrong pin value and the write that produced it are one step
+        fold = None
+        kids0 = [v for v, (pu, _, _) in parent.items() if pu == 0]
+        if len(kids0) == 1:
+            c0 = kids0[0]
+            n0 = nodes[c0]
+            if n0['kind'] == 'assign' and n0.get('reg') == out and n0['k'] + 1 == k and parent[c0][1] == 0:
+                fold = c0
+                for v, (pu, hop, vl) in list(parent.items()):
+                    if pu == fold:
+                        parent[v] = (0, hop, vl)
+                del parent[fold], step[fold]
+                for v in step:
+                    if v != 0:
+                        step[v] -= 1
+        order = {key: i for i, key in enumerate(step)}
+
+        def eid(key):
+            return f'{oid}#{order[key]}'
+
+        at_out = next((i + 1 for i, line in enumerate(src)
+                       if re.match(r'\s*assign\s+' + re.escape(out) + r'\b', line)), None)
+        root_diff_mask = hexv((a ^ x) if isinstance(a, int) and isinstance(x, int) else 'x', len(mb))
+        for key in step:
+            n = nodes[key]
+            if key == 0:
+                val_h, exp_h = hexv(a, len(mb)), hexv(x, len(mb))
+                ev_rows.append(dict(id=eid(key), obs=oid, kind='pin_mismatch', signal=out, edge=k, time_ns=tns(k),
+                                    rel_edge=r, value=val_h, expected_value=exp_h, step=0,
+                                    pre_value=hexv(Dm.word(mb, E[k - 1] - 1), len(mb)) if k >= 1 else None,
+                                    bit_mask=root_diff_mask, ref_value=exp_h, delta='different'))
+                root_rows.append(dict(o=oid, e=eid(key)))
+                root_line = at_out or (ev_lines.get(fold) if fold is not None else None)
+                if root_line:
+                    at_rows.append(dict(e=eid(key), l=root_line))
+                continue
+            e1 = n['k'] + 1
+            pre = ref_val = bmask = None
+            if n['kind'] == 'mem':
+                c = Dm.cells[n['cell']]
+                sig = f"{c['parameters'].get('MEMID', 'mem').lstrip(chr(92))}[{n['addr']}]"
+                w_bits = c['connections']['DATA']
+                val = hexv(Dm.word(w_bits, n['t']), len(w_bits))
+                bmask = bits_mask(merged_bits.get(key), len(w_bits))
+            else:
+                regbits = Dm.m['netnames'].get(n['reg'], {}).get('bits') or []
+                sig = n['reg']
+                tp = E[n['k'] + 1] - 1 if n['k'] + 1 < len(E) else E[n['k']] + 1
+                val = hexv(Dm.word(regbits, tp), len(regbits)) if regbits else None
+                pre = hexv(Dm.word(regbits, E[n['k']] - 1), len(regbits)) if regbits else None
+                bmask = bits_mask(merged_bits.get(key), len(regbits))
+                g_regbits = Dg.m['netnames'].get(sig, {}).get('bits') if Dg else None
+                if g_regbits and len(g_regbits) == len(regbits) and n['k'] < len(Dg.edges):
+                    gtp = Dg.edges[n['k'] + 1] - 1 if n['k'] + 1 < len(Dg.edges) else Dg.edges[n['k']] + 1
+                    ref_val = hexv(Dg.word(g_regbits, gtp), len(g_regbits))
+            delta_kind = classify_delta(val, ref_val)
+            ev_rows.append(dict(id=eid(key), obs=oid,
+                                kind={'assign': 'assign', 'hold': 'hold', 'mem': 'mem_write'}[n['kind']],
+                                signal=sig, edge=e1, time_ns=tns(e1), rel_edge=rel(e1)[0], value=val,
+                                expected_value=None, step=step[key], pre_value=pre,
+                                bit_mask=bmask, ref_value=ref_val, delta=delta_kind))
+            ln = ev_lines.get(key)
+            if ln:
+                at_rows.append(dict(e=eid(key), l=ln))
+
+        # Preserve full observation-scoped multi-parent DAG (acyclic: step[u] < step[v])
+        emitted_edges = set()
+        for v, (pu, hop, vl) in parent.items():
+            emitted_edges.add((pu, v))
+            cause_rows.append(dict(
+                a=eid(pu), b=eid(v), hop=hop, via_kind='data' if hop == 0 else 'control',
+                via_line=vl, is_primary=True, edge_uid=f'{oid}:{order[pu]}->{order[v]}:{hop}:{vl or 0}'
+            ))
+        for raw_u, reached in contracted.items():
+            u = 0 if (fold is not None and raw_u == fold) else raw_u
+            if u not in step:
+                continue
+            for v, (hop, vl) in reached.items():
+                if v == fold or v not in step or v == 0 or u == v:
+                    continue
+                if step[u] >= step[v] or (u, v) in emitted_edges:
+                    continue
+                emitted_edges.add((u, v))
+                cause_rows.append(dict(
+                    a=eid(u), b=eid(v), hop=hop, via_kind='data' if hop == 0 else 'control',
+                    via_line=vl, is_primary=False, edge_uid=f'{oid}:{order[u]}->{order[v]}:{hop}:{vl or 0}'
+                ))
+
+    # ---- wave samples for tests with failures
+    if has_fail:
+        for e1 in range(1, len(E)):
+            pre_t, post_t = E[e1 - 1] - 1, E[e1] - 1
+            w = dict(test=test, edge=e1, rel_edge=rel(e1)[0], time_ns=tns(e1))
+            for nm in watch:
+                if nm in Dm.m['netnames']:
+                    bits = Dm.m['netnames'][nm]['bits']
+                    s_ = short.get(nm, nm)
+                    w[f'pre_{s_}'] = hexv(Dm.word(bits, pre_t), len(bits))
+                    w[f'post_{s_}'] = hexv(Dm.word(bits, post_t), len(bits))
+            for o_ in outputs:
+                mb, gb = Dm.m['netnames'][o_]['bits'], Dg.m['netnames'][o_]['bits']
+                w[o_] = hexv(Dm.word(mb, post_t), len(mb))
+                w[f'exp_{o_}'] = hexv(Dg.word(gb, post_t), len(gb))
+            wave_rows.append(w)
+    nfail = sum(1 for o in obs if o['fail'])
+    print(f'  {test}: {len(obs)} observations ({nfail} failing), {time.time() - t_test:.0f}s', flush=True)
+
+# ---- lines: is_default / block range from the compiler's switch tree
+for sw in first_slicer.P.switches:
+    if sw.is_if or not sw.src or sw.default is None:
+        continue
+    it = first_slicer.label_line(sw.default)
+    if it:
+        for ln in range(it[1][0], it[1][1] + 1):
+            default_info[ln] = (sw.src[0], sw.src[2])
+for i, text in enumerate(clean, 1):
+    d = default_info.get(i)
+    line_rows.append(dict(no=i, text=text, is_default=d is not None, block_start=d[0] if d else None,
+                          block_end=d[1] if d else None))
+
+# ---- stable numbers shared by the store, the web page and the agent
+obs_rows.sort(key=lambda r: (tests.index(r['test']), outputs.index(r['out']), r['start_edge']))
+for i, r in enumerate(obs_rows):
+    r['n'] = i
+for i, r in enumerate(ev_rows):
+    r['n'] = i
+
+name = args.name or (f"{meta.get('id', args.case)}: {meta.get('op', '')} at L{meta.get('line', '?')}" if meta else args.case)
+case = dict(id=args.case, name=name, design=config.get('design', config['top']), top=config['top'],
+            tests=tests, outputs=outputs, watch=[short.get(w, w) for w in watch],
+            total_tests=len(tests), total_obs=F + P, fail_obs=F, pass_obs=P,
+            has_ground_truth=bool(bug), mutated_lines=bug,
+            mutant_note=(f"{meta.get('before', '').strip()}  ->  {meta.get('after', '').strip()}" if meta else ''))
+
+# ---- write the store
+import relate  # noqa: E402
+
+if args.out.exists():
+    args.out.unlink()
+args.out.parent.mkdir(parents=True, exist_ok=True)
+db = relate.connect(str(args.out))
+
+
+def load(q, rows, n=5000):
+    for i in range(0, len(rows), n):
+        db.execute(q, {'rows': rows[i:i + n]})
+
+
+t0 = time.time()
+db.execute("CREATE (m:CaseMeta) SET m = $c", {'c': case})
+load("UNWIND $rows AS r CREATE (:Line {no: r.no, text: r.text, is_default: r.is_default, "
+     "block_start: r.block_start, block_end: r.block_end})", line_rows)
+load("UNWIND $rows AS r CREATE (:Obs {n: r.n, id: r.id, test: r.test, subcase: r.subcase, out: r.out, "
+     "diff_mask: r.diff_mask, start_edge: r.start_edge, end_edge: r.end_edge, rel_edge: r.rel_edge, "
+     "time_ns: r.time_ns, expected: r.expected, actual: r.actual, fail: r.fail})", obs_rows)
+load("UNWIND $rows AS r CREATE (:Event {n: r.n, id: r.id, obs: r.obs, kind: r.kind, signal: r.signal, "
+     "edge: r.edge, time_ns: r.time_ns, rel_edge: r.rel_edge, value: r.value, pre_value: r.pre_value, "
+     "expected_value: r.expected_value, step: r.step, bit_mask: r.bit_mask, ref_value: r.ref_value, delta: r.delta})", ev_rows)
+for q in ("CREATE INDEX obs_id FOR (o:Obs) ON (o.id)", "CREATE INDEX obs_n FOR (o:Obs) ON (o.n)",
+          "CREATE INDEX line_no FOR (l:Line) ON (l.no)", "CREATE INDEX ev_id FOR (e:Event) ON (e.id)",
+          "CREATE INDEX ev_n FOR (e:Event) ON (e.n)", "CREATE INDEX wave_test FOR (w:WaveSample) ON (w.test)"):
+    db.execute(q)
+load("UNWIND $rows AS r MATCH (o:Obs {id: r.o}), (l:Line {no: r.l}) CREATE (o)-[:TOUCHES {first_edge: r.first_edge, "
+     "first_time_ns: r.first_time_ns, hop: r.hop, via_kind: r.via_kind, role: r.role, sig: r.sig, pre_val: r.pre_val, "
+     "post_val: r.post_val}]->(l)", touch_rows)
+load("UNWIND $rows AS r MATCH (o:Obs {id: r.o}), (l:Line {no: r.l}) CREATE (o)-[:TOUCHES]->(l)", pass_rows)
+load("UNWIND $rows AS r MATCH (o:Obs {id: r.o}), (e:Event {id: r.e}) CREATE (o)-[:ROOT_EVENT]->(e)", root_rows)
+load("UNWIND $rows AS r MATCH (a:Event {id: r.a}), (b:Event {id: r.b}) "
+     "CREATE (a)-[:CAUSED_BY {hop: r.hop, via_kind: r.via_kind, via_line: r.via_line, is_primary: r.is_primary, edge_uid: r.edge_uid}]->(b)", cause_rows)
+load("UNWIND $rows AS r MATCH (e:Event {id: r.e}), (l:Line {no: r.l}) CREATE (e)-[:AT]->(l)", at_rows)
+keys = sorted(set(k for w in wave_rows for k in w))
+load("UNWIND $rows AS r CREATE (w:WaveSample) SET w = r", [{k: w.get(k) for k in keys} for w in wave_rows])
+db.commit()
+print(f"{args.case}: {len(obs_rows)} observations ({F} failing), {len(touch_rows)} + {len(pass_rows)} TOUCHES, {len(ev_rows)} events, "
+      f"{len(cause_rows)} CAUSED_BY, {len(wave_rows)} wave samples; slicing {t0 - t_start:.0f}s, "
+      f"store {time.time() - t0:.0f}s, {args.out.stat().st_size:,} bytes")
+
+# reference ranking from Python, for checking the Cypher ranking in the page
+score = {ln: ef[ln] / math.sqrt(F * (ef[ln] + ep.get(ln, 0))) for ln in ef} if F else {}
+top = sorted(score.items(), key=lambda kv: -kv[1])[:5]
+print('top lines by Ochiai:', ', '.join(f'L{ln} {s:.3f}' for ln, s in top))
+if bug and F:
+    sb = max(score.get(b, 0.0) for b in bug)
+    better = sum(1 for s in score.values() if s > sb + 1e-12)
+    equal = sum(1 for s in score.values() if abs(s - sb) <= 1e-12)
+    print(f'planted change L{bug[0]}: rank {better + 1}-{better + equal} of {len(score)}')

@@ -1,0 +1,11 @@
+.git
+.gitignore
+__pycache__
+*.pyc
+.pytest_cache
+node_modules
+.DS_Store
+scratch
+receipts
+*.tmp
+frontend/node_modules

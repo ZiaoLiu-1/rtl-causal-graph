@@ -1,0 +1,48 @@
+{
+  "design": "PicoRV32 (YosysHQ/picorv32 @ef203c2, ISC license)",
+  "top": "picorv32",
+  "clock": "clk",
+  "test_scopes": {
+    "p01_alu": "testbench.uut",
+    "p02_immediate": "testbench.uut",
+    "p03_branches": "testbench.uut",
+    "p04_memory": "testbench.uut",
+    "p05_jump": "testbench.uut",
+    "p06_shift": "testbench.uut",
+    "p07_loop": "testbench.uut"
+  },
+  "outputs": [
+    "trap",
+    "mem_valid",
+    "mem_instr",
+    "mem_addr",
+    "mem_wdata",
+    "mem_wstrb"
+  ],
+  "valid_when": {
+    "mem_instr": "mem_valid",
+    "mem_addr": "mem_valid",
+    "mem_wdata": "mem_valid",
+    "mem_wstrb": "mem_valid"
+  },
+  "defines": [],
+  "case_defines": {},
+  "cap": 20000,
+  "compress": "instance",
+  "validate_unknowns": true,
+  "validation_extra": {},
+  "max_truncated_fraction": 0.05,
+  "watch": [
+    "reg_pc",
+    "cpu_state",
+    "mem_rdata_q"
+  ],
+  "watch_short": {
+    "reg_pc": "pc",
+    "cpu_state": "state",
+    "mem_rdata_q": "rdata"
+  },
+  "run_start": {
+    "signal": "resetn"
+  }
+}

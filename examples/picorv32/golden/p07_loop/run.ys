@@ -1,0 +1,7 @@
+read_verilog ../../src/picorv32.v
+hierarchy -top picorv32
+write_rtlil pre.il
+proc -noopt
+opt_clean
+write_json word.json
+sim -r pins.fst -scope testbench.uut -a -vcd full.vcd -q

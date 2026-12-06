@@ -1,0 +1,430 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { fileURLToPath } from 'node:url';
+
+import { initSync, RelateDb } from '../web/vendor/relate/relate.js';
+import { loadCore, loadRest, appendTestcaseToGraph, makeRunner, Q } from '../web/js/graph.js';
+
+import { coneModel } from '../web/js/cone.js';
+import { computeLayout, eventModel, layout, suiteModel, neighborhood } from '../web/js/explorer.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+const wasmBytes = fs.readFileSync(path.join(ROOT, 'web', 'vendor', 'relate', 'relate_bg.wasm'));
+initSync({ module: wasmBytes });
+
+const cases = JSON.parse(fs.readFileSync(path.join(ROOT, 'web', 'cases.json'), 'utf8'));
+assert.equal(cases[0].id, 'picorv32-m06', 'Jump target (m06) must be the default first case');
+
+const EXPECTED = {
+  'picorv32-m06': { tests: 7, failTests: 2, passTests: 5, failObs: 68, bugLine: 1806 },
+  'picorv32-m22': { tests: 7, failTests: 7, passTests: 0, failObs: 53, bugLine: 585 },
+  'picorv32-m01': { tests: 7, failTests: 1, passTests: 6, failObs: 37, bugLine: 1042 },
+};
+
+const routingChecks = {
+  'picorv32-m06': ['p03_branches:mem_addr:122', 'p03_branches:mem_addr:204'],
+  'picorv32-m01': ['p03_branches:trap:172'],
+};
+
+async function assertVendorLayouts(model, mode) {
+  for (const engine of ['dagre', 'elk']) {
+    const { nodes, edgePaths, headers, w, h } = await computeLayout(model, mode, engine);
+    const byId = new Map(nodes.map(n => [n.id, n]));
+    assert.ok(Number.isFinite(w) && w > 0 && Number.isFinite(h) && h > 0);
+    assert.deepEqual(new Set(nodes.map(n => n.id)), new Set(model.nodes.map(n => n.id)));
+    for (const n of nodes) {
+      assert.ok([n.x, n.y, n.w, n.h].every(Number.isFinite), engine + ' must position ' + n.id);
+      assert.ok(n.w > 0 && n.h > 0 && n.x >= 0 && n.y >= 0 && n.x + n.w <= w + 0.01 && n.y + n.h <= h + 0.01);
+    }
+    assert.equal(edgePaths.size, model.edges.length);
+    for (const e of model.edges) {
+      const d = edgePaths.get(e.id);
+      assert.match(d, /^M/);
+      assert.match(d, /[LHVQC]/i);
+      assert.doesNotMatch(d, /NaN|Infinity|undefined/);
+      // The final arrow must still point into the recorded destination,
+      // including ELK links that leave and return to the same tier.
+      const coords = d.match(/-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/gi).map(Number);
+      for (const [id, x, y] of [[e.src, coords[0], coords[1]], [e.dst, ...coords.slice(-2)]]) {
+        const n = byId.get(id), epsilon = 0.01;
+        assert.ok(x >= n.x - epsilon && x <= n.x + n.w + epsilon &&
+          y >= n.y - epsilon && y <= n.y + n.h + epsilon &&
+          Math.min(Math.abs(x - n.x), Math.abs(x - n.x - n.w),
+            Math.abs(y - n.y), Math.abs(y - n.y - n.h)) < epsilon, engine + ' endpoint must touch ' + id);
+      }
+    }
+    if (engine === 'elk') {
+      assert.deepEqual(headers.map(header => header.title), [...new Set(model.columns)]);
+      for (const n of nodes) assert.equal(n.x, headers[n.col].x, 'ELK must align cards in the same tier');
+      for (let i = 1; i < headers.length; i++) {
+        assert.ok(headers[i].x >= headers[i - 1].x + headers[i - 1].w,
+          'ELK partitions must read left to right');
+      }
+    }
+  }
+}
+
+function assertEventTracks(obs, rows) {
+  const viewport = { width: 900, height: 600 };
+  const model = eventModel({ rows }, obs, [], new Set());
+  const bounds = layout(model, 'event', viewport);
+  const fit = Math.min((viewport.width - 56) / bounds.w, (viewport.height - 56) / bounds.h);
+  const byId = new Map(model.nodes.map(node => [node.id, node]));
+  const cardTop = Math.min(...model.nodes.map(n => n.y));
+  const cardBottom = Math.max(...model.nodes.map(n => n.y + n.h));
+  const corridors = { top: [], bottom: [] }, risers = [];
+  for (const e of model.edges) {
+    const a = byId.get(e.src), b = byId.get(e.dst);
+    if (Math.abs(a.col - b.col) < 2) continue;
+    assert.ok(e.track, obs.id + ' must route every multi-column link');
+    const y = e.track.y;
+    assert.ok(y > 21 && y < bounds.h, obs.id + ' track must clear the column headers and stay on canvas');
+    assert.ok(y < cardTop || y > cardBottom, obs.id + ' track crosses the card area');
+    const corridor = y < cardTop ? corridors.top : corridors.bottom;
+    const span = a.col < b.col ? b.x - (a.x + a.w) : a.x - (b.x + b.w);
+    corridor.push({ span, distance: y < cardTop ? cardTop - y : y - cardBottom });
+    if (a.col < b.col) risers.push(a.x + a.w + e.track.start, b.x - e.track.end);
+    else risers.push(a.x - e.track.start, b.x + b.w + e.track.end);
+  }
+  const totalMulti = corridors.top.length + corridors.bottom.length;
+  assert.ok(totalMulti > 0, obs.id + ' must route multi-column links');
+  for (const tracks of Object.values(corridors)) {
+    if (!tracks.length) continue;
+    tracks.sort((a, b) => a.distance - b.distance);
+    for (let i = 1; i < tracks.length; i++) {
+      assert.ok((tracks[i].distance - tracks[i - 1].distance) * fit >= 8,
+        obs.id + ' needs at least 8 screen pixels between tracks at Fit');
+      assert.ok(tracks[i].span >= tracks[i - 1].span, obs.id + ' longer spans belong outside shorter spans');
+    }
+  }
+  risers.sort((a, b) => a - b);
+  for (let i = 1; i < risers.length; i++) {
+    assert.ok((risers[i] - risers[i - 1]) * fit > 2.2, obs.id + ' spotlighted risers must remain distinct');
+  }
+}
+
+for (const c of cases) {
+  const exp = EXPECTED[c.id];
+  const gzPath = path.join(ROOT, 'web', c.file + '.gz');
+  const data = JSON.parse(zlib.gunzipSync(fs.readFileSync(gzPath)).toString('utf8'));
+
+  const db = new RelateDb();
+  await loadCore(db, data);
+  await loadRest(db, data);
+  const queryLog = [];
+  const run = makeRunner(db, (name, cypher, ms, count, params, sampleRows) =>
+    queryLog.push({ name, params, sampleRows }));
+
+  const failures = run('failures', Q.failures);
+  for (const id of routingChecks[c.id] || []) {
+    const obs = failures.find(f => f.id === id);
+    assert.ok(obs, 'missing routing fixture ' + id);
+    assertEventTracks(obs, run('routed event cone', Q.causalCone, { n: obs.n }));
+  }
+  const { n: firstFailure } = failures[0];
+  const cone = run('cone', Q.causalCone, { n: firstFailure });
+  assert.ok(cone.length > 1 && cone.length <= 129);
+  assert.deepEqual(queryLog.at(-1).sampleRows, cone);
+  const root = cone.find(r => r.depth === 0);
+  assert.ok(root);
+  assert.equal(root.effect, null);
+  assert.equal(root.rid, null);
+  const eventRows = new Map(cone.map(r => [r.event, r]));
+  const recordedLinks = new Set(data.caused.rows.map(([a, b, , kind, guard]) => JSON.stringify([a, b, kind, guard])));
+  for (const r of cone.filter(r => r.depth > 0)) {
+    assert.ok(r.depth <= 2 && eventRows.has(r.effect));
+    assert.ok(r.rid != null);
+    assert.ok(recordedLinks.has(JSON.stringify([r.effect, r.event, r.kind, r.guard])));
+  }
+
+  const tree = run('first failure tree', Q.chain, { n: firstFailure });
+  const parents = new Map(tree.map(r => [r.n, r.parent]));
+  const tip = tree.find(r => r.step > 2);
+  assert.ok(tip, 'exercise a focused event beyond the initial cone');
+  const pathIds = [];
+  for (let id = tip.n; id != null; id = parents.get(id)) pathIds.unshift(id);
+  const focused = run('focused path', Q.graphFocusPath, { n: firstFailure, path: pathIds });
+  assert.deepEqual([...new Set(focused.map(r => r.event))], pathIds);
+  for (const r of focused) {
+    if (r.depth > 0) assert.ok(recordedLinks.has(JSON.stringify([r.effect, r.event, r.kind, r.guard])));
+  }
+
+  if (c.id === 'picorv32-m01') {
+    const model = coneModel(cone, [root.event], new Set());
+    assert.ok(model.visible.size <= 16);
+    assert.ok(model.disclosures.length > 0);
+    const group = model.disclosures[0];
+    const expanded = coneModel(cone, [root.event], new Set([group.key]));
+    for (const id of group.hidden) {
+      assert.ok(expanded.visible.has(id));
+      assert.ok(expanded.links.some(link => link.event === id && link.effect === group.row.effect));
+    }
+    const heldObs = failures.find(f => f.out === 'mem_valid' && f.edge === 174);
+    assert.ok(heldObs, 'm01 must contain mem_valid @ Edge 174');
+    const heldCone = run('held cone', Q.causalCone, { n: heldObs.n });
+    const pin = heldCone.find(r => r.depth === 0 && r.signal === 'mem_valid' && r.edge === 174);
+    const hold = heldCone.find(r => r.effect === pin.event && r.event_kind === 'hold' && r.edge === 174);
+    const write = heldCone.find(r => r.effect === hold.event && r.edge === 173 && r.line === 570);
+    assert.ok(pin && hold && write, 'm01 must preserve mem_valid@174 -> hold@174 -> write@173 L570');
+    const parallel = { ...write, rid: 'parallel-link' };
+    const heldIds = [pin.event, hold.event, write.event];
+    const heldModel = coneModel([...heldCone, write, parallel], heldIds, new Set());
+    assert.ok(heldIds.every(n => heldModel.visible.has(n)));
+    assert.equal(heldModel.links.filter(r => r.effect === hold.event && r.event === write.event).length, 2);
+  }
+
+  const counts = run('schema', Q.schemaCounts);
+  assert.deepEqual(Object.fromEntries(counts.map(r => [r.kind, r.total])), {
+    Obs: data.obs.rows.length, ROOT_EVENT: data.root.rows.length, Event: data.events.rows.length,
+    CAUSED_BY: data.caused.rows.length, AT: data.at.rows.length, Line: data.lines.rows.length,
+  });
+  assert.ok(run('traversal', Q.causalTraversal).length > 0, 'schema example traverses live edges');
+
+  const meta = run('meta', Q.caseMeta)[0];
+  assert.equal(meta.fail_obs, exp.failObs, `${c.id} fail_obs`);
+
+  const summary = run('testcaseSummary', Q.testcaseSummary);
+  assert.equal(summary.length, exp.tests, `${c.id} should return all 7 tests`);
+  const failTests = summary.filter(r => r.fail_obs > 0);
+  const passTests = summary.filter(r => r.fail_obs === 0);
+  assert.equal(failTests.length, exp.failTests, `${c.id} failing test count`);
+  assert.equal(passTests.length, exp.passTests, `${c.id} passing test count`);
+
+  const groups = run('pin groups', Q.graphPinGroups);
+  const roots = run('root flows', Q.graphRootFlows);
+  const flows = run('signal flows', Q.graphSignalFlows);
+  const signals = run('signal coverage', Q.graphSignals);
+  const lines = run('convergent lines', Q.graphConvergentLines);
+  for (const rows of [groups, roots, flows, signals, lines]) assert.ok(rows.length > 0);
+  const testNames = new Set(failTests.map(r => r.test));
+  assert.deepEqual(new Set(groups.map(r => r.test)), testNames);
+  assert.equal(groups.reduce((sum, row) => sum + row.fails, 0), exp.failObs);
+  const rootEvents = new Set(data.root.rows.map(([, event]) => event));
+  for (const row of groups) {
+    const matching = failures.filter(r => r.test === row.test && r.out === row.pin);
+    assert.equal(row.fails, matching.length);
+    assert.equal(row.first_edge, Math.min(...matching.map(r => r.edge)));
+    assert.ok(matching.some(r => r.n === row.first_obs));
+    assert.ok(rootEvents.has(row.sample_root));
+  }
+
+  // Verify each aggregate's witness against public relationships. A depth-zero
+  // flow needs a ROOT_EVENT endpoint even when the same pair recurs farther upstream.
+  const bySignal = new Map(signals.map(row => [row.signal, row]));
+  const causes = new Map();
+  for (const [effect, cause, , kind] of data.caused.rows) {
+    if (!causes.has(cause)) causes.set(cause, []);
+    causes.get(cause).push({ effect, kind });
+  }
+  for (const row of [...roots, ...flows, ...signals, ...lines]) {
+    assert.equal(row.test_list.length, row.tests);
+    assert.equal(new Set(row.test_list).size, row.tests);
+    assert.ok(row.test_list.every(test => testNames.has(test)));
+    assert.ok(row.tests > 0 && row.tests <= row.fails && row.fails <= exp.failObs);
+    assert.ok(failures.some(r => r.n === row.sample_obs && row.test_list.includes(r.test)));
+    const signal = row.src_signal ?? row.signal;
+    assert.equal(data.events.rows[row.sample_event][3], signal);
+    assert.ok(row.fails <= bySignal.get(signal).fails);
+  }
+  for (const [rows, direct] of [[roots, true], [flows, false]]) {
+    for (const row of rows) {
+      assert.ok(causes.get(row.sample_event).some(({ effect, kind }) =>
+        kind === row.kind && data.events.rows[effect][3] === row.dst_signal &&
+        (!direct || rootEvents.has(effect))));
+    }
+  }
+  const at = new Set(data.at.rows.map(([event, line]) => `${event}:${line}`));
+  for (const r of lines) {
+    assert.ok(at.has(`${r.sample_event}:${r.line}`));
+    assert.equal(r.code, data.lines.rows[r.line - 1][1]);
+    assert.equal(r.pass_reads, data.lines.rows[r.line - 1][5]);
+  }
+  const expectedLines = { 'picorv32-m06': [575, 1806], 'picorv32-m22': [585, 1950], 'picorv32-m01': [1623] };
+  const model = suiteModel({ groups, roots, flows, signals, lines, receipts: {} });
+  if (c.id === 'picorv32-m06') {
+    await assertVendorLayouts(model, 'suite');
+    await assertVendorLayouts(eventModel({ rows: cone }, failures[0], [], new Set()), 'event');
+    console.log('PASS m06 vendor layouts: Dagre and ELK routed both suite and event graphs');
+  }
+  const expectedSignals = {
+    'picorv32-m06': ['reg_out', 'reg_next_pc', 'reg_pc', 'decoded_imm'],
+    'picorv32-m22': ['mem_do_prefetch', 'mem_do_rinst', 'cpu_state', 'trap'],
+    'picorv32-m01': ['cpu_state', 'trap', 'mem_valid'],
+  };
+  assert.ok(model.nodes.length <= 26);
+  for (const signal of expectedSignals[c.id]) {
+    assert.ok(model.nodes.some(n => ['signal', 'pin'].includes(n.type) && n.signal === signal));
+  }
+  const inspectedSignal = expectedSignals[c.id][0];
+  const sources = run('statements for selected signal', Q.graphSignalSources, { signal: inspectedSignal });
+  assert.ok(sources.length > 1);
+  assert.equal(new Set(sources.map(r => r.line)).size, sources.length);
+  for (const row of sources) {
+    assert.equal(row.signal, inspectedSignal);
+    assert.ok(at.has(`${row.sample_event}:${row.line}`));
+    assert.ok(row.fails <= bySignal.get(inspectedSignal).fails);
+  }
+  for (const edge of model.edges) {
+    assert.ok(model.nodes.some(n => n.id === edge.src) && model.nodes.some(n => n.id === edge.dst));
+    const chain = neighborhood(model, edge);
+    assert.ok(chain.edges.has(edge.id) && chain.nodes.has(edge.src) && chain.nodes.has(edge.dst));
+  }
+  for (const line of expectedLines[c.id]) {
+    assert.ok(lines.some(r => r.line === line && r.fails === exp.failObs), `${c.id} must surface L${line}`);
+    const statement = model.nodes.find(n => n.type === 'line' && n.line === line);
+    assert.ok(statement, `L${line} must remain visible after capping the graph`);
+    const chain = neighborhood(model, statement);
+    assert.ok(model.nodes.some(n => n.type === 'group' && chain.nodes.has(n.id)));
+    if (c.id === 'picorv32-m06' && line === 1806) {
+      const active = model.nodes.filter(n => chain.nodes.has(n.id));
+      for (const title of [...expectedSignals[c.id], ...testNames, 'mem_addr']) {
+        assert.ok(active.some(n => n.title === title), `L1806 must spotlight ${title}`);
+      }
+      assert.ok(active.length < model.nodes.length);
+    }
+  }
+  if (c.id === 'picorv32-m06') {
+    assert.deepEqual(testNames, new Set(['p03_branches', 'p07_loop']));
+    for (const src of ['reg_out', 'reg_next_pc']) {
+      assert.ok(roots.some(r => r.src_signal === src && r.dst_signal === 'mem_addr' && r.kind === 'data'));
+    }
+  }
+  if (c.id === 'picorv32-m01') {
+    assert.ok(flows.some(r => r.src_signal === 'cpu_state' && r.dst_signal === 'trap' &&
+      r.kind === 'control' && r.fails === 37));
+  }
+  console.log(`PASS ${c.id} explorer: ${groups.length} test/pin groups, ${roots.length} direct flows, ${flows.length} suite flows, ${lines.length} statements`);
+
+  // Source selection must yield a contiguous chain of selectable event IDs, including a root-only path.
+  if (c.id === 'picorv32-m06' || c.id === 'picorv32-m22') {
+    const { n } = run('firstFailure', Q.failures)[0];
+    const byEvent = new Map(run('chain', Q.chain, { n }).map(e => [e.n, e]));
+    const params = { n, line: exp.bugLine };
+    const row = run('findPathToLine', Q.findPathToLine, params)[0];
+    assert.ok(row?.events.length >= 1, `${c.id} has a path to L${params.line}`);
+    assert.equal(row.steps, row.events.length - 1);
+    for (const [i, id] of row.events.entries()) {
+      assert.ok(typeof id === 'number' && Number.isInteger(id), `invalid event ID at step ${i}`);
+      assert.ok(byEvent.has(id), `missing event ${id}`);
+      if (i) assert.equal(byEvent.get(id).parent, row.events[i - 1]);
+    }
+    assert.equal(byEvent.get(row.events.at(-1)).line, params.line);
+    assert.deepEqual(queryLog.at(-1), { name: 'findPathToLine', params, sampleRows: [row] });
+    console.log(`PASS ${c.id} line selection: ${row.events.length} verified event(s) to L${params.line}`);
+  }
+
+  // Verify failuresSharingLine hits the planted bug line on all failing observations
+  const shared = run('failuresSharingLine', Q.failuresSharingLine, { line: exp.bugLine });
+  const sharedTotal = shared.reduce((a, r) => a + r.failures, 0);
+  assert.ok(sharedTotal > 0, `${c.id} L${exp.bugLine} must explain failing trails (got ${sharedTotal})`);
+
+  // On m06, verify zero-key value-flow trace lands directly on L1806!
+
+  if (c.id === 'picorv32-m22') {
+    const firstObs = failTests[0].first_obs_n;
+    const root22 = run('m22 root', Q.rootEvent, { n: firstObs })[0].root;
+    const next22 = run('m22 step', Q.traceValueStep, { n: root22 });
+    assert.equal(next22.length, 0, 'm22 traceValueStep must NOT walk onto L1950 (delta=same)');
+    const inputs22 = run('m22 inputs', Q.writeInputs, { n: root22 });
+    assert.ok(inputs22.some(r => r.line === 1950 && r.delta === 'same'), 'm22 L1950 input must be explicitly marked delta=same');
+  }
+
+  if (c.id === 'picorv32-m06') {
+    const firstObs = failTests[0].first_obs_n;
+    const root = run('root', Q.rootEvent, { n: firstObs })[0].root;
+    let cur = root;
+    const chain = [cur];
+    for (let k = 0; k < 10; k++) {
+      const nxt = run('step', Q.traceValueStep, { n: cur })[0];
+      if (!nxt) break;
+      cur = nxt.event;
+      chain.push(cur);
+    }
+    assert.ok(chain.length >= 2, 'm06 value-flow path should have at least 2 events');
+    const evRows = run('chain', Q.chain, { n: firstObs });
+    const origin = evRows.find(e => e.n === cur);
+    assert.equal(origin.line, 1806, `m06 value trace should land on L1806, got L${origin.line}`);
+    assert.equal(origin.edge, 121, `m06 write-instance fix: expected Edge 121 (1200ns), got Edge ${origin.edge}`);
+    assert.equal(origin.delta, 'different', 'm06 L1806 write must be marked delta=different');
+    const dw = run('divergentWitness', Q.divergentWitness, { n: firstObs });
+    assert.ok(dw.some(r => r.line === 1806 && r.edge === 121), 'divergentWitness must return L1806 @ Edge 121');
+    const m4 = run('lineFourMetrics', Q.lineFourMetrics, { line: 1806 })[0];
+    assert.ok(m4.write_failures === 68 && m4.write_tests === 2, 'lineFourMetrics must report 68 write failures across 2 tests for L1806');
+    const pinImpact = run('pinnedWriteImpact', Q.pinnedWriteImpact, { line: 1806, signal: 'reg_out' });
+    assert.equal(pinImpact.length, 2, 'pinnedWriteImpact for L1806 must cover both failing tests');
+    const excl = run('graphConvergentLinesFiltered', Q.graphConvergentLinesFiltered, { excluded: [1806] });
+    assert.ok(excl.every(r => r.line !== 1806), 'excluded line must be filtered out without mutating base evidence');
+
+    // Verify Phase 1 queries: editable waveRange, all-cause cone, and sharedWriteBreakdown
+    const wr = run('waveRange', Q.waveRange, { test: 'p03_branches', start: 119, end: 123 });
+    assert.equal(wr.length, 5, 'waveRange E119-E123 must return 5 WaveSample rows on m06');
+    const allC = run('obsAllCauses', Q.obsAllCauses, { n: firstObs });
+    assert.ok(allC.length > 50, 'obsAllCauses must return full un-truncated cause set on m06');
+    const swb = run('sharedWriteBreakdown', Q.sharedWriteBreakdown);
+    assert.ok(swb.some(r => r.line === 1806 && r.signal === 'reg_out'), 'sharedWriteBreakdown must include L1806 reg_out');
+
+    // Verify atomic compensating rollback on injected mid-append failure after Obs write!
+    const preSnap = {
+      nodes: run('preNodes', Q.totalNodes)[0].total,
+      rels: run('preRels', Q.totalRels)[0].total,
+      passReads: run('prePR', Q.totalPassingReads)[0].total,
+      meta: run('preMeta', Q.caseMeta)[0],
+    };
+    const synthetic = {
+      test: 't_smoke_pass',
+      obs: [[data.obs.rows.length, 't_smoke_pass:trap:11', 't_smoke_pass', 'run1', 'trap', '0x0', 11, 20, 1, 110.0, '0x0', '0x0', false]],
+      events: [],
+      root: [],
+      caused: [],
+      at: [],
+      touch: [],
+      passing_line_increments: [[1806, 1]],
+      wave: { cols: data.wave.cols, rows: [] },
+      fail_count: 0,
+      pass_count: 1,
+    };
+    assert.throws(() => {
+      appendTestcaseToGraph(db, synthetic, () => {}, {
+        onAfterStep: step => { if (step === 'obs') throw new Error('Injected failure after Obs'); },
+      });
+    }, /Injected failure after Obs/);
+    const postRollback = {
+      nodes: run('postNodes', Q.totalNodes)[0].total,
+      rels: run('postRels', Q.totalRels)[0].total,
+      passReads: run('postPR', Q.totalPassingReads)[0].total,
+      meta: run('postMeta', Q.caseMeta)[0],
+    };
+    assert.deepEqual(postRollback, preSnap, 'appendTestcaseToGraph must roll back identically on mid-append failure');
+
+    // Smoke-test clean appendTestcaseToGraph retry + duplicate rejection
+    appendTestcaseToGraph(db, synthetic);
+    const updated = run('afterAppend', Q.testcaseSummary);
+    assert.equal(updated.length, 8, 'appendTestcaseToGraph should add 8th testcase to Relate');
+    const added = updated.find(r => r.test === 't_smoke_pass');
+    assert.ok(added && added.pass_obs === 1 && added.fail_obs === 0, 'appended passing testcase visible in Q.testcaseSummary');
+    assert.throws(() => appendTestcaseToGraph(db, synthetic), /already exists/);
+  }
+
+  const neutral = JSON.stringify(data);
+  for (const field of ['has_ground_truth', 'mutated_lines', 'mutant_note']) {
+    assert.ok(!neutral.includes(field), c.id + ' main bundle contains ' + field);
+  }
+  for (const name of [data.display_name, data.case.name]) {
+    assert.equal(typeof name, 'string');
+    assert.doesNotMatch(name, /at\s+L\d+/i);
+  }
+  const plainBundle = path.join(ROOT, 'web', c.file);
+  assert.deepEqual(JSON.parse(fs.readFileSync(plainBundle)), data);
+  const sidecar = JSON.parse(fs.readFileSync(plainBundle.replace(/\.json$/, '.reveal.json')));
+  assert.deepEqual(Object.keys(sidecar).sort(), ['has_ground_truth', 'mutant_note', 'mutated_lines']);
+  assert.equal(sidecar.has_ground_truth, true);
+  assert.ok(sidecar.mutated_lines.includes(exp.bugLine));
+
+  db.free();
+  console.log(`PASS ${c.id}: ${passTests.length} pass / ${failTests.length} fail tests, L${exp.bugLine} explains ${sharedTotal}/${exp.failObs} failures`);
+}
+
+console.log('\nAll Relate WASM Cypher checks passed!');

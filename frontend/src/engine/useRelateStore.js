@@ -1,0 +1,1838 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  classifyEventDelta, fmt, hexv, isValidFullSha256, loadRuntimeModules, normalizeAsm, plural, resolveAsset, sha256Hex, sha256HexSync, strip,
+} from './runtime.js';
+import { computeNamedQueryDigest, evidenceScopeKey } from './handoff.js';
+
+const EMPTY_HANDOFF_NOTES = Object.freeze({
+  disposition: 'needs_rtl_review',
+  hypothesis: '',
+  questionForRtl: '',
+  checksPerformed: [],
+  remainingAssumptions: [],
+});
+
+function baseRunKey(caseId, sha256) {
+  const cid = String(caseId || '').trim();
+  const sha = String(sha256 || '').trim().toLowerCase();
+  if (!cid || !isValidFullSha256(sha)) return '';
+  return `${cid}::${sha}`;
+}
+
+function pickEarliestFailRow(obsRows) {
+  const failing = (obsRows || []).filter(r => !!r[12]);
+  if (!failing.length) return null;
+  // Chronological earliest edge first; stable tie-break by obs.n (follows comparator output declaration order)
+  failing.sort((a, b) => (Number(a[6]) - Number(b[6])) || (Number(a[0]) - Number(b[0])));
+  return failing[0];
+}
+
+function buildRunResultFromRecord(rec, { deduplicated = false } = {}) {
+  const sum = rec?.summary || { total_obs: 0, fail_obs: 0, pass_obs: 0, passed: true, first_fail: null };
+  return {
+    ok: true,
+    deduplicated,
+    run_id: rec?.runId || sum.run_id || '',
+    run_digest: rec?.runDigest || sum.run_digest || '',
+    asm_sha256: rec?.asmSha256 || '',
+    total_obs: sum.total_obs ?? 0,
+    fail_obs: sum.fail_obs ?? 0,
+    pass_obs: sum.pass_obs ?? 0,
+    passed: (sum.fail_obs ?? 0) === 0,
+    first_fail: sum.first_fail ?? null,
+    summary: sum,
+  };
+}
+
+function rankSuspects(rows) {
+  const out = [];
+  let i = 0;
+  while (i < rows.length) {
+    let j = i;
+    const same = (a, b) => a.ef * a.ef * (b.ef + b.ep) === b.ef * b.ef * (a.ef + a.ep);
+    while (j + 1 < rows.length && same(rows[i], rows[j + 1])) j++;
+    for (let k = i; k <= j; k++) out.push({ ...rows[k], best: i + 1, worst: j + 1 });
+    i = j + 1;
+  }
+  return out;
+}
+
+async function fetchCaseDataWithDigest(c) {
+  if (typeof c.embeddedRawText === 'string' && c.embeddedRawText.length > 0) {
+    const exportSha256 = await sha256Hex(c.embeddedRawText);
+    return { raw: JSON.parse(c.embeddedRawText), rawText: c.embeddedRawText, exportSha256 };
+  }
+  const plainUrl = resolveAsset(c.file);
+  let text = null;
+  if ('DecompressionStream' in window) {
+    try {
+      const r = await fetch(resolveAsset(c.file + '.gz'), { cache: 'no-store' });
+      if (r.ok) {
+        text = await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).text();
+      }
+    } catch { /* fall back to plain JSON */ }
+  }
+  if (text == null) {
+    const res = await fetch(plainUrl, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`Case data unavailable (${res.status})`);
+    text = await res.text();
+  }
+  const exportSha256 = await sha256Hex(text);
+  return { raw: JSON.parse(text), rawText: text, exportSha256 };
+}
+
+function groupSharedWrites(rows, fByN) {
+  const map = new Map();
+  for (const r of rows || []) {
+    const obs = fByN.get(r.obs_n);
+    if (!obs) continue;
+    const key = `${r.line}:${r.signal}`;
+    if (!map.has(key)) {
+      map.set(key, {
+        line: r.line,
+        code: r.code,
+        signal: r.signal,
+        pass_reads: r.pass_reads ?? 0,
+        total_fails: 0,
+        diff_obs: new Set(),
+        _progMap: new Map(),
+      });
+    }
+    const g = map.get(key);
+    if (r.delta === 'different') g.diff_obs.add(obs.n);
+    let p = g._progMap.get(obs.test);
+    if (!p) {
+      p = {
+        test: obs.test,
+        fails: 0,
+        rep_obs: obs.n,
+        rep_event: r.rep_event,
+        first_edge: obs.edge,
+        _obsSet: new Set(),
+      };
+      g._progMap.set(obs.test, p);
+    }
+    if (!p._obsSet.has(obs.n)) {
+      p._obsSet.add(obs.n);
+      p.fails += 1;
+      g.total_fails += 1;
+      if (obs.edge < p.first_edge || (obs.edge === p.first_edge && obs.n < p.rep_obs)) {
+        p.first_edge = obs.edge;
+        p.rep_obs = obs.n;
+        p.rep_event = r.rep_event;
+      }
+    }
+  }
+  return [...map.values()]
+    .map(g => ({
+      line: g.line,
+      code: g.code,
+      signal: g.signal,
+      pass_reads: g.pass_reads,
+      total_fails: g.total_fails,
+      diff_fails: g.diff_obs.size,
+      programs: [...g._progMap.values()]
+        .map(({ _obsSet, ...rest }) => rest)
+        .sort((a, b) => b.fails - a.fails || a.first_edge - b.first_edge || a.test.localeCompare(b.test)),
+    }))
+    .sort((a, b) => b.total_fails - a.total_fails || b.diff_fails - a.diff_fails || b.programs.length - a.programs.length || a.pass_reads - b.pass_reads || a.line - b.line);
+}
+
+export function useRelateStore() {
+  const modsRef = useRef(null);
+  const dbRef = useRef(null);
+  const runRef = useRef(null);
+  const loadTokenRef = useRef(0);
+  const qlogRef = useRef([]);
+  const qbuildRef = useRef([]);
+  const lineMetricsCacheRef = useRef(new Map());
+  const graphCacheRef = useRef(null);
+  const excludedLinesRef = useRef(new Set());
+  const cfRawRef = useRef(null);
+  const refRequestRef = useRef(null);
+  const savedRunsByBaseRef = useRef(new Map());
+  const hostedCaseShaCacheRef = useRef(new Map());
+  const appliedRunIdsRef = useRef(new Set());
+  const inFlightRunsRef = useRef(new Map());
+  const exportSha256Ref = useRef('');
+  const baseExportTextRef = useRef('');
+
+  const [ready, setReady] = useState(false);
+  const [loader, setLoader] = useState({ visible: true, title: 'Starting Relate…', steps: [], error: null });
+  const [cases, setCases] = useState([]);
+  const [ci, setCi] = useState(-1);
+  const [exportSha256, setExportSha256] = useState('');
+  const [counts, setCounts] = useState({ nodes: 0, rels: 0 });
+  const [buildMs, setBuildMs] = useState(0);
+  const [queryBump, setQueryBump] = useState(0);
+
+  // Active case graph projections
+  const [data, setData] = useState(null);
+  const [meta, setMeta] = useState(null);
+  const [lines, setLines] = useState([]);
+  const [textMap, setTextMap] = useState(() => new Map());
+  const [testSummary, setTestSummary] = useState([]);
+  const [fails, setFails] = useState([]);
+  const [failByN, setFailByN] = useState(() => new Map());
+  const [failById, setFailById] = useState(() => new Map());
+  const [suspects, setSuspects] = useState([]);
+  const [susByLine, setSusByLine] = useState(() => new Map());
+  const [failLines, setFailLines] = useState(() => new Map());
+  const [sharedWrites, setSharedWrites] = useState([]);
+  const [sharedWritesRowCount, setSharedWritesRowCount] = useState(null);
+  const [sharedWritesDigest, setSharedWritesDigest] = useState(null);
+  const [sharedWritesQueryIndex, setSharedWritesQueryIndex] = useState(null);
+  const [schema, setSchema] = useState({});
+  const [rankQueryIndex, setRankQueryIndex] = useState(0);
+  const [generatedTests, setGeneratedTests] = useState(() => new Map());
+
+  // Selected observation & causal path state
+  const [sel, setSel] = useState(null);
+  const [chain, setChain] = useState([]);
+  const [allObsCauses, setAllObsCauses] = useState([]);
+  const [byN, setByN] = useState(() => new Map());
+  const [kids, setKids] = useState(() => new Map());
+  const [touchByLine, setTouchByLine] = useState(() => new Map());
+  const [path, setPath] = useState([]);
+  const [pathSource, setPathSource] = useState('auto_default'); // auto_default | user_selected | handoff_restored | omitted_by_handoff
+  const [targetEvent, setTargetEvent] = useState(null);
+  const [focus, setFocus] = useState(null);
+  const [wave, setWave] = useState(() => new Map());
+  const [waveWindow, setWaveWindowState] = useState(null); // { start, end }
+  const [waveRangeRows, setWaveRangeRows] = useState([]);
+  const [waveBounds, setWaveBounds] = useState(null);
+  const [askedLines, setAskedLines] = useState(null);
+  const [heroTrace, setHeroTrace] = useState(null);
+
+  // Scoped investigator judgments & evidence-scoped DV->RTL handoff notes (strictly separated from immutable facts; empty until recorded!)
+  const [ruledBranches, setRuledBranches] = useState([]);
+  const [dvHandoffByScope, setDvHandoffByScope] = useState(() => ({}));
+  const [activeHandoffBrief, setActiveHandoffBrief] = useState(null);
+  const [handoffError, setHandoffError] = useState(null);
+
+  const getHandoffNotes = useCallback((scopeKey) => {
+    if (!scopeKey) return EMPTY_HANDOFF_NOTES;
+    return dvHandoffByScope[scopeKey] || EMPTY_HANDOFF_NOTES;
+  }, [dvHandoffByScope]);
+
+  const setHandoffNotesForScope = useCallback((scopeKey, updater) => {
+    if (!scopeKey) return;
+    setDvHandoffByScope(prev => {
+      const cur = prev[scopeKey] || EMPTY_HANDOFF_NOTES;
+      const next = typeof updater === 'function' ? updater(cur) : { ...EMPTY_HANDOFF_NOTES, ...(updater || {}) };
+      return { ...prev, [scopeKey]: next };
+    });
+  }, []);
+
+  const currentScopeKey = evidenceScopeKey(
+    cases[ci] || null,
+    exportSha256,
+    sel != null ? failByN.get(sel) || null : null,
+    sel != null && failByN.get(sel) ? generatedTests.get(failByN.get(sel).test) || null : null
+  );
+  const dvHandoff = dvHandoffByScope[currentScopeKey] || EMPTY_HANDOFF_NOTES;
+  const setDvHandoff = useCallback((updater) => {
+    setHandoffNotesForScope(currentScopeKey, updater);
+  }, [currentScopeKey, setHandoffNotesForScope]);
+
+  // Reversible interactive analysis state
+  const [pinnedWrite, setPinnedWrite] = useState(null);
+  const [excludedLines, setExcludedLines] = useState([]);
+  const [suiteRevision, setSuiteRevision] = useState(0);
+
+  // Explicit opt-in verification receipt & sealed diff state (NEVER fetched on boot!)
+  const [cfReceipt, setCfReceipt] = useState(null);
+  const [cfStatus, setCfStatus] = useState('idle'); // idle | loading | matched | none | error
+  const [cfSessionViewed, setCfSessionViewed] = useState(false);
+
+  const [reveal, setRevealState] = useState(false);
+  const [revealedInAttempt, setRevealedInAttempt] = useState(false);
+  const [reference, setReference] = useState(null);
+  const [referenceStatus, setReferenceStatus] = useState('');
+
+  // Local server / agent capabilities
+  const [agent, setAgent] = useState({
+    on: false, busy: false, model: null, runner: false, draft: false,
+    local: false, sources: {}, supportedCases: [], customStore: null,
+  });
+
+  // Refs mirroring key state for synchronous callbacks (explorer.js, tour, keyboard)
+  const snapRef = useRef({});
+  snapRef.current = {
+    cases, ci, exportSha256, data, meta, lines, textMap, testSummary, fails, failByN, failById,
+    suspects, susByLine, failLines, sharedWrites, sharedWritesRowCount, sharedWritesDigest,
+    sel, chain, allObsCauses, byN, kids, touchByLine,
+    path, pathSource, focus, wave, waveWindow, waveBounds, ruledBranches, dvHandoff, dvHandoffByScope, generatedTests, agent, ready,
+  };
+
+  const logQuery = useCallback((name, cypher, ms, rows, params = null, sampleRows = [], scope = 'In-tab Relate WASM') => {
+    const s = snapRef.current;
+    qlogRef.current = [
+      ...qlogRef.current,
+      {
+        name, cypher, ms, rows, params, sampleRows, scope,
+        caseId: s.cases[s.ci]?.id || '',
+        obsN: s.sel,
+      },
+    ];
+    setQueryBump(n => n + 1);
+  }, []);
+
+  const runQuery = useCallback((name, cypher, params) => {
+    if (!runRef.current) return [];
+    return runRef.current(name, cypher, params);
+  }, []);
+
+  // Pure read-only lookup of a single observation's causal chain without mutating active selection or query log spam
+  const peekObsChain = useCallback((obsN) => {
+    const mods = modsRef.current;
+    if (!dbRef.current || !mods?.Q?.chain || obsN == null) return null;
+    try {
+      const parsed = JSON.parse(dbRef.current.execute(mods.Q.chain, JSON.stringify({ n: obsN })));
+      if (parsed?.error) return null;
+      return parsed.rows || [];
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const restoreCaseList = useCallback((prevCases) => {
+    if (!Array.isArray(prevCases)) return;
+    const copy = [...prevCases];
+    snapRef.current.cases = copy;
+    setCases(copy);
+  }, []);
+
+  const spanOf = useCallback(no => {
+    const lineObj = snapRef.current.lines.find(l => l.no === no);
+    if (!lineObj || lineObj.block_start == null || lineObj.block_end == null) return [no];
+    const out = [];
+    for (let x = lineObj.block_start; x <= lineObj.block_end; x++) out.push(x);
+    return out.length ? out : [no];
+  }, []);
+
+  const stmtStats = useCallback(no => {
+    let best = null;
+    for (const l of spanOf(no)) {
+      const s = snapRef.current.susByLine.get(l);
+      if (s && (!best || s.best < best.best)) best = s;
+    }
+    return best;
+  }, [spanOf]);
+
+  const computePathFrom = useCallback((targetN, byNMap, chainRows) => {
+    const root = chainRows.find(e => e.step === 0);
+    if (!root) return [];
+    let end = targetN != null && byNMap.has(targetN) ? byNMap.get(targetN) : null;
+    if (!end) {
+      // Prefer the earliest recorded divergent event (respecting masked bit overlap when known)
+      const writes = chainRows.filter(e => e.step > 0 && e.line != null);
+      const trueDiffs = writes.filter(e => {
+        const cls = classifyEventDelta(e);
+        return cls.kind === 'bit_diff' || cls.kind === 'word_diff';
+      });
+      if (trueDiffs.length) {
+        // Walk to deepest / earliest edge divergent event on the recorded cone
+        const sortedDiffs = [...trueDiffs].sort((a, b) => a.edge - b.edge || b.step - a.step);
+        end = sortedDiffs[0];
+      } else {
+        // No earlier divergent internal write is recorded (e.g. m22 where all upstream inputs match reference).
+        // Stay at the differing output assignment (root) so matching immediate inputs are shown beside it!
+        end = root;
+      }
+    }
+    const rev = [];
+    const seen = new Set();
+    let cur = end;
+    while (cur && !seen.has(cur.n)) {
+      rev.push(cur);
+      seen.add(cur.n);
+      cur = cur.parent != null ? byNMap.get(cur.parent) : null;
+    }
+    rev.reverse();
+    return rev;
+  }, [stmtStats]);
+
+  const loadWaveWindow = useCallback((obsObj, startEdge, endEdge) => {
+    const mods = modsRef.current;
+    if (!obsObj || !mods || !runRef.current) return { rows: [], bounds: null, window: null };
+    const bRow = runRef.current(`Wave bounds for ${obsObj.test}`, mods.Q.waveBounds, { test: obsObj.test })[0] || null;
+    const minE = bRow?.min_edge ?? 1;
+    const maxE = bRow?.max_edge ?? Math.max(obsObj.edge || 1, 1);
+    const s = Math.max(minE, Math.min(maxE, Number(startEdge)));
+    const e = Math.max(s, Math.min(maxE, Number(endEdge)));
+    const rows = runRef.current(`Wave samples E${s}–E${e} (${obsObj.test})`, mods.Q.waveRange, {
+      test: obsObj.test,
+      start: s,
+      end: e,
+    }).map(r => r.w);
+    const win = { start: s, end: e };
+    setWaveBounds(bRow);
+    setWaveWindowState(win);
+    setWaveRangeRows(rows);
+    return { rows, bounds: bRow, window: win };
+  }, []);
+
+  const setWaveWindow = useCallback((startEdge, endEdge) => {
+    const s = snapRef.current;
+    const f = s.failByN.get(s.sel);
+    if (!f) return null;
+    return loadWaveWindow(f, startEdge, endEdge);
+  }, [loadWaveWindow]);
+
+  const loadWaveForPath = useCallback((obsObj, pathArr) => {
+    const wMap = new Map();
+    const mods = modsRef.current;
+    if (!obsObj || !mods || !runRef.current) return wMap;
+    const edges = [...new Set(pathArr.map(e => e.edge).filter(e => e != null))];
+    if (!edges.length) return wMap;
+    for (const r of runRef.current('Wave samples at the path edges', mods.Q.wave, { test: obsObj.test, edges })) {
+      wMap.set(r.w.edge, r.w);
+    }
+    return wMap;
+  }, []);
+
+  const computeInputTrace = useCallback((obsN, byNOverride = null) => {
+    const mods = modsRef.current;
+    if (!mods || !runRef.current || obsN == null) {
+      return { evIds: [], originEv: null, inputs: [], dataInputs: [], ctrlInputs: [], rejectedSameInputs: [], singleEvent: true, latestCause: null, queryIndices: [] };
+    }
+    const lookup = byNOverride || snapRef.current.byN;
+    const queryIndices = [];
+    const read = (label, query, n) => {
+      queryIndices.push(qlogRef.current.length);
+      return runRef.current(label, query, { n });
+    };
+    let event = read('Find the output event', mods.Q.rootEvent, obsN)[0]?.root;
+    const evIds = [];
+    const seen = new Set();
+    while (event != null && !seen.has(event)) {
+      evIds.push(event);
+      seen.add(event);
+      event = read('Follow an equal-valued data input', mods.Q.traceValueStep, event)[0]?.event;
+    }
+    const originEv = lookup.get(evIds.at(-1)) || null;
+    const inputs = originEv ? read('Read the inputs to the write', mods.Q.writeInputs, originEv.n) : [];
+    const dataInputs = inputs.filter(i => i.relation === 'data');
+    const ctrlInputs = inputs.filter(i => i.relation === 'control');
+    const singleEvent = evIds.length === 1;
+    const rejectedSameInputs = dataInputs.filter(i => originEv && i.value === originEv.value && i.delta === 'same');
+    const direct = [...dataInputs, ...ctrlInputs].filter(i => i.delta !== 'same');
+    const latestEdge = direct.length ? Math.max(...direct.map(i => i.edge)) : -Infinity;
+    const latest = direct.filter(i => i.edge === latestEdge);
+    const latestCause = singleEvent && !rejectedSameInputs.length && latest.length === 1 ? latest[0] : null;
+    return { evIds, originEv, inputs, dataInputs, ctrlInputs, rejectedSameInputs, singleEvent, latestCause, queryIndices };
+  }, []);
+
+  const selectObs = useCallback((obsN, { targetEventN = null, focusEventN = null, windowRange = null, omitInternalPath = false } = {}) => {
+    const mods = modsRef.current;
+    const f = snapRef.current.failByN.get(obsN);
+    if (!mods || !runRef.current || !f) return null;
+
+    const rows = runRef.current(`Causal chain for ${f.id}`, mods.Q.chain, { n: obsN });
+    const allCauses = runRef.current(`All recorded causes for ${f.id}`, mods.Q.obsAllCauses, { n: obsN });
+    const touches = runRef.current(`Slice touches for ${f.id}`, mods.Q.touches, { n: obsN });
+    const bMap = new Map(rows.map(r => [r.n, r]));
+    const kMap = new Map();
+    for (const r of rows) {
+      if (r.parent != null) {
+        if (!kMap.has(r.parent)) kMap.set(r.parent, []);
+        kMap.get(r.parent).push(r);
+      }
+    }
+    const tMap = new Map();
+    for (const t of touches) {
+      if (!tMap.has(t.line)) tMap.set(t.line, t);
+    }
+
+    const rootEv = rows.find(e => e.step === 0) || null;
+    const pArr = omitInternalPath
+      ? (rootEv ? [rootEv] : [])
+      : computePathFrom(targetEventN, bMap, rows);
+    const nextPathSource = omitInternalPath
+      ? 'omitted_by_handoff'
+      : (targetEventN != null ? 'user_selected' : 'auto_default');
+    const wMap = loadWaveForPath(f, pArr);
+    const pathEdges = pArr.map(e => e.edge).filter(e => e != null);
+    const defStart = windowRange?.start ?? Math.max(1, Math.min(...pathEdges, f.edge) - 2);
+    const defEnd = windowRange?.end ?? (Math.max(...pathEdges, f.edge) + 1);
+    const winRes = loadWaveWindow(f, defStart, defEnd);
+    const focusEv = omitInternalPath
+      ? null
+      : ((focusEventN != null && bMap.has(focusEventN))
+        ? focusEventN
+        : (pArr.at(-1)?.n ?? pArr[0]?.n ?? null));
+
+    setSel(obsN);
+    setChain(rows);
+    setAllObsCauses(allCauses);
+    setByN(bMap);
+    setKids(kMap);
+    setTouchByLine(tMap);
+    setPath(pArr);
+    setPathSource(nextPathSource);
+    setTargetEvent(omitInternalPath ? null : targetEventN);
+    setFocus(focusEv);
+    setWave(wMap);
+    setAskedLines(null);
+
+    // Synchronously update snapRef so immediate follow-up showEventPath() in the same tick sees the new observation's byN & chain!
+    snapRef.current = {
+      ...snapRef.current,
+      sel: obsN,
+      chain: rows,
+      allObsCauses: allCauses,
+      byN: bMap,
+      kids: kMap,
+      touchByLine: tMap,
+      path: pArr,
+      pathSource: nextPathSource,
+      focus: focusEv,
+      wave: wMap,
+      waveWindow: winRes.window,
+    };
+
+    return { rows, allCauses, byN: bMap, kids: kMap, path: pArr, focus: focusEv, wave: wMap, waveWindow: winRes.window };
+  }, [computePathFrom, loadWaveForPath, loadWaveWindow]);
+
+  const showEventPath = useCallback((eventN, focusN = eventN, { source = 'user_selected' } = {}) => {
+    const s = snapRef.current;
+    if (!s.byN.has(eventN)) return null;
+    const pArr = computePathFrom(eventN, s.byN, s.chain);
+    const f = s.failByN.get(s.sel);
+    const wMap = loadWaveForPath(f, pArr);
+    const nextFocus = s.byN.has(focusN) ? focusN : (pArr.at(-1)?.n ?? null);
+    setTargetEvent(eventN);
+    setPath(pArr);
+    setPathSource(source);
+    setWave(wMap);
+    setFocus(nextFocus);
+    setAskedLines(null);
+    snapRef.current = {
+      ...snapRef.current,
+      path: pArr,
+      pathSource: source,
+      focus: nextFocus,
+      wave: wMap,
+    };
+    return { path: pArr, focus: nextFocus };
+  }, [computePathFrom, loadWaveForPath]);
+
+  const resetPath = useCallback(() => {
+    const s = snapRef.current;
+    const f = s.failByN.get(s.sel);
+    const pArr = computePathFrom(null, s.byN, s.chain);
+    const wMap = loadWaveForPath(f, pArr);
+    const nextFocus = pArr.at(-1)?.n ?? null;
+    setTargetEvent(null);
+    setPath(pArr);
+    setPathSource('auto_default');
+    setWave(wMap);
+    setFocus(nextFocus);
+    setAskedLines(null);
+    snapRef.current = {
+      ...snapRef.current,
+      path: pArr,
+      pathSource: 'auto_default',
+      focus: nextFocus,
+      wave: wMap,
+    };
+  }, [computePathFrom, loadWaveForPath]);
+
+  const getLineFourMetrics = useCallback(line => {
+    const mods = modsRef.current;
+    if (line == null || !mods || !runRef.current) return null;
+    if (lineMetricsCacheRef.current.has(line)) return lineMetricsCacheRef.current.get(line);
+    const row = runRef.current(`Unified 4-metric line evidence (L${line})`, mods.Q.lineFourMetrics, { line })[0] || null;
+    lineMetricsCacheRef.current.set(line, row);
+    return row;
+  }, []);
+
+  const pinWriteImpact = useCallback((line, signal) => {
+    const mods = modsRef.current;
+    if (line == null || !mods || !runRef.current) return;
+    setPinnedWrite(prev => {
+      if (prev && prev.line === line && prev.signal === signal) return null;
+      const receiptIndex = qlogRef.current.length;
+      const rows = runRef.current(`Pin write impact: ${signal} @ L${line}`, mods.Q.pinnedWriteImpact, { line, signal: signal || null });
+      return { line, signal, rows, receiptIndex };
+    });
+  }, []);
+
+  const toggleExcludeLine = useCallback(line => {
+    if (line == null) return;
+    const next = new Set(excludedLinesRef.current);
+    if (next.has(line)) next.delete(line);
+    else next.add(line);
+    excludedLinesRef.current = next;
+    graphCacheRef.current = null;
+    setExcludedLines([...next].sort((a, b) => a - b));
+    setSuiteRevision(r => r + 1);
+  }, []);
+
+  const clearExcludedLines = useCallback(() => {
+    excludedLinesRef.current = new Set();
+    graphCacheRef.current = null;
+    setExcludedLines([]);
+    setSuiteRevision(r => r + 1);
+  }, []);
+
+  const getSuite = useCallback(() => {
+    if (graphCacheRef.current) return graphCacheRef.current;
+    const mods = modsRef.current;
+    if (!mods || !runRef.current) return null;
+    const suite = { receipts: {} };
+    const excl = [...excludedLinesRef.current].sort((a, b) => a - b);
+    const specs = [
+      ['groups', 'Failing tests and output pins', mods.Q.graphPinGroups],
+      ['roots', 'Direct drivers of failing pins', mods.Q.graphRootFlows],
+      ['flows', 'Causal flows across failing checks', mods.Q.graphSignalFlows],
+      excl.length
+        ? ['lines', `Suite convergence (excluding ${excl.map(l => 'L' + l).join(', ')})`, mods.Q.graphConvergentLinesFiltered, { excluded: excl }]
+        : ['lines', 'Suite signal-to-line convergence', mods.Q.graphConvergentLines],
+      ['signals', 'Failing checks by signal', mods.Q.graphSignals],
+    ];
+    for (const [key, title, query, params] of specs) {
+      suite[key] = runRef.current(title, query, params);
+      suite.receipts[key] = qlogRef.current.length - 1;
+    }
+    graphCacheRef.current = suite;
+    return suite;
+  }, []);
+
+  const refreshGraphFromDb = useCallback((rawData) => {
+    const mods = modsRef.current;
+    graphCacheRef.current = null;
+    lineMetricsCacheRef.current = new Map();
+    const metaRow = runRef.current('Case summary', mods.Q.caseMeta)[0] || {};
+    const lineRows = runRef.current('Source lines', mods.Q.source);
+    const tMap = new Map(lineRows.map(l => [l.no, l.text]));
+    const summaryRows = runRef.current('Per-testcase pass/fail summary', mods.Q.testcaseSummary);
+    const failRows = runRef.current('Failing observations', mods.Q.failures);
+    const fByN = new Map(failRows.map(f => [f.n, f]));
+    const fById = new Map(failRows.map(f => [f.id, f]));
+    const rIdx = qlogRef.current.length;
+    const susRows = rankSuspects(runRef.current('Suspicious lines (Ochiai)', mods.Q.suspects));
+    const sByLine = new Map(susRows.map(r => [r.line, r]));
+    const trailRows = runRef.current("Lines on each failure's trail", mods.Q.failLines);
+    const fLines = new Map(trailRows.map(r => [r.n, r.lines]));
+    const swIdx = qlogRef.current.length;
+    const rawSwRows = runRef.current('Shared RTL write sites across failing checks', mods.Q.sharedWriteBreakdown);
+    const swDigest = computeNamedQueryDigest('sharedWriteBreakdown', rawSwRows, fByN);
+    const swRows = groupSharedWrites(rawSwRows, fByN);
+    const schemaRows = runRef.current('Graph schema counts', mods.Q.schemaCounts);
+    const schemaObj = Object.fromEntries(schemaRows.map(r => [r.kind, r.total]));
+
+    setData(rawData);
+    setMeta(metaRow);
+    setLines(lineRows);
+    setTextMap(tMap);
+    setTestSummary(summaryRows);
+    setFails(failRows);
+    setFailByN(fByN);
+    setFailById(fById);
+    setRankQueryIndex(rIdx);
+    setSuspects(susRows);
+    setSusByLine(sByLine);
+    setFailLines(fLines);
+    setSharedWrites(swRows);
+    setSharedWritesRowCount(rawSwRows.length);
+    setSharedWritesDigest(swDigest);
+    setSharedWritesQueryIndex(swIdx);
+    setSchema(schemaObj);
+    setSuiteRevision(r => r + 1);
+
+    // Update snapRef immediately so selectObs / computeInputTrace see fresh state synchronously
+    snapRef.current = {
+      ...snapRef.current,
+      data: rawData, meta: metaRow, lines: lineRows, textMap: tMap,
+      testSummary: summaryRows, fails: failRows, failByN: fByN, failById: fById,
+      suspects: susRows, susByLine: sByLine, failLines: fLines, sharedWrites: swRows,
+      sharedWritesRowCount: rawSwRows.length, sharedWritesDigest: swDigest,
+    };
+
+    return { failRows, fByN, fById, summaryRows };
+  }, []);
+
+  // Explicit opt-in loader for recorded Icarus verification receipts (matched strictly by obs_id + signal + edge; NEVER on custom stores!)
+  const loadRecordedVerification = useCallback(async () => {
+    const s = snapRef.current;
+    const activeCase = s.cases[s.ci];
+    if (activeCase?.custom || s.agent?.customStore) {
+      setCfStatus('none');
+      setCfReceipt(null);
+      return null;
+    }
+    const f = s.failByN.get(s.sel) || s.fails[0];
+    if (!f) {
+      setCfStatus('none');
+      setCfReceipt(null);
+      return null;
+    }
+    setCfStatus('loading');
+    try {
+      if (!cfRawRef.current) {
+        const res = await fetch(resolveAsset('data/counterfactual_receipts.json'), { cache: 'no-store' });
+        if (res.status === 404) {
+          cfRawRef.current = {};
+        } else if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        } else {
+          cfRawRef.current = await res.json();
+        }
+      }
+      // Strict evidence-based matching by obs_id + live chain verification (NEVER by case name alone!)
+      const allEntries = Object.values(cfRawRef.current || {});
+      let matched = null;
+      for (const entry of allEntries) {
+        if (!entry || entry.obs_id !== f.id) continue;
+        if (Array.isArray(entry.arms)) {
+          const hit = s.chain.find(e => e.signal === entry.signal && e.edge === entry.write_edge && e.line === entry.line);
+          if (hit) { matched = entry; break; }
+        } else if (entry.rejected_line != null && entry.verified_line != null) {
+          const hitV = s.chain.find(e => e.signal === entry.verified_signal && e.line === entry.verified_line);
+          const hitR = s.chain.find(e => e.signal === entry.rejected_signal && e.line === entry.rejected_line && e.delta === 'same');
+          if (hitV && hitR) { matched = entry; break; }
+        }
+      }
+      if (matched) {
+        setCfReceipt(matched);
+        setCfStatus('matched');
+        setCfSessionViewed(true);
+      } else {
+        setCfReceipt(null);
+        setCfStatus('none');
+      }
+      return matched;
+    } catch {
+      setCfStatus('error');
+      return null;
+    }
+  }, []);
+
+  // Explicit opt-in loader for sealed reference diff (.reveal.json)
+  const setReveal = useCallback(async (enabled) => {
+    const token = loadTokenRef.current;
+    setRevealState(enabled);
+    if (!enabled) return;
+    setRevealedInAttempt(true);
+    const activeCase = snapRef.current.cases[snapRef.current.ci];
+    if (!activeCase) return;
+    if (activeCase.custom || !activeCase.file) {
+      setReference(null);
+      setReferenceStatus('No reference diff is available for this store.');
+      return;
+    }
+    if (!refRequestRef.current) {
+      setReferenceStatus('Loading reference diff…');
+      const url = resolveAsset(activeCase.file.replace(/\.json$/, '.reveal.json'));
+      refRequestRef.current = fetch(url, { cache: 'no-store' }).then(r => {
+        if (r.status === 404) return null;
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json();
+      });
+    }
+    try {
+      const ann = await refRequestRef.current;
+      if (token !== loadTokenRef.current) return;
+      setReference(ann);
+      setReferenceStatus(ann ? '' : 'No reference diff is available for this store.');
+    } catch {
+      if (token !== loadTokenRef.current) return;
+      refRequestRef.current = null;
+      setReferenceStatus('Could not load the reference diff.');
+    }
+  }, []);
+
+  const getDbSnapshot = useCallback(() => {
+    const mods = modsRef.current;
+    if (!dbRef.current || !mods) return null;
+    const q = cy => {
+      const r = JSON.parse(dbRef.current.execute(cy, null));
+      if (r?.error) throw new Error(r.error);
+      return r.rows || [];
+    };
+    return {
+      nodes: q(mods.Q.totalNodes)[0]?.total ?? 0,
+      rels: q(mods.Q.totalRels)[0]?.total ?? 0,
+      passReads: q(mods.Q.totalPassingReads)[0]?.total ?? 0,
+      meta: q(mods.Q.caseMeta)[0] || null,
+      maxObsN: q(mods.Q.maxObsN)[0]?.max_n ?? -1,
+      maxEventN: q(mods.Q.maxEventN)[0]?.max_n ?? -1,
+      testCount: q(mods.Q.testcaseSummary).length,
+    };
+  }, []);
+
+  const commitDeltaToLiveDb = useCallback((delta, runRecord, { testOpts = null, baseData = null } = {}) => {
+    const mods = modsRef.current;
+    if (!dbRef.current || !mods) throw new Error('Relate WASM database is not ready');
+    if (runRecord?.runId && appliedRunIdsRef.current.has(runRecord.runId)) {
+      const existing = snapRef.current.generatedTests?.get(delta?.test || runRecord?.name);
+      return {
+        deduplicated: true,
+        data: baseData || snapRef.current.data,
+        delta: existing?.delta || delta,
+        summary: existing?.summary || runRecord?.summary || null,
+        rollbackHandle: null,
+      };
+    }
+    const snap = getDbSnapshot();
+    const prevData = baseData || snapRef.current.data;
+    const prevGeneratedTests = new Map(snapRef.current.generatedTests || []);
+    const activeCaseId = snapRef.current.cases[snapRef.current.ci]?.id || '';
+    const activeBaseSha = snapRef.current.exportSha256 || exportSha256Ref.current || '';
+    const activeBaseKey = baseRunKey(activeCaseId, activeBaseSha);
+    const safeDelta = mods.reindexTestcaseDelta(delta, (snap?.maxObsN ?? -1) + 1, (snap?.maxEventN ?? -1) + 1);
+    const stagedLogs = [];
+    // Atomic append with pre-validation + count checks + compensating rollback on any error.
+    const appendRes = mods.appendTestcaseToGraph(dbRef.current, safeDelta, (...args) => stagedLogs.push(args), testOpts || {});
+
+    // Commit to JS state ONLY after Relate WASM append fully succeeds.
+    const effectiveRunId = runRecord?.runId || safeDelta.run_id || `probe-${safeDelta.test}`;
+    appliedRunIdsRef.current.add(effectiveRunId);
+    for (const [name, cypher, ms, rows] of stagedLogs) {
+      logQuery(name, cypher, ms, rows);
+    }
+    const post = getDbSnapshot();
+    if (post) setCounts({ nodes: post.nodes, rels: post.rels });
+    const updatedData = prevData ? {
+      ...prevData,
+      obs: { ...prevData.obs, rows: [...prevData.obs.rows, ...(safeDelta.obs || [])] },
+      events: { ...prevData.events, rows: [...prevData.events.rows, ...(safeDelta.events || [])] },
+    } : prevData;
+
+    // ALWAYS pick the chronological EARLIEST failing observation from post-reindex safeDelta (start_edge ASC, obs.n ASC)!
+    const firstFailRow = pickEarliestFailRow(safeDelta.obs);
+    const reindexedFirstFail = firstFailRow
+      ? {
+          obs: firstFailRow[0],
+          id: firstFailRow[1],
+          out: firstFailRow[4],
+          edge: firstFailRow[6],
+          actual: firstFailRow[11],
+          expected: firstFailRow[10],
+        }
+      : null;
+    const totalObs = safeDelta.obs?.length || 0;
+    const failObs = safeDelta.fail_count ?? (safeDelta.obs || []).filter(r => !!r[12]).length;
+    const passObs = safeDelta.pass_count ?? (totalObs - failObs);
+    const summaryObj = {
+      ...(runRecord?.summary || {}),
+      total_obs: totalObs,
+      fail_obs: failObs,
+      pass_obs: passObs,
+      passed: failObs === 0,
+      first_fail: reindexedFirstFail,
+      run_id: effectiveRunId,
+      run_digest: runRecord?.runDigest || safeDelta.run_digest || '',
+    };
+
+    const nextEntry = {
+      name: safeDelta.test,
+      description: runRecord?.desc || safeDelta.description || '',
+      asm: runRecord?.asm || '',
+      runId: effectiveRunId,
+      runDigest: runRecord?.runDigest || safeDelta.run_digest || '',
+      asmSha256: runRecord?.asmSha256 || safeDelta.asm_sha256 || (runRecord?.asm ? sha256HexSync(normalizeAsm(runRecord.asm)) : ''),
+      qualifiers: runRecord?.qualifiers || safeDelta.qualifiers || null,
+      summary: summaryObj,
+      delta: safeDelta,
+    };
+    const nextGenMap = new Map(prevGeneratedTests);
+    nextGenMap.set(safeDelta.test, nextEntry);
+    snapRef.current.generatedTests = nextGenMap;
+    setGeneratedTests(nextGenMap);
+
+    const refreshed = refreshGraphFromDb(updatedData);
+    return {
+      deduplicated: false,
+      data: updatedData,
+      delta: safeDelta,
+      summary: summaryObj,
+      entry: nextEntry,
+      refreshed,
+      rollbackHandle: {
+        runId: effectiveRunId,
+        baseKey: activeBaseKey,
+        caseId: activeCaseId,
+        baseSha: activeBaseSha,
+        testName: safeDelta.test,
+        prevData,
+        prevGeneratedTests,
+        rollbackInfo: appendRes?.rollbackInfo || null,
+      },
+    };
+  }, [getDbSnapshot, logQuery, refreshGraphFromDb]);
+
+  const rollbackProbeCommit = useCallback((rollbackHandle) => {
+    const mods = modsRef.current;
+    if (!rollbackHandle || !dbRef.current || !mods) return;
+    if (rollbackHandle.rollbackInfo && typeof mods.rollbackTestcaseFromGraph === 'function') {
+      mods.rollbackTestcaseFromGraph(dbRef.current, rollbackHandle.rollbackInfo);
+    }
+    if (rollbackHandle.runId) {
+      appliedRunIdsRef.current.delete(rollbackHandle.runId);
+      const baseMap = rollbackHandle.baseKey ? savedRunsByBaseRef.current.get(rollbackHandle.baseKey) : null;
+      if (baseMap) baseMap.delete(rollbackHandle.runId);
+    }
+    const restoredGen = new Map(rollbackHandle.prevGeneratedTests || []);
+    snapRef.current.generatedTests = restoredGen;
+    setGeneratedTests(restoredGen);
+    const post = getDbSnapshot();
+    if (post) setCounts({ nodes: post.nodes, rels: post.rels });
+    refreshGraphFromDb(rollbackHandle.prevData);
+  }, [getDbSnapshot, refreshGraphFromDb]);
+
+  const openCase = useCallback(async (index, { initialObs = null, initialObsId = null, caseList = null, expectedSha = null, preserveHandoff = false } = {}) => {
+    const list = caseList || snapRef.current.cases;
+    const c = list[index];
+    if (!c || !modsRef.current) return null;
+    const mods = modsRef.current;
+    const token = ++loadTokenRef.current;
+
+    setReady(false);
+    snapRef.current.ready = false;
+    setCi(index);
+    snapRef.current.ci = index;
+    setExportSha256('');
+    exportSha256Ref.current = '';
+    baseExportTextRef.current = '';
+    setRevealState(false);
+    setRevealedInAttempt(false);
+    setReference(null);
+    setReferenceStatus('');
+    refRequestRef.current = null;
+    setCfReceipt(null);
+    setCfStatus('idle');
+    setCfSessionViewed(false);
+    setPinnedWrite(null);
+    excludedLinesRef.current = new Set();
+    setExcludedLines([]);
+    setGeneratedTests(new Map());
+    appliedRunIdsRef.current = new Set();
+    setAskedLines(null);
+    setHeroTrace(null);
+    if (!preserveHandoff) {
+      setRuledBranches([]);
+      setActiveHandoffBrief(null);
+      setHandoffError(null);
+    }
+
+    if (dbRef.current) {
+      dbRef.current.free();
+      dbRef.current = null;
+      runRef.current = null;
+    }
+
+    const stepList = [];
+    const pushStep = (n, label) => {
+      if (token !== loadTokenRef.current) return;
+      stepList.push({ n, label });
+      setLoader({ visible: true, title: `Loading ${c.name} into Relate WASM…`, steps: [...stepList], error: null });
+    };
+    setLoader({ visible: true, title: `Loading ${c.name} into Relate WASM…`, steps: [], error: null });
+
+    let db = null;
+    try {
+      const { raw, rawText, exportSha256: digest } = await fetchCaseDataWithDigest(c);
+      if (token !== loadTokenRef.current) return null;
+      baseExportTextRef.current = rawText;
+      setExportSha256(digest);
+      exportSha256Ref.current = digest;
+      if (!c.custom && !c.embedded && isValidFullSha256(digest)) {
+        hostedCaseShaCacheRef.current.set(c.id, digest.toLowerCase());
+      }
+
+      // Strict full 64-hex SHA-256 equality check when opening a fingerprinted handoff link: NEVER prefix-match or silently fall back!
+      const expectedShaNorm = expectedSha != null ? String(expectedSha).trim() : null;
+      const shaMismatch = expectedShaNorm != null && (
+        !isValidFullSha256(expectedShaNorm)
+        || digest.toLowerCase() !== expectedShaNorm.toLowerCase()
+      );
+      if (shaMismatch) {
+        setHandoffError({
+          code: 'SHA_MISMATCH',
+          title: 'Investigation artifact digest mismatch',
+          detail: !isValidFullSha256(expectedShaNorm)
+            ? `This handoff link supplied an invalid or truncated SHA-256 digest ("${expectedShaNorm}"); full 64-character hex equality is required. Loaded store "${c.id}" has digest ${digest}. Refusing to verify or select a default failure.`
+            : `This handoff link targets export digest ${expectedShaNorm}, but loaded store "${c.id}" has digest ${digest}. Refusing to select a default failure from a different version.`,
+          expectedSha: expectedShaNorm,
+          actualSha: digest,
+        });
+      }
+
+      pushStep(raw.lines.rows.length, 'source lines read');
+      db = new mods.RelateDb();
+      const cnt = { nodes: 1, rels: 0 };
+      const count = (n, label) => {
+        pushStep(n, label);
+        if (label.endsWith('nodes')) cnt.nodes += n;
+        else cnt.rels += n;
+      };
+      const buildLog = [];
+      const logB = (name, cypher, ms, rows) => buildLog.push({ name, cypher, ms, rows });
+      const coreMs = await mods.loadCore(db, raw, count, logB);
+      if (token !== loadTokenRef.current) return null;
+      const restMs = await mods.loadRest(db, raw, count, logB);
+      if (token !== loadTokenRef.current) return null;
+
+      dbRef.current = db;
+      db = null; // owned by dbRef now
+      qbuildRef.current = buildLog;
+      qlogRef.current = [];
+      runRef.current = mods.makeRunner(dbRef.current, logQuery);
+      setCounts(cnt);
+      setBuildMs(coreMs + restMs);
+      if (caseList) snapRef.current.cases = list;
+      snapRef.current.ci = index;
+      snapRef.current.exportSha256 = digest;
+
+      let workingData = raw;
+      let { failRows, fByN, fById } = refreshGraphFromDb(workingData);
+
+      // Replay any saved/deferred custom probe runs belonging strictly to this (caseId, fullBaseSha256)
+      const curBaseKey = baseRunKey(c.id, digest);
+      const drainSavedForCase = () => {
+        if (!curBaseKey) return;
+        const savedMap = savedRunsByBaseRef.current.get(curBaseKey);
+        if (!savedMap || savedMap.size === 0) return;
+        for (const rec of [...savedMap.values()]) {
+          if (token !== loadTokenRef.current) return;
+          if (appliedRunIdsRef.current.has(rec.runId)) continue;
+          try {
+            const committed = commitDeltaToLiveDb(rec.delta, rec, { baseData: workingData });
+            if (committed.data) workingData = committed.data;
+            if (committed.refreshed) {
+              failRows = committed.refreshed.failRows;
+              fByN = committed.refreshed.fByN;
+              fById = committed.refreshed.fById;
+            }
+            if (committed.summary) {
+              savedMap.set(rec.runId, { ...rec, delta: committed.delta || rec.delta, summary: committed.summary });
+            }
+          } catch (replayErr) {
+            console.warn('Could not replay saved custom run:', replayErr);
+          }
+        }
+      };
+      drainSavedForCase();
+
+      let firstObsN = null;
+      if (shaMismatch) {
+        firstObsN = null;
+      } else if (initialObsId != null) {
+        const hit = fById.get(initialObsId);
+        if (hit) firstObsN = hit.n;
+        else {
+          setHandoffError({
+            code: 'OBS_NOT_FOUND',
+            title: 'Target observation not found in this store',
+            detail: `Observation "${initialObsId}" does not exist in "${c.id}" (${digest.slice(0, 12)}). If this came from a generated probe, import the full Investigation JSON packet.`,
+          });
+        }
+      } else if (initialObs != null) {
+        if (fByN.has(initialObs)) firstObsN = initialObs;
+        else {
+          setHandoffError({
+            code: 'OBS_NOT_FOUND',
+            title: 'Target observation ID not found',
+            detail: `Observation #${initialObs} does not exist in "${c.id}". Refusing to fall back to the default failure.`,
+          });
+        }
+      } else {
+        firstObsN = failRows[0]?.n ?? null;
+      }
+
+      if (firstObsN != null) {
+        const selected = selectObs(firstObsN);
+        if (selected) {
+          const trace = computeInputTrace(firstObsN, selected.byN);
+          const obsObj = fByN.get(firstObsN);
+          const rootEv = selected.byN.get(trace.evIds[0]) || selected.rows.find(e => e.step === 0) || null;
+          const originEv = trace.latestCause ? selected.byN.get(trace.latestCause.event) : trace.originEv;
+          const waveEdges = [...new Set([
+            rootEv?.edge,
+            originEv?.edge,
+            ...trace.inputs.map(x => x.edge),
+          ].filter(e => e != null))];
+          const heroWave = waveEdges.length
+            ? runRef.current('Hero oscilloscope waveform samples', mods.Q.wave, { test: obsObj.test, edges: waveEdges }).map(r => r.w)
+            : [];
+          setHeroTrace({ obs: obsObj, rootEv, originEv, trace, waveSamples: heroWave });
+        }
+      } else {
+        setSel(null);
+        setChain([]);
+        setAllObsCauses([]);
+        setByN(new Map());
+        setKids(new Map());
+        setPath([]);
+        setFocus(null);
+        setWave(new Map());
+        setWaveRangeRows([]);
+        setWaveWindowState(null);
+        setHeroTrace({ obs: null, rootEv: null, originEv: null, trace: null, waveSamples: [] });
+      }
+
+      // Final drain in case an in-flight probe completed while openCase was selecting initial observation
+      drainSavedForCase();
+      snapRef.current.ready = true;
+      setReady(true);
+      setLoader({ visible: false, title: '', steps: [], error: null });
+      return { exportSha256: digest, failRows, fByN, fById };
+    } catch (err) {
+      if (token !== loadTokenRef.current) return null;
+      setLoader({
+        visible: true,
+        title: `Could not load ${c.name}`,
+        steps: stepList,
+        error: String(err?.message || err),
+      });
+      return null;
+    } finally {
+      if (db) db.free();
+    }
+  }, [commitDeltaToLiveDb, computeInputTrace, logQuery, refreshGraphFromDb, selectObs]);
+
+  // Boot WASM + manifest once
+  const boot = useCallback(async () => {
+    setLoader({ visible: true, title: 'Starting Relate WASM…', steps: [], error: null });
+    try {
+      const mods = await loadRuntimeModules();
+      modsRef.current = mods;
+      const res = await fetch(resolveAsset('cases.json'), { cache: 'no-store' });
+      if (!res.ok) throw new Error(`Case manifest unavailable (${res.status})`);
+      const list = await res.json();
+      if (!Array.isArray(list) || !list.length) throw new Error('Case manifest is empty');
+      setCases(list);
+      snapRef.current.cases = list;
+
+      const probeAgent = /(?:^|,)\s*no-store\s*(?:,|$)/i.test(res.headers.get('Cache-Control') || '');
+      if (probeAgent) {
+        try {
+          const st = await fetch(resolveAsset('api/status'), { cache: 'no-store' });
+          if (st.ok) {
+            const info = await st.json();
+            setAgent({
+              on: !!info.agent,
+              busy: false,
+              model: info.model || null,
+              runner: !!info.runner,
+              draft: !!info.draft,
+              local: true,
+              sources: info.local_sources || {},
+              supportedCases: info.supported_runner_cases || [],
+              customStore: info.custom_store || null,
+            });
+          }
+        } catch { /* static hosting */ }
+      }
+
+      const params = new URLSearchParams(location.search);
+      const wantCase = params.get('case');
+      const wantObs = params.get('obs');
+      const wantObsId = params.get('obsId');
+      const wantSha = params.get('sha');
+      let idx = 0;
+      if (wantCase) {
+        const found = list.findIndex(x => x.id === wantCase);
+        if (found < 0) {
+          setHandoffError({
+            code: 'CASE_NOT_FOUND',
+            title: `Case "${wantCase}" is not available on this host`,
+            detail: `The requested store "${wantCase}" is not in this server's manifest (${list.map(x => x.id).join(', ')}). Import the full Investigation JSON packet with its matching base or run against the matching store.`,
+          });
+          setReady(true);
+          setLoader({ visible: false, title: '', steps: [], error: null });
+          return;
+        }
+        idx = found;
+      }
+      await openCase(idx, {
+        initialObs: wantObs != null && wantObs !== '' ? Number(wantObs) : null,
+        initialObsId: wantObsId || null,
+        expectedSha: params.has('sha') ? params.get('sha') : null,
+        caseList: list,
+      });
+    } catch (err) {
+      setLoader({
+        visible: true,
+        title: 'Relate initialization failed',
+        steps: [],
+        error: String(err?.message || err),
+      });
+    }
+  }, [openCase]);
+
+  useEffect(() => {
+    boot();
+    return () => {
+      loadTokenRef.current++;
+      if (dbRef.current) {
+        dbRef.current.free();
+        dbRef.current = null;
+      }
+    };
+  }, [boot]);
+
+  const runLocalGuidedQuestion = useCallback((question) => {
+    const mods = modsRef.current;
+    const s = snapRef.current;
+    const qLow = String(question || '').toLowerCase();
+    const lineMatch = question.match(/\b(?:line\s*|L)(\d{2,5})\b/i);
+    const askedLine = lineMatch ? Number(lineMatch[1]) : null;
+
+    if (!askedLine && /(pass|diverge|first|compare|which tests|which outputs)/i.test(qLow)) {
+      const summary = runRef.current('Summarize all testcases', mods.Q.testcaseSummary);
+      const failing = summary.filter(r => r.fail_obs > 0).map(r =>
+        `- \`${r.test}\` has ${plural(r.fail_obs, 'failing check', 'failing checks')}. First mismatch on \`${r.first_out}\` at edge ${r.first_edge}, actual \`${hexv(r.first_actual)}\`, expected \`${hexv(r.first_expected)}\`.`);
+      const passing = summary.filter(r => r.fail_obs === 0).map(r =>
+        `- \`${r.test}\` passed all ${plural(r.total_obs, 'check', 'checks')}.`);
+      return {
+        answer: [`${plural(failing.length, 'program diverges', 'programs diverge')} from reference. ${plural(passing.length, 'program passes', 'programs pass')} every check.`, ...failing, ...passing].join('\n'),
+        actions: [],
+      };
+    }
+
+    if (!askedLine && /(most failure|register writes|across all|shared writes)/i.test(qLow)) {
+      const rows = runRef.current('Count failures by register write', mods.Q.sharedWrites);
+      if (!rows.length) return { answer: 'No register writes appear on the failing cause chains.', actions: [] };
+      return {
+        answer: [
+          `The write to \`${rows[0].signal}\` on **L${rows[0].line}** appears on ${plural(rows[0].failures, 'failing trail', 'failing trails')}, the highest count in the suite.`,
+          ...rows.map(r => `- **${plural(r.failures, 'failing check', 'failing checks')}** at \`L${r.line}\` for \`${r.signal}\` (\`${strip(r.code)}\`).`),
+        ].join('\n'),
+        actions: [],
+      };
+    }
+
+    const f = s.failByN.get(s.sel) || s.fails[0];
+    if (!f) return { answer: 'All testcases passed. There are no failing observations to trace.', actions: [] };
+
+    if (askedLine) {
+      const shared = runRef.current(`Failures sharing L${askedLine}`, mods.Q.failuresSharingLine, { line: askedLine });
+      const total = shared.reduce((a, r) => a + r.failures, 0);
+      const pathRow = runRef.current(`Find path to L${askedLine}`, mods.Q.findPathToLine, { n: f.n, line: askedLine })[0];
+      const actions = [{ type: 'select', obs: f.n }];
+      if (pathRow?.events?.length) actions.push({ type: 'path', obs: f.n, events: pathRow.events });
+      actions.push({ type: 'lines', lines: [askedLine], label: `on ${total}/${s.meta.fail_obs} failing trails` });
+      return {
+        answer: [
+          `Line **L${askedLine}** (\`${strip(s.textMap.get(askedLine) || '')}\`) sits on **${total} of ${s.meta.fail_obs}** failing observation trails across **${shared.length}** failing test(s).`,
+          pathRow ? `Found a **${pathRow.steps}-step** \`CAUSED_BY\` path directly to \`L${askedLine}\`.` : '',
+        ].filter(Boolean).join('\n\n'),
+        actions,
+      };
+    }
+
+    const { evIds, originEv, inputs, rejectedSameInputs, singleEvent, latestCause } = computeInputTrace(f.n);
+    const shared = originEv?.line != null
+      ? runRef.current(`Count failures sharing L${originEv.line}`, mods.Q.failuresSharingLine, { line: originEv.line })
+      : [];
+    const totalShared = shared.reduce((a, r) => a + r.failures, 0);
+
+    const bullets = evIds.map((id, idx) => {
+      const e = s.byN.get(id);
+      if (!e) return '';
+      if (idx === 0) return `- **Failure (Edge ${e.edge})**: \`${e.signal}\` = \`${hexv(e.value)}\` (expected \`${hexv(e.expected_value)}\`) in \`${f.test}\``;
+      return `- **Step ${idx} (Edge ${e.edge})**: \`${e.signal}\` = \`${hexv(e.value)}\`${e.line ? ` at **L${e.line}** (\`${strip(s.textMap.get(e.line))}\`)` : ''}`;
+    }).filter(Boolean);
+
+    const sameNote = rejectedSameInputs.length
+      ? `Soundness guard: equal-valued input ${rejectedSameInputs.map(x => `\`${x.signal} = ${hexv(x.value)}\` at ${x.line != null ? `**L${x.line}**` : `Edge ${x.edge}`}`).join(', ')} matched the reference run (\`delta = same\`) and was rejected as a divergence origin.`
+      : '';
+    const inputSummary = (singleEvent ? ['data', 'control'] : ['data']).map(rel => {
+      const list = inputs.filter(x => x.relation === rel);
+      if (!list.length) return '';
+      return `Direct ${rel} causes: ${list.map(x => `\`${x.signal} = ${hexv(x.value)}\` (Edge ${x.edge}${x.line != null ? `, L${x.line}` : ''})`).join(', ')}.`;
+    }).filter(Boolean).join('\n');
+
+    const actions = [{ type: 'select', obs: f.n }];
+    if (latestCause) actions.push({ type: 'path', obs: f.n, events: [originEv.n, latestCause.event] });
+    else if (evIds.length > 1) actions.push({ type: 'path', obs: f.n, events: evIds });
+    if (originEv?.line != null) actions.push({ type: 'lines', lines: [originEv.line], label: `origin (${totalShared}/${s.meta.fail_obs} fails)` });
+
+    return {
+      answer: [
+        rejectedSameInputs.length && originEv
+          ? `Divergence originates at **${originEv.signal}**${originEv.line != null ? ` (**L${originEv.line}**)` : ''} = \`${hexv(originEv.value)}\` at Edge ${originEv.edge}; equal-valued upstream inputs matched the reference run.`
+          : latestCause
+            ? `Most recent direct ${latestCause.relation} cause of **${f.out}** is \`${latestCause.signal} = ${hexv(latestCause.value)}\` at Edge ${latestCause.edge}.`
+            : originEv
+              ? `Recorded value of **${f.out}** traces to \`${originEv.signal} = ${hexv(originEv.value)}\` at Edge ${originEv.edge}${originEv.line != null ? ` (**L${originEv.line}**)` : ''}.`
+              : 'No recorded input for this check.',
+        bullets.join('\n'),
+        sameNote,
+        inputSummary,
+        originEv?.line != null ? `Line **L${originEv.line}** appears on **${totalShared} of ${s.meta.fail_obs}** failing trails across ${plural(shared.length, 'test', 'tests')}.` : '',
+      ].filter(Boolean).join('\n\n'),
+      actions,
+    };
+  }, [computeInputTrace]);
+
+  const askQuestion = useCallback(async (question) => {
+    const q = String(question || '').trim();
+    if (!q || !runRef.current) return null;
+    const s = snapRef.current;
+    const firstIdx = qlogRef.current.length;
+    setAgent(a => ({ ...a, busy: true }));
+    try {
+      let res;
+      if (s.agent.on) {
+        const f = s.failByN.get(s.sel);
+        const r = await fetch(resolveAsset('api/ask'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            case: s.cases[s.ci]?.id,
+            question: q,
+            page: {
+              obs: s.sel,
+              path_events: s.path.map(e => e.n),
+              focus_event: s.focus,
+              failure: f ? { test: f.test, output: f.out, edge: f.edge, got: f.actual, expected: f.expected } : null,
+            },
+          }),
+        });
+        res = await r.json();
+        if (!r.ok) throw new Error(res.error || `Server error ${r.status}`);
+        for (const step of res.steps || []) {
+          for (const qr of step.queries || []) {
+            logQuery(`Agent: ${qr.name}`, qr.cypher, qr.ms, qr.rows, qr.params, qr.sampleRows || [], 'Local native snapshot');
+          }
+        }
+      } else {
+        res = runLocalGuidedQuestion(q);
+      }
+
+      // Apply resulting UI navigation actions
+      for (const a of res.actions || []) {
+        if (a.type === 'path' && a.events?.length) {
+          const last = a.events.at(-1);
+          if (snapRef.current.byN.has(last)) showEventPath(last);
+        } else if (a.type === 'lines' && a.lines?.length) {
+          setAskedLines({ lines: a.lines.filter(l => snapRef.current.textMap.has(l)), label: a.label });
+        }
+      }
+
+      const reads = qlogRef.current.slice(firstIdx);
+      const ms = reads.reduce((acc, x) => acc + x.ms, 0);
+      return {
+        question: q,
+        answer: res.answer || 'No finding returned.',
+        queryCount: reads.length,
+        ms,
+        firstQueryIndex: firstIdx,
+        engine: s.agent.on ? 'Relate server' : 'Relate WASM',
+      };
+    } finally {
+      setAgent(a => ({ ...a, busy: false }));
+    }
+  }, [logQuery, runLocalGuidedQuestion, showEventPath]);
+
+  const runCustomQuery = useCallback((cypher) => {
+    const q = String(cypher || '').trim();
+    if (!q || !runRef.current || !modsRef.current) return;
+    const params = q === modsRef.current.Q.causalCone ? { n: snapRef.current.sel } : undefined;
+    const started = performance.now();
+    try {
+      runRef.current('Your query', q, params);
+      const last = qlogRef.current[qlogRef.current.length - 1];
+      if (last && last.cypher === q) last.table = (last.sampleRows || []).slice(0, 25);
+    } catch (err) {
+      logQuery('Your query', q, performance.now() - started, 0, params);
+      qlogRef.current[qlogRef.current.length - 1].error = String(err?.message || err);
+    }
+    setQueryBump(n => n + 1);
+  }, [logQuery]);
+
+  const runGeneratedTestcase = useCallback(async ({ name, desc, asm, _testOpts = null }) => {
+    const s = snapRef.current;
+    const mods = modsRef.current;
+    const activeCase = s.cases[s.ci];
+    if (!activeCase || !dbRef.current || !mods) throw new Error('Engine not ready');
+    if (activeCase.custom) {
+      throw new Error('Live PicoRV32 probe simulation is disabled for custom .rl stores.');
+    }
+
+    const cleanName = String(name || '').trim().replace(/[^A-Za-z0-9_]/g, '_');
+    if (!cleanName) throw new Error('Testcase name is required.');
+    const normAsm = normalizeAsm(asm);
+    if (!normAsm) throw new Error('RV32I assembly program cannot be empty.');
+
+    const reqCaseId = activeCase.id;
+    const reqBaseSha = s.exportSha256 || exportSha256Ref.current || '';
+    const reqBaseKey = baseRunKey(reqCaseId, reqBaseSha);
+    const dedupKey = `${reqBaseKey || reqCaseId}::${cleanName}::${normAsm}`;
+
+    if (inFlightRunsRef.current.has(dedupKey)) {
+      return inFlightRunsRef.current.get(dedupKey);
+    }
+
+    // Check if this exact (caseId, fullBaseSha256, name, asm) was already simulated or imported: idempotent retry!
+    // ALWAYS return the live post-reindex summary (NEVER stale pre-reindex rec.res)!
+    const caseSaved = reqBaseKey ? savedRunsByBaseRef.current.get(reqBaseKey) : null;
+    if (caseSaved) {
+      for (const rec of caseSaved.values()) {
+        if (rec.name === cleanName && normalizeAsm(rec.asm) === normAsm) {
+          let liveRec = snapRef.current.generatedTests?.get(cleanName) || rec;
+          if (!appliedRunIdsRef.current.has(rec.runId)) {
+            const committed = commitDeltaToLiveDb(rec.delta, rec, { testOpts: _testOpts });
+            liveRec = committed.entry || { ...rec, delta: committed.delta || rec.delta, summary: committed.summary || rec.summary };
+            caseSaved.set(rec.runId, liveRec);
+          }
+          return buildRunResultFromRecord(liveRec, { deduplicated: true });
+        }
+        if (rec.name === cleanName) {
+          throw new Error(`Probe "${cleanName}" already exists in ${activeCase.name} with different assembly. Choose a new name.`);
+        }
+      }
+    }
+    const liveExisting = snapRef.current.generatedTests?.get(cleanName);
+    if (liveExisting) {
+      if (normalizeAsm(liveExisting.asm) === normAsm) {
+        return buildRunResultFromRecord(liveExisting, { deduplicated: true });
+      }
+      throw new Error(`Probe "${cleanName}" already exists in ${activeCase.name} with different assembly. Choose a new name.`);
+    }
+    if (s.testSummary.some(t => t.test === cleanName)) {
+      throw new Error(`Test "${cleanName}" already exists in ${activeCase.name}. Choose a distinct probe name.`);
+    }
+
+    const dbSnap = getDbSnapshot();
+    const nextObsN = (dbSnap?.maxObsN ?? -1) + 1;
+    const nextEventN = (dbSnap?.maxEventN ?? -1) + 1;
+
+    const work = (async () => {
+      const r = await fetch(resolveAsset('api/testcase/run'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          case: reqCaseId,
+          name: cleanName,
+          description: desc,
+          asm,
+          next_obs_n: nextObsN,
+          next_event_n: nextEventN,
+        }),
+      });
+      const res = await r.json();
+      if (!r.ok) throw new Error(res.error || `Simulation failed (${r.status})`);
+
+      const totalObs = res.total_obs ?? res.summary?.total_obs ?? res.delta?.obs?.length ?? 0;
+      const failObs = res.fail_obs ?? res.summary?.fail_obs ?? res.delta?.fail_count ?? 0;
+      const passObs = res.pass_obs ?? res.summary?.pass_obs ?? res.delta?.pass_count ?? (totalObs - failObs);
+      const runId = res.run_id || res.delta?.run_id || `probe-${cleanName}-${(await sha256Hex(dedupKey)).slice(0, 12)}`;
+      const runDigest = res.run_digest || res.delta?.run_digest || await sha256Hex(dedupKey);
+      const normalizedSummary = {
+        total_obs: totalObs,
+        fail_obs: failObs,
+        pass_obs: passObs,
+        passed: failObs === 0,
+        first_fail: res.first_fail ?? res.summary?.first_fail ?? null,
+        elapsed_s: res.elapsed_s ?? res.summary?.elapsed_s ?? null,
+        run_id: runId,
+        run_digest: runDigest,
+      };
+      const normalizedRes = {
+        ...res,
+        run_id: runId,
+        run_digest: runDigest,
+        total_obs: totalObs,
+        fail_obs: failObs,
+        pass_obs: passObs,
+        summary: normalizedSummary,
+      };
+      const runRecord = {
+        runId,
+        runDigest,
+        asmSha256: res.asm_sha256 || await sha256Hex(normAsm),
+        name: cleanName,
+        desc: desc || '',
+        asm,
+        qualifiers: res.qualifiers || res.delta?.qualifiers || null,
+        summary: normalizedSummary,
+        delta: { ...res.delta, run_id: runId, run_digest: runDigest, description: desc || '' },
+        res: normalizedRes,
+      };
+
+      // Case-switch race guard scoped strictly by (caseId, fullBaseSha256):
+      // 1) If the user switched to another case or a colliding-ID custom base with a different SHA,
+      //    NEVER touch the other graph; defer into savedRunsByBaseRef under reqBaseKey.
+      // 2) If the user switched away and ALREADY returned to the exact same (reqCaseId, reqBaseSha)
+      //    and it is active & ready, hydrate immediately into the active live DB!
+      const targetCaseActiveAndReady = (
+        snapRef.current.cases[snapRef.current.ci]?.id === reqCaseId
+        && (snapRef.current.exportSha256 || '').toLowerCase() === reqBaseSha.toLowerCase()
+        && dbRef.current != null
+        && snapRef.current.ready === true
+      );
+      if (!targetCaseActiveAndReady) {
+        if (reqBaseKey) {
+          if (!savedRunsByBaseRef.current.has(reqBaseKey)) {
+            savedRunsByBaseRef.current.set(reqBaseKey, new Map());
+          }
+          savedRunsByBaseRef.current.get(reqBaseKey).set(runId, runRecord);
+        }
+        return { ...normalizedRes, deferredToCase: reqCaseId };
+      }
+
+      // Atomic append on active intended case: if this throws (e.g. injected failure), DB rolls back & savedRuns is NOT populated.
+      const committed = commitDeltaToLiveDb(runRecord.delta, runRecord, { testOpts: _testOpts });
+      const finalEntry = committed.entry || {
+        ...runRecord,
+        summary: committed.summary || normalizedSummary,
+        delta: committed.delta || runRecord.delta,
+      };
+      const finalResult = buildRunResultFromRecord(finalEntry, { deduplicated: committed.deduplicated });
+      if (reqBaseKey) {
+        if (!savedRunsByBaseRef.current.has(reqBaseKey)) {
+          savedRunsByBaseRef.current.set(reqBaseKey, new Map());
+        }
+        savedRunsByBaseRef.current.get(reqBaseKey).set(runId, {
+          ...finalEntry,
+          res: finalResult,
+        });
+      }
+      return {
+        ...normalizedRes,
+        ...finalResult,
+      };
+    })();
+
+    inFlightRunsRef.current.set(dedupKey, work);
+    try {
+      return await work;
+    } finally {
+      inFlightRunsRef.current.delete(dedupKey);
+    }
+  }, [commitDeltaToLiveDb, getDbSnapshot]);
+
+  const importProbeDelta = useCallback((runRecord) => {
+    const s = snapRef.current;
+    const activeCase = s.cases[s.ci];
+    if (!activeCase || !runRecord?.delta) throw new Error('No active case or probe delta to import.');
+    const runId = runRecord.runId || runRecord.delta.run_id || `probe-${runRecord.delta.test}`;
+    const asmSha256 = runRecord.asmSha256 || runRecord.delta.asm_sha256 || (runRecord.asm ? sha256HexSync(normalizeAsm(runRecord.asm)) : '');
+    const committed = commitDeltaToLiveDb(runRecord.delta, { ...runRecord, runId, asmSha256 });
+    const finalEntry = committed.entry || {
+      ...runRecord,
+      runId,
+      asmSha256,
+      summary: committed.summary || runRecord.summary,
+      delta: committed.delta || runRecord.delta,
+    };
+    const finalResult = buildRunResultFromRecord(finalEntry, { deduplicated: false });
+    const curBaseKey = baseRunKey(activeCase.id, s.exportSha256 || exportSha256Ref.current);
+    if (curBaseKey) {
+      if (!savedRunsByBaseRef.current.has(curBaseKey)) {
+        savedRunsByBaseRef.current.set(curBaseKey, new Map());
+      }
+      savedRunsByBaseRef.current.get(curBaseKey).set(runId, {
+        ...finalEntry,
+        res: finalResult,
+      });
+    }
+    return committed;
+  }, [commitDeltaToLiveDb]);
+
+  // Verify whether a non-custom hosted archived case matches (caseId, full 64-hex exportSha256) independently of transport.
+  const findHostedArchivedMatch = useCallback(async (caseId, expectedSha) => {
+    const shaNorm = String(expectedSha || '').trim().toLowerCase();
+    if (!caseId || !isValidFullSha256(shaNorm)) {
+      return { matched: false, hostedIdx: -1, hosted: null, hostedSha: null };
+    }
+    const s = snapRef.current;
+    if (s.agent?.customStore) {
+      return { matched: false, hostedIdx: -1, hosted: null, hostedSha: null };
+    }
+    const hostedIdx = s.cases.findIndex(c => c.id === caseId && !c.custom && !c.embedded && Boolean(c.file));
+    if (hostedIdx < 0) {
+      return { matched: false, hostedIdx: -1, hosted: null, hostedSha: null };
+    }
+    const hosted = s.cases[hostedIdx];
+    let hostedSha = hostedCaseShaCacheRef.current.get(hosted.id) || null;
+    if (!hostedSha && s.ci === hostedIdx && isValidFullSha256(s.exportSha256)) {
+      hostedSha = s.exportSha256.toLowerCase();
+      hostedCaseShaCacheRef.current.set(hosted.id, hostedSha);
+    }
+    if (!hostedSha) {
+      try {
+        const fetched = await fetchCaseDataWithDigest(hosted);
+        if (isValidFullSha256(fetched?.exportSha256)) {
+          hostedSha = fetched.exportSha256.toLowerCase();
+          hostedCaseShaCacheRef.current.set(hosted.id, hostedSha);
+        }
+      } catch {
+        return { matched: false, hostedIdx: -1, hosted: null, hostedSha: null };
+      }
+    }
+    const matched = Boolean(hostedSha && hostedSha === shaNorm);
+    return { matched, hostedIdx: matched ? hostedIdx : -1, hosted: matched ? hosted : null, hostedSha };
+  }, []);
+
+  const addRuledBranch = useCallback(item => {
+    if (!item || !item.obsId || item.eventN == null) return;
+    const id = `${item.obsId}::${item.eventN}::${item.line ?? ''}`;
+    setRuledBranches(prev => {
+      const filtered = prev.filter(x => x.id !== id);
+      return [...filtered, { ...item, id, recordedAt: new Date().toISOString() }];
+    });
+  }, []);
+
+  const clearSelection = useCallback(() => {
+    setSel(null);
+    setChain([]);
+    setAllObsCauses([]);
+    setByN(new Map());
+    setKids(new Map());
+    setPath([]);
+    setPathSource('auto_default');
+    setTargetEvent(null);
+    setFocus(null);
+    setWave(new Map());
+    setWaveRangeRows([]);
+    setWaveWindowState(null);
+    setAskedLines(null);
+    snapRef.current = {
+      ...snapRef.current,
+      sel: null, chain: [], allObsCauses: [], byN: new Map(), kids: new Map(),
+      path: [], pathSource: 'auto_default', focus: null, wave: new Map(), waveWindow: null,
+    };
+  }, []);
+
+  const loadEmbeddedBaseExport = useCallback(async (rawSource, caseMeta = {}, expectedSha = null, opts = {}) => {
+    const mods = modsRef.current;
+    if (!mods || !rawSource) {
+      throw new Error('Embedded base export is missing.');
+    }
+    const text = typeof rawSource === 'string' ? rawSource : JSON.stringify(rawSource);
+    const digest = await sha256Hex(text);
+    const expectedNorm = expectedSha != null ? String(expectedSha).trim() : null;
+    if (expectedNorm != null && (!isValidFullSha256(expectedNorm) || digest.toLowerCase() !== expectedNorm.toLowerCase())) {
+      throw new Error(`Embedded base digest mismatch: expected ${expectedNorm}, got ${digest}.`);
+    }
+    const rawObj = typeof rawSource === 'string' ? JSON.parse(rawSource) : rawSource;
+    if (!rawObj || !rawObj.lines || !rawObj.obs || !rawObj.events) {
+      throw new Error('Embedded base export is missing required tables.');
+    }
+    const token = ++loadTokenRef.current;
+    setReady(false);
+    snapRef.current.ready = false;
+    setRevealState(false);
+    setRevealedInAttempt(false);
+    setReference(null);
+    setReferenceStatus('');
+    refRequestRef.current = null;
+    setCfReceipt(null);
+    setCfStatus('idle');
+    setCfSessionViewed(false);
+    setPinnedWrite(null);
+    excludedLinesRef.current = new Set();
+    setExcludedLines([]);
+    setGeneratedTests(new Map());
+    appliedRunIdsRef.current = new Set();
+
+    if (dbRef.current) {
+      dbRef.current.free();
+      dbRef.current = null;
+      runRef.current = null;
+    }
+
+    const db = new mods.RelateDb();
+    const cnt = { nodes: 1, rels: 0 };
+    const count = (n, label) => {
+      if (label.endsWith('nodes')) cnt.nodes += n;
+      else cnt.rels += n;
+    };
+    const buildLog = [];
+    const logB = (name, cypher, ms, rows) => buildLog.push({ name, cypher, ms, rows });
+    const coreMs = await mods.loadCore(db, rawObj, count, logB);
+    const restMs = await mods.loadRest(db, rawObj, count, logB);
+    if (token !== loadTokenRef.current) { db.free(); return null; }
+
+    dbRef.current = db;
+    qbuildRef.current = buildLog;
+    qlogRef.current = [];
+    runRef.current = mods.makeRunner(dbRef.current, logQuery);
+    setCounts(cnt);
+    setBuildMs(coreMs + restMs);
+    baseExportTextRef.current = text;
+    setExportSha256(digest);
+    exportSha256Ref.current = digest;
+
+    const customEntry = {
+      id: caseMeta.case_id || rawObj.case?.id || 'imported-custom',
+      name: caseMeta.case_name || rawObj.display_name || 'Imported custom store',
+      design: caseMeta.design || rawObj.case?.design || 'Custom RTL',
+      custom: true,
+      embedded: true,
+      export_sha256: digest,
+      uiKey: `custom::${caseMeta.case_id || rawObj.case?.id || 'imported-custom'}::${digest}`,
+      embeddedRawText: text,
+      file: '',
+    };
+    let nextList;
+    let nextIdx;
+    if (Array.isArray(opts.restoreCases)) {
+      nextList = [...opts.restoreCases];
+      nextIdx = (opts.restoreIdx != null && opts.restoreIdx >= 0 && opts.restoreIdx < nextList.length)
+        ? opts.restoreIdx
+        : nextList.length - 1;
+    } else {
+      // Preserve ALL hosted cases intact even when a custom embedded store shares a case_id!
+      // Only update in place if an embedded entry with the exact same (id, export_sha256) already exists.
+      const existingEmbeddedIdx = snapRef.current.cases.findIndex(
+        x => x.embedded && x.id === customEntry.id && String(x.export_sha256 || '').toLowerCase() === digest.toLowerCase()
+      );
+      if (existingEmbeddedIdx >= 0) {
+        nextList = [...snapRef.current.cases];
+        nextList[existingEmbeddedIdx] = customEntry;
+        nextIdx = existingEmbeddedIdx;
+      } else {
+        nextList = [...snapRef.current.cases, customEntry];
+        nextIdx = nextList.length - 1;
+      }
+    }
+    setCases(nextList);
+    setCi(nextIdx);
+    snapRef.current.cases = nextList;
+    snapRef.current.ci = nextIdx;
+    snapRef.current.exportSha256 = digest;
+
+    let workingData = rawObj;
+    let refreshed = refreshGraphFromDb(workingData);
+    // Replay any saved runs belonging strictly to this (caseId, fullBaseSha256)
+    const curBaseKey = baseRunKey(customEntry.id, digest);
+    const savedMap = curBaseKey ? savedRunsByBaseRef.current.get(curBaseKey) : null;
+    if (savedMap && savedMap.size > 0) {
+      for (const rec of [...savedMap.values()]) {
+        if (appliedRunIdsRef.current.has(rec.runId)) continue;
+        try {
+          const committed = commitDeltaToLiveDb(rec.delta, rec, { baseData: workingData });
+          if (committed.data) workingData = committed.data;
+          if (committed.refreshed) refreshed = committed.refreshed;
+          if (committed.summary) {
+            savedMap.set(rec.runId, { ...rec, delta: committed.delta || rec.delta, summary: committed.summary });
+          }
+        } catch (replayErr) {
+          console.warn('Could not replay saved custom run:', replayErr);
+        }
+      }
+    }
+    snapRef.current.ready = true;
+    setReady(true);
+    setLoader({ visible: false, title: '', steps: [], error: null });
+    return { exportSha256: digest, ...refreshed };
+  }, [commitDeltaToLiveDb, logQuery, refreshGraphFromDb]);
+
+  const removeRuledBranch = useCallback(id => {
+    setRuledBranches(prev => prev.filter(x => x.id !== id));
+  }, []);
+
+  return {
+    modsRef,
+    ready,
+    loader,
+    boot,
+    cases,
+    ci,
+    activeCase: cases[ci] || null,
+    exportSha256,
+    baseExportTextRef,
+    openCase,
+    counts,
+    buildMs,
+    queryBump,
+    qlog: qlogRef.current,
+    qbuild: qbuildRef.current,
+    totalQueries: qbuildRef.current.length + qlogRef.current.length,
+    data,
+    meta,
+    lines,
+    textMap,
+    testSummary,
+    fails,
+    failByN,
+    failById,
+    suspects,
+    susByLine,
+    failLines,
+    sharedWrites,
+    sharedWritesRowCount,
+    sharedWritesDigest,
+    sharedWritesQueryIndex,
+    schema,
+    rankQueryIndex,
+    generatedTests,
+    sel,
+    chain,
+    allObsCauses,
+    byN,
+    kids,
+    touchByLine,
+    path,
+    pathSource,
+    targetEvent,
+    focus,
+    setFocus,
+    wave,
+    waveWindow,
+    waveRangeRows,
+    waveBounds,
+    setWaveWindow,
+    askedLines,
+    setAskedLines,
+    heroTrace,
+    selectObs,
+    showEventPath,
+    resetPath,
+    spanOf,
+    stmtStats,
+    computeInputTrace,
+    getLineFourMetrics,
+    pinnedWrite,
+    setPinnedWrite,
+    pinWriteImpact,
+    excludedLines,
+    toggleExcludeLine,
+    clearExcludedLines,
+    getSuite,
+    suiteRevision,
+    cfReceipt,
+    cfStatus,
+    cfSessionViewed,
+    loadRecordedVerification,
+    reveal,
+    revealedInAttempt,
+    reference,
+    referenceStatus,
+    setReveal,
+    ruledBranches,
+    addRuledBranch,
+    removeRuledBranch,
+    setRuledBranches,
+    dvHandoff,
+    setDvHandoff,
+    getHandoffNotes,
+    setHandoffNotesForScope,
+    activeHandoffBrief,
+    setActiveHandoffBrief,
+    handoffError,
+    setHandoffError,
+    agent,
+    askQuestion,
+    runQuery,
+    peekObsChain,
+    restoreCaseList,
+    runCustomQuery,
+    runGeneratedTestcase,
+    importProbeDelta,
+    findHostedArchivedMatch,
+    rollbackProbeCommit,
+    loadEmbeddedBaseExport,
+    clearSelection,
+    getDbSnapshot,
+    snapRef,
+  };
+}

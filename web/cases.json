@@ -1,0 +1,77 @@
+[
+  {
+    "id": "picorv32-m06",
+    "name": "Jump target",
+    "summary": "2 of 7 tests fail (68 failing checks)",
+    "file": "data/picorv32-m06.json",
+    "store": "stores/picorv32-m06.rl",
+    "design": "PicoRV32 RISC-V CPU",
+    "tagline": "The branch and loop programs disagree with the reference on the memory address bus.",
+    "why_relate": "Start at the first address mismatch and follow the data inputs to the register write that supplied the address. Compare its cause chain with those of later failures.",
+    "walkthrough_question": "What is the data path of this error?",
+    "suggested_questions": [
+      "What is the data path of this error?",
+      "Which tests pass and fail, and where does each failing test diverge first?",
+      "Which register writes sit on the most failure cause chains?"
+    ],
+    "test_descriptions": {
+      "p01_alu": "Register-register ALU ops (ADD, SUB, AND, OR, XOR)",
+      "p02_immediate": "Immediate arithmetic & sign-extension (ADDI, SLTI)",
+      "p03_branches": "Conditional branches (BEQ, BNE, BLT, BGE) with PC-relative offsets",
+      "p04_memory": "Word/byte load & store memory bus transactions (LW, SW)",
+      "p05_jump": "Unconditional jump & link control transfer (JAL, JALR)",
+      "p06_shift": "Logical & arithmetic bit shifts (SLLI, SRLI, SRAI)",
+      "p07_loop": "Counted loop with backward conditional branch offsets"
+    }
+  },
+  {
+    "id": "picorv32-m22",
+    "name": "Fetch flag",
+    "summary": "7 of 7 tests fail (53 failing checks)",
+    "file": "data/picorv32-m22.json",
+    "store": "stores/picorv32-m22.rl",
+    "design": "PicoRV32 RISC-V CPU",
+    "tagline": "All seven programs first report a low instruction-fetch flag when the reference expects it to be high.",
+    "why_relate": "Compare the first failing edge across programs, then follow the inputs to the write that drove the flag.",
+    "walkthrough_question": "What is the data path of this error?",
+    "suggested_questions": [
+      "What is the data path of this error?",
+      "Which tests pass and fail, and where does each failing test diverge first?",
+      "Which register writes sit on the most failure cause chains?"
+    ],
+    "test_descriptions": {
+      "p01_alu": "Register-register ALU ops (ADD, SUB, AND, OR, XOR)",
+      "p02_immediate": "Immediate arithmetic & sign-extension (ADDI, SLTI)",
+      "p03_branches": "Conditional branches (BEQ, BNE, BLT, BGE) with PC-relative offsets",
+      "p04_memory": "Word/byte load & store memory bus transactions (LW, SW)",
+      "p05_jump": "Unconditional jump & link control transfer (JAL, JALR)",
+      "p06_shift": "Logical & arithmetic bit shifts (SLLI, SRLI, SRAI)",
+      "p07_loop": "Counted loop with backward conditional branch offsets"
+    }
+  },
+  {
+    "id": "picorv32-m01",
+    "name": "Branch decode",
+    "summary": "1 of 7 tests fails (37 failing checks)",
+    "file": "data/picorv32-m01.json",
+    "store": "stores/picorv32-m01.rl",
+    "design": "PicoRV32 RISC-V CPU",
+    "tagline": "Only the conditional-branch program fails. The trap pin asserts several cycles after instruction decode.",
+    "why_relate": "Only one program fails, raising trap several cycles into execution. Follow control and data dependencies backward from trap to inspect which register writes gated the pin.",
+    "walkthrough_question": "What is the data path of this error?",
+    "suggested_questions": [
+      "What is the data path of this error?",
+      "Which tests pass and fail, and where does each failing test diverge first?",
+      "Which register writes sit on the most failure cause chains?"
+    ],
+    "test_descriptions": {
+      "p01_alu": "Register-register ALU ops (ADD, SUB, AND, OR, XOR)",
+      "p02_immediate": "Immediate arithmetic & sign-extension (ADDI, SLTI)",
+      "p03_branches": "Conditional branches (BEQ, BNE, BLT, BGE) with PC-relative offsets",
+      "p04_memory": "Word/byte load & store memory bus transactions (LW, SW)",
+      "p05_jump": "Unconditional jump & link control transfer (JAL, JALR)",
+      "p06_shift": "Logical & arithmetic bit shifts (SLLI, SRLI, SRAI)",
+      "p07_loop": "Counted loop with backward conditional branch offsets"
+    }
+  }
+]

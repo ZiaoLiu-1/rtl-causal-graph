@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.DS_Store
+*.rl.wal
+*.python_ranking.json
+node_modules/
+.taste-skill/
+.env
+.env.*
+*.pem
+*.key
+workspace/
+

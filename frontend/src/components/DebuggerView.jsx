@@ -1,0 +1,1611 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { motion } from 'framer-motion';
+import {
+  BookmarkCheck, Check, Copy, FileCode2, FlaskConical, Maximize2, Pin, Plus,
+  RotateCcw, Search, Send, Share2, ShieldAlert, Sparkles, X,
+} from 'lucide-react';
+import {
+  bare, classifyEventDelta, copyToClipboard, fmt, formatSamplePhase, hexv, maskedDiffBits,
+  plainEnglishFailure, plural, PROMPT_LABELS, strip, tokenizeVerilog, verbFor, wrongBitList,
+} from '../engine/runtime.js';
+
+const SPRING_SNAPPY = { type: 'spring', stiffness: 420, damping: 36, mass: 0.85 };
+
+const SourceLineRow = React.memo(function SourceLineRow({
+  line, hot, heat, onTrail, isOrigin, isFocus, isPlanted, flashKey, notes,
+}) {
+  const tokens = useMemo(() => tokenizeVerilog(line.text), [line.text]);
+  const cls = 'ln'
+    + (hot ? ' hot' : '')
+    + (onTrail ? ' trail' : '')
+    + (isOrigin ? ' is-origin' : '')
+    + (isFocus ? ' focus' : '')
+    + (isPlanted ? ' planted' : '')
+    + (isFocus && flashKey ? ' flash-focus' : '');
+  return (
+    <div key={isFocus ? `${line.no}-${flashKey}` : line.no} className={cls} id={`L${line.no}`} data-no={line.no}>
+      <span className="gut">{hot ? <i className="heat" style={{ opacity: heat.toFixed(2) }} /> : null}</span>
+      <span className="no">{line.no}</span>
+      <span className="tx">
+        {tokens.map((tok, i) => {
+          if (tok.type === 'kw') return <span key={i} className="tok-k">{tok.value}</span>;
+          if (tok.type === 'num') return <span key={i} className="tok-n">{tok.value}</span>;
+          if (tok.type === 'comment') return <span key={i} className="tok-c">{tok.value}</span>;
+          return tok.value;
+        })}
+      </span>
+      {notes?.map((n, i) => (
+        <span key={i} className={`ln-note ${n.kind || ''}`}>{n.text}</span>
+      ))}
+    </div>
+  );
+});
+
+function renderInlineMarkdown(text) {
+  const parts = [];
+  const re = /(`[^`]+`|\*\*[^*]+\*\*)/g;
+  let last = 0;
+  let m;
+  let k = 0;
+  while ((m = re.exec(text))) {
+    if (m.index > last) parts.push(text.slice(last, m.index));
+    if (m[0].startsWith('`')) parts.push(<code key={k++} className="mono">{m[0].slice(1, -1)}</code>);
+    else parts.push(<strong key={k++}>{m[0].slice(2, -2)}</strong>);
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
+}
+
+export function DebuggerView({
+  store,
+  onBackOverview,
+  onOpenRtlAtLine,
+  onOpenGraphFocus,
+  onInspectQuery,
+  onOpenTestModal,
+  onOpenHandoff,
+  timingMode: externalTimingMode,
+  onSetTimingMode,
+  showCtx: externalShowCtx,
+  onSetShowCtx,
+  pendingQuestion,
+  onPendingQuestionConsumed,
+  autoGuidedTrace,
+  onAutoGuidedConsumed,
+}) {
+  const {
+    activeCase, exportSha256, meta, lines, textMap, testSummary, fails, failByN, failById,
+    suspects, susByLine, sel, chain, allObsCauses, byN, kids, touchByLine, path,
+    targetEvent, focus, setFocus, wave, waveWindow, waveRangeRows, waveBounds, setWaveWindow,
+    askedLines, selectObs, showEventPath, resetPath, spanOf, stmtStats,
+    computeInputTrace, getLineFourMetrics, pinnedWrite, setPinnedWrite,
+    pinWriteImpact, cfReceipt, cfStatus, loadRecordedVerification,
+    ruledBranches, addRuledBranch, removeRuledBranch,
+    activeHandoffBrief, setActiveHandoffBrief, handoffError, setHandoffError,
+    reveal, reference, agent, askQuestion, runQuery, modsRef,
+  } = store;
+
+  const [groupBy, setGroupBy] = useState('test'); // test | origin | edge
+  const [expandedGroups, setExpandedGroups] = useState(() => new Set());
+  const [expandedAlts, setExpandedAlts] = useState(() => new Set());
+  const [localTimingMode, setLocalTimingMode] = useState('wave');
+  const [localShowCtx, setLocalShowCtx] = useState(false);
+  const timingMode = externalTimingMode ?? localTimingMode;
+  const setTimingMode = onSetTimingMode || setLocalTimingMode;
+  const showCtx = externalShowCtx ?? localShowCtx;
+  const setShowCtx = onSetShowCtx || setLocalShowCtx;
+
+  const [coneExpanded, setConeExpanded] = useState(() => new Set());
+  const [wrapSource, setWrapSource] = useState(false);
+  const [flashKey, setFlashKey] = useState(0);
+  const [copiedId, setCopiedId] = useState(null);
+  const [flowOrder, setFlowOrder] = useState('forward'); // forward (chronological) | reverse (backward)
+  const [causeSearch, setCauseSearch] = useState('');
+  const [causeFilter, setCauseFilter] = useState('all'); // all | diff | outside | same | unknown | control | data
+  const [showAllCauses, setShowAllCauses] = useState(false);
+  const [winStartInput, setWinStartInput] = useState('');
+  const [winEndInput, setWinEndInput] = useState('');
+  const [judgmentDraft, setJudgmentDraft] = useState(null); // { cause, verdict, reason }
+
+  // Guided 3-step trace panel inside Debugger
+  const [guidedStep, setGuidedStep] = useState(0); // 0 = closed, 1..3
+  const [guidedTrace, setGuidedTrace] = useState(null);
+  const [askInput, setAskInput] = useState('');
+  const [askResult, setAskResult] = useState(null);
+
+  const diagramRef = useRef(null);
+  const coneRef = useRef(null);
+  const codeRef = useRef(null);
+
+  const f = failByN.get(sel) || null;
+  const originTarget = path.length ? path[path.length - 1] : null;
+  const focusEv = byN.get(focus) || null;
+
+  useEffect(() => {
+    if (waveWindow) {
+      setWinStartInput(String(waveWindow.start));
+      setWinEndInput(String(waveWindow.end));
+    }
+  }, [waveWindow?.start, waveWindow?.end]);
+
+  // Reset per-case transient UI state
+  useEffect(() => {
+    setGuidedStep(0);
+    setGuidedTrace(null);
+    setAskResult(null);
+    setExpandedGroups(new Set());
+    setExpandedAlts(new Set());
+    setConeExpanded(new Set());
+    setCauseSearch('');
+    setCauseFilter('all');
+    setJudgmentDraft(null);
+  }, [activeCase?.id]);
+
+  // Run pending question sent from Overview quick-prompt click
+  useEffect(() => {
+    if (pendingQuestion && store.ready) {
+      setAskInput(pendingQuestion);
+      handleAsk(pendingQuestion);
+      onPendingQuestionConsumed?.();
+    }
+  }, [pendingQuestion, store.ready]);
+
+  useEffect(() => {
+    if (autoGuidedTrace && store.ready && f) {
+      startGuidedTrace();
+      onAutoGuidedConsumed?.();
+    }
+  }, [autoGuidedTrace, store.ready, f]);
+
+  // Trigger single-shot highlight flash and scroll Verilog source to focused line (immediate + post-transition)
+  useEffect(() => {
+    const ln = focusEv?.line ?? focusEv?.via_line ?? askedLines?.lines?.[0];
+    if (ln == null) return;
+    setFlashKey(k => k + 1);
+    const scrollNow = () => {
+      const box = codeRef.current;
+      const row = box?.querySelector(`#L${ln}`);
+      if (box && row) {
+        const y = row.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+        box.scrollTo({ top: Math.max(0, y - box.clientHeight / 2 + row.offsetHeight / 2), behavior: 'auto' });
+      }
+    };
+    const raf = requestAnimationFrame(scrollNow);
+    const t = setTimeout(scrollNow, 210);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(t);
+    };
+  }, [focus, sel, askedLines]);
+
+  // Keyboard shortcuts j / k / ↑ / ↓ inside Debugger
+  useEffect(() => {
+    const onKey = e => {
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'j' || e.key === 'k') {
+        const idx = fails.findIndex(x => x.n === sel);
+        if (idx < 0) return;
+        const next = fails[idx + (e.key === 'j' ? 1 : -1)];
+        if (next) { e.preventDefault(); selectObs(next.n); }
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (!document.activeElement?.closest('.path-list')) return;
+        const idx = path.findIndex(x => x.n === focus);
+        const next = path[idx + (e.key === 'ArrowDown' ? 1 : -1)];
+        if (next) { e.preventDefault(); setFocus(next.n); }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [fails, sel, path, focus, selectObs, setFocus]);
+
+  // Mount unmodified diagram.js / cone.js into dedicated isolated DOM refs!
+  useEffect(() => {
+    const mods = store.modsRef.current;
+    if (!mods || !f) return;
+    if (timingMode === 'wave' && diagramRef.current) {
+      if (!path.length) {
+        mods.renderDiagram(diagramRef.current, null);
+        return;
+      }
+      const rowOf = new Map();
+      const rows = [];
+      for (const e of path) {
+        if (!rowOf.has(e.signal)) {
+          rowOf.set(e.signal, rows.length);
+          rows.push({
+            name: e.signal,
+            tag: e.kind === 'pin_mismatch' ? 'output pin' : e.kind === 'mem_write' ? 'memory word' : null,
+          });
+        }
+      }
+      const columns = [...new Set(path.map(e => e.edge))].sort((a, b) => a - b);
+      const times = {};
+      for (const e of path) if (e.time_ns != null) times[e.edge] = e.time_ns;
+      const cells = new Map();
+      path.forEach((event, step) => {
+        const key = `${rowOf.get(event.signal)}:${event.edge}`;
+        if (!cells.has(key)) cells.set(key, []);
+        cells.get(key).push({ event, step });
+      });
+      const frags = Array.from(cells.values(), entries => {
+        const events = entries.map(entry => entry.event);
+        const first = events[0];
+        const ids = events.map(e => e.n);
+        const title = events.map(e => [
+          `Event ${e.n} · ${e.kind} · ${e.signal} at Edge ${e.edge}`,
+          `before ${hexv(e.pre_value)}, after ${hexv(e.value)}`,
+          e.expected_value != null ? `expected ${hexv(e.expected_value)}` : null,
+          e.line != null ? `L${e.line}` : null,
+        ].filter(Boolean).join(' · ')).join('\n');
+        return {
+          n: first.n,
+          ids,
+          row: rowOf.get(first.signal),
+          edge: first.edge,
+          pre: first.pre_value,
+          post: first.value,
+          focus: ids.includes(focus),
+          pin: events.some(e => e.kind === 'pin_mismatch'),
+          heldKind: events.some(e => e.kind === 'hold'),
+          expected: events.find(e => e.expected_value != null)?.expected_value,
+          line: events.find(e => e.line != null)?.line,
+          badge: entries.find(entry => entry.step > 0)?.step ?? null,
+          title,
+        };
+      });
+      const evTitle = e => (e ? `${e.signal} @ Edge ${e.edge}` : '');
+      const arrows = path.slice(1).map(e => ({
+        from: e.n,
+        to: e.parent,
+        kind: e.via_kind,
+        on: true,
+        guard: e.via_line,
+        title: `${evTitle(e)} → ${evTitle(byN.get(e.parent))}`,
+      }));
+      const ctx = [];
+      if (showCtx && wave.size && store.data?.watch) {
+        for (const w of store.data.watch) {
+          const key = `pre_${w}`;
+          const values = {};
+          for (const e of columns) {
+            const s = wave.get(e);
+            if (s && s[key] != null) values[e] = s[key];
+          }
+          if (Object.keys(values).length) ctx.push({ name: `${w} before`, values });
+        }
+      }
+      mods.renderDiagram(diagramRef.current, {
+        columns,
+        times,
+        rows,
+        frags,
+        arrows,
+        ctx,
+        aria: `Waveform of the path from ${path[0].signal} at Edge ${path[0].edge} back to ${path[path.length - 1].signal} at Edge ${path[path.length - 1].edge}`,
+      }, {
+        onPick: (n, ids) => setFocus(ids.length > 1 ? ids[(ids.indexOf(focus) + 1) % ids.length] : n),
+        onPickControl: setFocus,
+        showCtx,
+      });
+    } else if (timingMode === 'cone' && coneRef.current) {
+      const rows = store.runQuery('Event cone (2 steps)', mods.Q.causalCone, { n: f.n });
+      mods.renderCone(coneRef.current, rows, {
+        pathIds: path.map(e => e.n),
+        focus,
+        expanded: coneExpanded,
+        caption: `Live Relate CAUSED_BY cone (≤ 2 steps) from ${f.out} @ Edge ${f.edge}`,
+        onSelect: n => { if (byN.has(n)) showEventPath(n); },
+        onExpand: key => setConeExpanded(prev => {
+          const next = new Set(prev);
+          if (next.has(key)) next.delete(key);
+          else next.add(key);
+          return next;
+        }),
+        canSelect: n => byN.has(n),
+      });
+    }
+  }, [timingMode, path, f, wave, showCtx, focus, reveal, reference, coneExpanded, store.ci]);
+
+  const startGuidedTrace = () => {
+    if (!f) return;
+    setAskResult(null);
+    setGuidedStep(1);
+    const root = chain.find(e => e.step === 0);
+    if (root) {
+      const causes = kids.get(root.n) || [];
+      const matches = causes.filter(e => e.via_kind === 'data' && e.value === root.value && e.delta !== 'same');
+      const drv = matches.length === 1 ? matches[0] : causes.length === 1 ? causes[0] : root;
+      showEventPath(drv.n, root.n);
+    }
+  };
+
+  const goGuidedStep = step => {
+    if (!f) return;
+    setGuidedStep(step);
+    if (step === 1) {
+      startGuidedTrace();
+    } else if (step === 2) {
+      const tr = computeInputTrace(f.n);
+      setGuidedTrace(tr);
+      const target = byN.get(tr.latestCause?.event) || tr.originEv;
+      if (target) showEventPath(target.n);
+    } else if (step === 3) {
+      if (!guidedTrace) setGuidedTrace(computeInputTrace(f.n));
+    }
+  };
+
+  const handleAsk = async q => {
+    const query = String(q ?? askInput).trim();
+    if (!query || agent.busy) return;
+    setGuidedStep(0);
+    try {
+      const res = await askQuestion(query);
+      setAskResult(res);
+    } catch (err) {
+      setAskResult({ question: query, answer: String(err?.message || err), error: true });
+    }
+  };
+
+  const handleCopy = async (text, id) => {
+    if (await copyToClipboard(text)) {
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(prev => (prev === id ? null : prev)), 1500);
+    }
+  };
+
+  // Group failing checks for the left rail
+  const railGroups = useMemo(() => {
+    if (groupBy === 'edge') {
+      const sorted = [...fails].sort((a, b) => a.edge - b.edge || a.n - b.n);
+      return [{ key: 'All checks by clock edge', items: sorted }];
+    }
+    if (groupBy === 'origin') {
+      const byTest = new Map();
+      for (const item of fails) {
+        const linesOn = store.failLines.get(item.n) || [];
+        let bestLine = null;
+        let bestRank = Infinity;
+        for (const ln of linesOn) {
+          const r = susByLine.get(ln)?.best ?? Infinity;
+          if (r < bestRank) { bestRank = r; bestLine = ln; }
+        }
+        const label = bestLine != null ? `L${bestLine} (rank #${bestRank})` : 'Unranked trail';
+        if (!byTest.has(label)) byTest.set(label, []);
+        byTest.get(label).push(item);
+      }
+      return [...byTest.entries()].map(([key, items]) => ({ key, items }));
+    }
+    const byTest = new Map();
+    for (const item of fails) {
+      if (!byTest.has(item.test)) byTest.set(item.test, []);
+      byTest.get(item.test).push(item);
+    }
+    return [...byTest.entries()].map(([key, items]) => ({ key, items }));
+  }, [groupBy, fails, store.failLines, susByLine]);
+
+  // Line evidence + Verdict for originTarget
+  const originMetrics = useMemo(() => {
+    if (!originTarget?.line) return null;
+    return getLineFourMetrics(originTarget.line);
+  }, [originTarget?.line, store.ci]);
+
+  // Immediate recorded inputs for the focused/origin assignment (critical for m22 L585 matching operands!)
+  const originInputs = useMemo(() => {
+    const target = (focusEv && focusEv.line != null) ? focusEv : originTarget;
+    if (!target || !modsRef.current?.Q?.writeInputs) return [];
+    try {
+      return runQuery(`Immediate inputs to ${target.signal} @ E${target.edge}`, modsRef.current.Q.writeInputs, { n: target.n }) || [];
+    } catch {
+      return [];
+    }
+  }, [focusEv?.n, originTarget?.n, sel, store.ci]);
+
+  // Same-line timed divergent occurrences in this cone (critical for m06 E120 vs E121 at L1806!)
+  const sameLineTimedWrites = useMemo(() => {
+    if (!originTarget || originTarget.line == null) return [];
+    const seen = new Set();
+    const out = [];
+    for (const ev of chain) {
+      if (ev.line === originTarget.line && ev.signal === originTarget.signal && !seen.has(ev.n)) {
+        seen.add(ev.n);
+        out.push({ ...ev, deltaInfo: classifyEventDelta(ev) });
+      }
+    }
+    return out.sort((a, b) => a.edge - b.edge);
+  }, [chain, originTarget?.line, originTarget?.signal]);
+
+  // Filtered all-causes list (NEVER truncated to 12!)
+  const filteredCauses = useMemo(() => {
+    const q = causeSearch.trim().toLowerCase();
+    const enriched = (allObsCauses || []).map(c => ({
+      ...c,
+      deltaInfo: classifyEventDelta(c),
+    }));
+    const filtered = enriched.filter(c => {
+      if (causeFilter === 'diff' && !(c.deltaInfo.kind === 'bit_diff' || c.deltaInfo.kind === 'word_diff')) return false;
+      if (causeFilter === 'outside' && c.deltaInfo.kind !== 'outside_mask_diff') return false;
+      if (causeFilter === 'same' && c.deltaInfo.kind !== 'same') return false;
+      if (causeFilter === 'unknown' && !(c.deltaInfo.kind === 'unknown' || c.deltaInfo.kind === 'no_ref')) return false;
+      if (causeFilter === 'control' && c.via_kind !== 'control') return false;
+      if (causeFilter === 'data' && c.via_kind !== 'data') return false;
+      if (q) {
+        const hay = `${c.signal} e${c.edge} l${c.line ?? ''} ${c.code || ''} ${c.via_kind || ''} ${c.deltaInfo.label}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    const rankOrder = { bit_diff: 0, word_diff: 1, outside_mask_diff: 2, unknown: 3, same: 4, no_ref: 5 };
+    return filtered.sort((a, b) => (rankOrder[a.deltaInfo.kind] ?? 9) - (rankOrder[b.deltaInfo.kind] ?? 9) || a.edge - b.edge || a.event - b.event);
+  }, [allObsCauses, causeSearch, causeFilter]);
+
+  const originVerdict = useMemo(() => {
+    if (!originTarget) return null;
+    const cls = classifyEventDelta(originTarget);
+    const directInputs = originInputs || [];
+    const anyInputDiff = directInputs.some(inp => {
+      const c = classifyEventDelta(inp);
+      return c.kind === 'bit_diff' || c.kind === 'word_diff';
+    });
+    const allInputsSame = directInputs.length > 0 && directInputs.every(inp => classifyEventDelta(inp).kind === 'same');
+
+    if (cls.kind === 'same') {
+      return {
+        cls: 'warn',
+        label: 'Matched reference at this sample',
+        detail: `At Edge ${originTarget.edge}, ${originTarget.signal} = ${hexv(originTarget.value)} matched reference (${hexv(originTarget.ref_value)}). Dependency boundary only.`,
+      };
+    }
+    if (cls.kind === 'outside_mask_diff') {
+      return {
+        cls: 'warn',
+        label: 'Visited bits agree — word differs outside mask',
+        detail: `${originTarget.signal} @ E${originTarget.edge}: actual ${hexv(originTarget.value)} vs ref ${hexv(originTarget.ref_value)} (${cls.label}).`,
+      };
+    }
+    if (cls.kind === 'bit_diff' || cls.kind === 'word_diff') {
+      const label = allInputsSame
+        ? 'Earliest recorded divergence (all recorded immediate inputs matched reference)'
+        : anyInputDiff
+          ? 'Propagated recorded divergence (earlier divergent input exists)'
+          : 'Earliest recorded divergence on this cone';
+      return {
+        cls: anyInputDiff ? 'info' : 'verified',
+        label,
+        detail: `Actual ${hexv(originTarget.value)} vs reference ${hexv(originTarget.ref_value)} · ${cls.label}. Chronology narrows candidates; confirm against RTL logic or intervention.`,
+      };
+    }
+    if (cls.kind === 'unknown') {
+      return {
+        cls: 'warn',
+        label: 'Unknown value (X/Z)',
+        detail: `At Edge ${originTarget.edge}, ${originTarget.signal} recorded ${hexv(originTarget.value)} (ref ${hexv(originTarget.ref_value)}) — cannot assert bit match or mismatch.`,
+      };
+    }
+    return {
+      cls: 'neutral',
+      label: 'No reference recorded at this event',
+      detail: 'Recorded in the dynamic slice without a paired reference comparison at this event.',
+    };
+  }, [originTarget, originInputs]);
+
+  // Build source annotations map for right-hand Verilog editor
+  const sourceMarks = useMemo(() => {
+    const trail = new Set();
+    const notes = new Map();
+    const addNote = (ln, text, kind = '') => {
+      if (!notes.has(ln)) notes.set(ln, []);
+      notes.get(ln).push({ text, kind });
+    };
+    for (const e of path) {
+      if (e.line != null) {
+        for (const x of spanOf(e.line)) trail.add(x);
+        const dCls = classifyEventDelta(e);
+        if (e.step === 0) addNote(e.line, `${e.signal} = ${bare(e.value)} (exp ${bare(e.expected_value)}) @ E${e.edge}`, 'pin');
+        else addNote(e.line, `${e.signal} = ${bare(e.value)}${e.ref_value != null ? ` [ref ${bare(e.ref_value)} · ${dCls.short}]` : ''} @ E${e.edge}`);
+      }
+      if (e.via_kind === 'control' && e.via_line) {
+        trail.add(e.via_line);
+        const t = touchByLine.get(e.via_line);
+        addNote(e.via_line, t ? `guard: ${t.sig || 'cond'} = ${t.post} at Edge ${t.edge}` : 'control guard', 'ctrl');
+      }
+    }
+    const focusSet = new Set(focusEv?.line != null ? spanOf(focusEv.line) : []);
+    const originSet = new Set(originTarget?.line != null && path.length > 1 ? spanOf(originTarget.line) : []);
+    const plantedSet = new Set(reveal ? (reference?.mutated_lines || []) : []);
+    return { trail, notes, focusSet, originSet, plantedSet };
+  }, [path, focusEv, originTarget, touchByLine, reveal, reference, spanOf]);
+
+  const widthBits = f ? (bare(f.expected).length * 4) : 32;
+  const failBits = f ? wrongBitList(f.diff_mask, widthBits) : [];
+  const topSus = suspects[0];
+  const failTestCount = testSummary.filter(t => t.fail_obs > 0).length;
+  const passingTests = testSummary.filter(t => t.fail_obs === 0);
+  const isPinned = Boolean(originTarget?.line != null && pinnedWrite?.line === originTarget.line && pinnedWrite?.signal === originTarget.signal);
+
+  const cfMatchesCurrent = Boolean(
+    cfReceipt && f && (
+      (Array.isArray(cfReceipt.arms) && (f.id === cfReceipt.obs_id || originTarget?.line === cfReceipt.line))
+      || (cfReceipt.rejected_line != null && (f.id === cfReceipt.obs_id || originTarget?.line === cfReceipt.verified_line))
+    )
+  );
+
+  return (
+    <div id="workbench-view" className="debug-view" tabIndex={-1}>
+      {/* LEFT RAIL: Testcases / Ranked Hints / By Edge */}
+      <aside className="debug-rail" aria-label="Testcases and failures">
+        <div className="rail-head">
+          <div className="rail-top-row">
+            <p className="rail-sum" id="fail-summary">
+              {failTestCount} of {testSummary.length} tests fail ({fmt(fails.length)} checks)
+            </p>
+            <button type="button" className="btn xs" onClick={onOpenTestModal} title="Add an RV32I test">
+              <Plus size={12} /> Test
+            </button>
+          </div>
+          <div className="seg-tabs" role="tablist" aria-label="Browse failures by">
+            {[
+              { id: 'test', label: 'Testcases' },
+              { id: 'origin', label: 'Hints' },
+              { id: 'edge', label: 'By edge' },
+            ].map(tab => {
+              const active = groupBy === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  className="seg-tab"
+                  aria-selected={active}
+                  onClick={() => setGroupBy(tab.id)}
+                >
+                  {active && <motion.span layoutId="rail-seg-pill" className="seg-pill" transition={SPRING_SNAPPY} />}
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="rail-pane" id="failures">
+          {railGroups.map(g => {
+            const openAll = expandedGroups.has(g.key);
+            const shown = openAll ? g.items : g.items.slice(0, 4);
+            return (
+              <div key={g.key} className="rail-group">
+                <div className="rail-group-head">
+                  <span>{g.key}</span>
+                  <span className="rail-group-cnt">{fmt(g.items.length)} failing</span>
+                </div>
+                {shown.map(item => (
+                  <button
+                    key={item.n}
+                    type="button"
+                    className={`frow${item.n === sel ? ' is-selected' : ''}`}
+                    onClick={() => selectObs(item.n)}
+                  >
+                    <span className="frow-pin">{item.out}</span>
+                    <span className="frow-edge">Edge {item.edge}</span>
+                    <span className="frow-vals">
+                      got <span className="val-bad">{bare(item.actual)}</span>, exp <span className="val-exp">{bare(item.expected)}</span>
+                    </span>
+                  </button>
+                ))}
+                {g.items.length > 4 && (
+                  <button
+                    type="button"
+                    className="btn xs ghost"
+                    onClick={() => setExpandedGroups(prev => {
+                      const next = new Set(prev);
+                      if (next.has(g.key)) next.delete(g.key);
+                      else next.add(g.key);
+                      return next;
+                    })}
+                  >
+                    {openAll ? 'Show fewer' : `Show ${fmt(g.items.length - 4)} more rows…`}
+                  </button>
+                )}
+              </div>
+            );
+          })}
+
+          {passingTests.length > 0 && (
+            <div className="rail-group" style={{ marginTop: 6, paddingTop: 8, borderTop: '1px solid var(--rule)' }}>
+              <div className="rail-group-head" style={{ color: 'var(--ink-3)' }}>
+                <span>Passing testcases ({passingTests.length})</span>
+              </div>
+              {passingTests.map(t => (
+                <div key={t.test} className="pass-row">
+                  <span>{t.test}</span>
+                  <span className="ok">pass</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </aside>
+
+      {/* CENTER STORY: Failure, Waveform/Cone, Causal Datapath, Origin + Counterfactual, Ask */}
+      <section className="debug-story" aria-label="Causal trace analysis">
+        <div className="story-crumb">
+          <button type="button" className="link-btn" onClick={onBackOverview}>Triage</button>
+          <span>/</span>
+          <span>{activeCase?.name}</span>
+          {f && (
+            <>
+              <span>/</span>
+              <span className="mono">{f.id}</span>
+            </>
+          )}
+          <div className="right-action" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            {onOpenHandoff && (
+              <button
+                type="button"
+                id="debug-open-handoff"
+                className="btn xs primary"
+                disabled={!f}
+                onClick={() => f && onOpenHandoff(f, { includeInternalPath: true })}
+              >
+                <Share2 size={12} /> Copy investigation
+              </button>
+            )}
+            <button type="button" id="crumb-tour" className="btn xs" disabled={!f} onClick={startGuidedTrace}>
+              <Sparkles size={12} /> Guided trace
+            </button>
+          </div>
+        </div>
+
+        {/* Strict Handoff Validation Error Banner — NEVER silent fallback */}
+        {handoffError && (
+          <div className="handoff-error-banner" id="handoff-error-banner" role="alert">
+            <ShieldAlert size={18} />
+            <div style={{ flex: 1 }}>
+              <strong>{handoffError.title}</strong>
+              <p style={{ margin: '3px 0 0', fontSize: 12.5 }}>{handoffError.detail}</p>
+            </div>
+            <button type="button" className="btn xs" onClick={() => setHandoffError(null)}>Dismiss</button>
+          </div>
+        )}
+
+        {/* Active DV Handoff Brief (when opened via link or JSON packet) */}
+        {activeHandoffBrief && (
+          <section className="handoff-brief-card" id="dv-handoff-brief" aria-label="Received DV handoff brief">
+            <div className="handoff-brief-head">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span className="status-pill pass">DV Handoff Restored</span>
+                {activeHandoffBrief.shaVerified ? (
+                  <code className="mono" style={{ fontSize: 11.5 }}>
+                    SHA {(activeHandoffBrief.sha || exportSha256 || '').slice(0, 12)}… verified (64-hex exact)
+                  </code>
+                ) : (
+                  <span className="pill-amber">Unpinned link (no export SHA in URL)</span>
+                )}
+                <span className="pill-amber">Disposition: {activeHandoffBrief.disposition || 'needs_rtl_review'}</span>
+                {activeHandoffBrief.pathSuppliedBySender === false && (
+                  <span className="pill-muted">Output-only handoff (no internal RTL path supplied by DV)</span>
+                )}
+              </div>
+              <button type="button" className="link-btn" onClick={() => setActiveHandoffBrief(null)}>Dismiss brief</button>
+            </div>
+            {activeHandoffBrief.questionForRtl && (
+              <p style={{ margin: '6px 0 0', fontSize: 13 }}>
+                <strong>DV Question for RTL:</strong> {activeHandoffBrief.questionForRtl}
+              </p>
+            )}
+            {activeHandoffBrief.hypothesis && (
+              <p style={{ margin: '4px 0 0', fontSize: 12.5, color: 'var(--ink-2)' }}>
+                <strong>DV Working Hypothesis (editable / unverified):</strong> {activeHandoffBrief.hypothesis}
+              </p>
+            )}
+            <details style={{ marginTop: 6, fontSize: 12 }}>
+              <summary style={{ cursor: 'pointer', color: 'var(--ink-3)', fontWeight: 500 }}>
+                Expand harness, oracle &amp; checks performed
+              </summary>
+              <div style={{ marginTop: 6, display: 'grid', gap: 4, color: 'var(--ink-2)' }}>
+                {activeHandoffBrief.oracleLabel && <div><strong>Oracle:</strong> {activeHandoffBrief.oracleLabel}</div>}
+                {activeHandoffBrief.fileHashesNote && <div><strong>File digest check:</strong> {activeHandoffBrief.fileHashesNote}</div>}
+                {activeHandoffBrief.replayCommand && <div><strong>Replay:</strong> <code className="mono">{activeHandoffBrief.replayCommand}</code></div>}
+                {activeHandoffBrief.checksPerformed?.length > 0 && (
+                  <div><strong>Checks performed:</strong> {activeHandoffBrief.checksPerformed.join(' · ')}</div>
+                )}
+                {activeHandoffBrief.remainingAssumptions?.length > 0 && (
+                  <div><strong>Remaining assumptions:</strong> {activeHandoffBrief.remainingAssumptions.join(' · ')}</div>
+                )}
+              </div>
+            </details>
+          </section>
+        )}
+
+        {!f ? (
+          <div className="failure-card">
+            <h2>{handoffError ? 'No observation selected — handoff validation failed.' : 'Every observation matched the reference testbench.'}</h2>
+            <p className="facts">
+              {handoffError
+                ? 'Resolve the artifact digest, missing relationship, or observation mismatch above, or pick an observation manually from the left rail.'
+                : 'Zero failing pin checks recorded in this store. Use Browse RTL to inspect the design source directly.'}
+            </p>
+          </div>
+        ) : (
+          <>
+            <div id="failure" className="failure-card">
+              <h2>
+                <span className="mono">{f.out}</span> read <span className="val-bad">{hexv(f.actual)}</span> at Edge {f.edge}, expected{' '}
+                <span className="val-exp">{hexv(f.expected)}</span>
+              </h2>
+              <p className="facts">
+                Test <code className="mono">{f.test}</code>
+                {f.rel_edge != null ? `, ${f.rel_edge} edges into ${f.subcase}` : ''} ·{' '}
+                <strong>{formatSamplePhase(f.time_ns)}</strong>.{' '}
+                {failBits.length
+                  ? `${failBits.length === 1 ? `Bit ${failBits[0]} differs` : `Bits ${failBits.join(', ')} differ`} (mask ${hexv(f.diff_mask)}).`
+                  : ''}
+              </p>
+              <p className="plain-summary">{plainEnglishFailure(f, failBits)}</p>
+            </div>
+
+            {reveal && reference?.mutated_lines?.length > 0 && (
+              <div className="reveal-note">
+                <strong>Planted modification (L{reference.mutated_lines.join('–')}): </strong>
+                {reference.mutant_note ? <code className="mono">{reference.mutant_note}</code> : null}
+              </div>
+            )}
+
+            {/* Guided 3-step Trace Panel OR Ask Answer */}
+            {(guidedStep > 0 || askResult) && (
+              <div className="ask-answer-card" id="tour-panel">
+                {guidedStep > 0 ? (
+                  <>
+                    <div className="tour-steps-row">
+                      <div className="tour-pills">
+                        {['1 Mismatch & rank', '2 Follow input', '3 Cross-failure support'].map((lbl, idx) => (
+                          <button
+                            key={lbl}
+                            type="button"
+                            className="tour-pill-btn"
+                            aria-current={guidedStep === idx + 1 ? 'step' : undefined}
+                            onClick={() => goGuidedStep(idx + 1)}
+                          >
+                            {lbl}
+                          </button>
+                        ))}
+                      </div>
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <button type="button" className="link-btn" disabled={guidedStep === 1} onClick={() => goGuidedStep(guidedStep - 1)}>Back</button>
+                        <button type="button" className="link-btn" disabled={guidedStep === 3} onClick={() => goGuidedStep(guidedStep + 1)}>Next</button>
+                        <button type="button" className="link-btn" onClick={() => setGuidedStep(0)}>Exit</button>
+                      </div>
+                    </div>
+                    <p className="tour-finding">
+                      {guidedStep === 1 && (
+                        `${f.out} read ${hexv(f.actual)} at Edge ${f.edge}, expected ${hexv(f.expected)}. Spectrum hints show statistical correlation; follow CAUSED_BY edges in Step 2 to verify exact value flow.`
+                      )}
+                      {guidedStep === 2 && guidedTrace && (
+                        guidedTrace.rejectedSameInputs?.length
+                          ? `Stopped at ${guidedTrace.originEv?.signal} (L${guidedTrace.originEv?.line}) = ${hexv(guidedTrace.originEv?.value)} (differs from reference ${hexv(guidedTrace.originEv?.ref_value ?? f.expected)}). Rejected equal-value input ${guidedTrace.rejectedSameInputs.map(i => `${i.signal} = ${hexv(i.value)} at L${i.line}`).join(', ')} because it matched the reference run (delta = same), so it is not the divergence origin.`
+                          : guidedTrace.latestCause
+                            ? `Direct ${guidedTrace.latestCause.relation} cause: ${guidedTrace.latestCause.signal} = ${hexv(guidedTrace.latestCause.value)} entering Edge ${guidedTrace.originEv?.edge}.`
+                            : `The recorded value on ${f.out} traces to ${guidedTrace.originEv?.signal} = ${hexv(guidedTrace.originEv?.value)} at Edge ${guidedTrace.originEv?.edge}${guidedTrace.originEv?.line ? ` (L${guidedTrace.originEv.line})` : ''}.`
+                      )}
+                      {guidedStep === 3 && (
+                        originMetrics && originTarget?.line != null
+                          ? `L${originTarget.line}: ${fmt(originMetrics.write_failures)} of ${fmt(meta?.fail_obs || 0)} failing checks (${originMetrics.write_tests} tests) write here, ${fmt(originMetrics.slice_touches)} slice touches, ${fmt(originMetrics.pass_reads)} passing reads.`
+                          : 'Select any write event on the path to inspect its cross-failure metrics.'
+                      )}
+                    </p>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <button type="button" className="btn xs" onClick={() => onInspectQuery(guidedStep === 1 ? store.rankQueryIndex : store.qlog.length - 1)}>
+                        Inspect Cypher
+                      </button>
+                      {focusEv && (
+                        <button type="button" className="btn xs" onClick={() => onOpenGraphFocus(focusEv)}>
+                          Graph view →
+                        </button>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <strong style={{ fontSize: 13 }}>{askResult.question}</strong>
+                      <button type="button" className="link-btn" onClick={() => setAskResult(null)}>Hide</button>
+                    </div>
+                    <div style={{ fontSize: 12.5, color: 'var(--ink-2)', display: 'grid', gap: 6 }}>
+                      {String(askResult.answer || '').split(/\n+/).map((line, i) => (
+                        <p key={i} style={{ margin: 0 }}>{renderInlineMarkdown(line)}</p>
+                      ))}
+                    </div>
+                    {!askResult.error && (
+                      <div style={{ fontSize: 11.5, color: 'var(--ink-3)', display: 'flex', gap: 10 }}>
+                        <span>{plural(askResult.queryCount, 'query', 'queries')} ({askResult.engine}) in {askResult.ms.toFixed(1)} ms</span>
+                        <button type="button" className="link-btn" onClick={() => onInspectQuery(askResult.firstQueryIndex)}>Inspect queries</button>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* Waveform / Live 2-hop Cone + Editable Cycle Window over WaveSample */}
+            <section className="sec-card" aria-label="Waveform and causal cone">
+              <div className="sec-head">
+                <h2>Waveform &amp; cycle window</h2>
+                <div className="timing-mode" role="group" aria-label="Timing view">
+                  <button type="button" aria-pressed={timingMode === 'wave'} onClick={() => setTimingMode('wave')}>Waveform</button>
+                  <button type="button" aria-pressed={timingMode === 'cone'} onClick={() => setTimingMode('cone')}>Causal cone</button>
+                </div>
+                {timingMode === 'wave' && (
+                  <button type="button" className="btn xs" aria-pressed={showCtx} onClick={() => setShowCtx(v => !v)}>
+                    Edge context
+                  </button>
+                )}
+                <div className="wave-legend">
+                  <span className="data-key">data flow</span>
+                  <span className="control-key">control guard</span>
+                </div>
+              </div>
+              <p className="wave-phase-caption">
+                Edge timestamps mark rising-edge start; offline output comparison samples 1 ps before the next rising edge (pre-posedge).
+              </p>
+              <div ref={diagramRef} className="diagram-host" hidden={timingMode !== 'wave'} />
+              <div ref={coneRef} className="diagram-host" hidden={timingMode !== 'cone'} />
+
+              {/* Editable Cycle Window over existing WaveSample rows (e.g. E169–E174) */}
+              <div className="wave-window-box" id="wave-window-box">
+                <form
+                  className="wave-win-controls"
+                  onSubmit={ev => {
+                    ev.preventDefault();
+                    const s = parseInt(winStartInput, 10);
+                    const e = parseInt(winEndInput, 10);
+                    if (Number.isFinite(s) && Number.isFinite(e)) setWaveWindow(s, e);
+                  }}
+                >
+                  <span className="wave-win-label">Cycle window</span>
+                  <label className="wave-win-field">
+                    <span>From E</span>
+                    <input
+                      type="number"
+                      id="win-start-input"
+                      value={winStartInput}
+                      min={waveBounds?.min_edge ?? 1}
+                      max={waveBounds?.max_edge ?? 9999}
+                      onChange={e => setWinStartInput(e.target.value)}
+                    />
+                  </label>
+                  <label className="wave-win-field">
+                    <span>To E</span>
+                    <input
+                      type="number"
+                      id="win-end-input"
+                      value={winEndInput}
+                      min={waveBounds?.min_edge ?? 1}
+                      max={waveBounds?.max_edge ?? 9999}
+                      onChange={e => setWinEndInput(e.target.value)}
+                    />
+                  </label>
+                  <button type="submit" id="win-apply-btn" className="btn xs primary">Apply</button>
+                  <button
+                    type="button"
+                    className="btn xs"
+                    onClick={() => waveWindow && setWaveWindow(waveWindow.start - 2, waveWindow.end)}
+                  >
+                    −2
+                  </button>
+                  <button
+                    type="button"
+                    className="btn xs"
+                    onClick={() => waveWindow && setWaveWindow(waveWindow.start, waveWindow.end + 2)}
+                  >
+                    +2
+                  </button>
+                  {waveBounds && (
+                    <span className="wave-win-bounds mono">
+                      Recorded WaveSample: E{waveBounds.min_edge}–E{waveBounds.max_edge}
+                    </span>
+                  )}
+                </form>
+
+                {waveWindow && (
+                  <div className="wave-win-table-wrap">
+                    <table className="wave-win-table mono" id="wave-window-table">
+                      <thead>
+                        <tr>
+                          <th>Edge</th>
+                          <th>Edge start / sample</th>
+                          <th>{f.out} (actual / exp)</th>
+                          {(store.data?.watch || []).slice(0, 4).map(w => (
+                            <th key={w}>{w} (pre → post)</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(() => {
+                          const byEdge = new Map((waveRangeRows || []).map(r => [r.edge, r]));
+                          const rowsOut = [];
+                          const maxRows = Math.min(waveWindow.end, waveWindow.start + 24);
+                          for (let ed = waveWindow.start; ed <= maxRows; ed++) {
+                            const row = byEdge.get(ed);
+                            const isObsEdge = ed === f.edge;
+                            const onPathEdge = path.some(pe => pe.edge === ed);
+                            rowsOut.push(
+                              <tr key={ed} className={`${isObsEdge ? 'is-obs-edge' : ''}${onPathEdge ? ' is-path-edge' : ''}`}>
+                                <td><strong>E{ed}</strong></td>
+                                <td>
+                                  {row ? `${fmt(row.time_ns)} ns / ${(Number(row.time_ns) + 9.999).toFixed(3)} ns` : <span className="gap-pill">no sample recorded</span>}
+                                </td>
+                                <td>
+                                  {!row ? (
+                                    <span className="gap-pill">— gap —</span>
+                                  ) : row[f.out] == null ? (
+                                    <span className="gap-pill">signal not sampled</span>
+                                  ) : (
+                                    <>
+                                      <span className={row[`exp_${f.out}`] != null && row[f.out] !== row[`exp_${f.out}`] ? 'val-bad' : ''}>{bare(row[f.out])}</span>
+                                      {' / '}
+                                      <span className="val-exp">{row[`exp_${f.out}`] != null ? bare(row[`exp_${f.out}`]) : 'no ref'}</span>
+                                    </>
+                                  )}
+                                </td>
+                                {(store.data?.watch || []).slice(0, 4).map(w => (
+                                  <td key={w}>
+                                    {!row ? (
+                                      <span className="gap-pill">—</span>
+                                    ) : row[`pre_${w}`] == null && row[`post_${w}`] == null ? (
+                                      <span className="gap-pill">not sampled</span>
+                                    ) : (
+                                      `${bare(row[`pre_${w}`])} → ${bare(row[`post_${w}`])}`
+                                    )}
+                                  </td>
+                                ))}
+                              </tr>
+                            );
+                          }
+                          return rowsOut;
+                        })()}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* Chronological Temporal Causal Flow (Discover Backward, Present Forward) + All-Cause Search */}
+            <section className="sec-card" data-tour="debug-path" aria-label="Causal temporal flow">
+              <div className="sec-head">
+                <h2>{flowOrder === 'forward' ? 'Causal flow (earliest recorded → symptom)' : 'Causal path (symptom → upstream)'}</h2>
+                <div className="timing-mode" role="group" aria-label="Reading order">
+                  <button type="button" aria-pressed={flowOrder === 'forward'} onClick={() => setFlowOrder('forward')}>Forward story</button>
+                  <button type="button" aria-pressed={flowOrder === 'reverse'} onClick={() => setFlowOrder('reverse')}>Backward trace</button>
+                </div>
+                <div style={{ marginLeft: 'auto', display: 'flex', gap: 10, alignItems: 'center', fontSize: 12, color: 'var(--ink-3)' }}>
+                  {targetEvent != null && (
+                    <button type="button" className="link-btn" onClick={resetPath}>
+                      <RotateCcw size={12} /> Reset path
+                    </button>
+                  )}
+                  <span>{plural(Math.max(path.length - 1, 0), 'hop', 'hops')}, {plural(allObsCauses.length, 'recorded cause', 'recorded causes')}</span>
+                </div>
+              </div>
+
+              <ol className="path-list" id="path">
+                {(flowOrder === 'forward' ? [...path].reverse() : path).map((e) => {
+                  const origIdx = path.findIndex(x => x.n === e.n);
+                  const isSymptom = origIdx === 0;
+                  const isEarliestOnPath = origIdx === path.length - 1 && origIdx > 0;
+                  const isFocus = e.n === focus;
+                  const eff = e.parent != null ? byN.get(e.parent) : null;
+                  const allKids = kids.get(e.n) || [];
+                  const onPathSet = new Set(path.map(x => x.n));
+                  const others = allKids
+                    .filter(k => !onPathSet.has(k.n))
+                    .sort((a, b) => {
+                      const ca = classifyEventDelta(a).kind;
+                      const cb = classifyEventDelta(b).kind;
+                      const score = k => (k === 'bit_diff' || k === 'word_diff' ? 0 : k === 'outside_mask_diff' ? 1 : k === 'unknown' ? 2 : 3);
+                      return score(ca) - score(cb) || a.edge - b.edge;
+                    });
+                  const altsOpen = expandedAlts.has(e.n);
+                  const dInfo = classifyEventDelta(e);
+                  return (
+                    <li
+                      key={e.n}
+                      className={`path-step${isSymptom ? ' is-failure' : ''}${isEarliestOnPath ? ' is-origin' : ''}${isFocus ? ' is-focus' : ''}`}
+                      tabIndex={isFocus ? 0 : -1}
+                      onClick={() => setFocus(e.n)}
+                    >
+                      {isFocus && (
+                        <motion.span layoutId="active-step" className="path-step-indicator" transition={SPRING_SNAPPY} />
+                      )}
+                      {origIdx > 0 && (
+                        <p className={`path-why ${e.via_kind === 'control' ? 'ctrl' : ''}`}>
+                          {e.via_kind === 'control'
+                            ? `control guard → ${eff?.signal || 'next stage'} @ E${eff?.edge ?? '?'} (L${e.via_line ?? '?'} ${strip(textMap.get(e.via_line) || '')})`
+                            : `data flow → ${eff?.signal || 'next stage'} @ E${eff?.edge ?? '?'}${e.via_line && e.via_line !== eff?.line ? ` via L${e.via_line}` : ''}`}
+                        </p>
+                      )}
+                      <div className="erow">
+                        <span className="enum">{isSymptom ? '!' : origIdx}</span>
+                        <span className="eat">Edge {e.edge}</span>
+                        <span className="esig">{e.signal}</span>
+                        <span className="eval">
+                          {e.kind === 'pin_mismatch'
+                            ? <><span className="val-bad">{bare(e.value)}</span> exp <span className="val-exp">{bare(e.expected_value)}</span></>
+                            : e.kind === 'hold'
+                              ? <>kept {bare(e.value)}{e.ref_value != null ? <span className="ref-inline"> (ref {bare(e.ref_value)})</span> : null}</>
+                              : <>{bare(e.pre_value)} → {bare(e.value)}{e.ref_value != null ? <span className="ref-inline"> (ref {bare(e.ref_value)})</span> : null}</>}
+                        </span>
+                        <span className={`delta-chip delta-${dInfo.kind}`} title={dInfo.label}>
+                          {isSymptom ? 'External mismatch' : dInfo.short}
+                        </span>
+                        <span className="esrc">
+                          {e.line != null ? (
+                            <><span className="eline">L{e.line}</span><code>{strip(textMap.get(e.line) || '')}</code></>
+                          ) : (
+                            <span>{e.kind === 'pin_mismatch' ? 'Output checked by oracle' : 'Input / constant'}</span>
+                          )}
+                        </span>
+                      </div>
+
+                      {others.length > 0 && (
+                        <div className="alts-bar" onClick={ev => ev.stopPropagation()}>
+                          <button
+                            type="button"
+                            className="link-btn"
+                            onClick={() => setExpandedAlts(prev => {
+                              const next = new Set(prev);
+                              if (next.has(e.n)) next.delete(e.n);
+                              else next.add(e.n);
+                              return next;
+                            })}
+                          >
+                            {altsOpen ? 'Hide other causes' : `+${others.length} other causes (all selectable)`}
+                          </button>
+                          {altsOpen && (
+                            <div className="alts-wrap">
+                              {others.map(alt => {
+                                const ac = classifyEventDelta(alt);
+                                return (
+                                  <button
+                                    key={alt.n}
+                                    type="button"
+                                    className={`btn xs alt-cause-btn delta-btn-${ac.kind}`}
+                                    title={ac.label}
+                                    onClick={() => showEventPath(alt.n)}
+                                  >
+                                    {alt.signal} @ E{alt.edge}{alt.line != null ? ` · L${alt.line}` : ''} ({alt.via_kind} · {ac.short})
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ol>
+
+              {/* Full Searchable All-Causes Explorer (Zero truncation — surfaces E170 instr_blt, L1086, m06 E123 reg_next_pc!) */}
+              <div className="all-causes-panel" id="all-causes-panel">
+                <div className="all-causes-head">
+                  <button
+                    type="button"
+                    id="toggle-all-causes"
+                    className="link-btn"
+                    onClick={() => setShowAllCauses(v => !v)}
+                  >
+                    <Search size={13} />{' '}
+                    {showAllCauses ? 'Hide' : 'Search & filter'} all {fmt(allObsCauses.length)} recorded causes in this cone
+                  </button>
+                  <span style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>
+                    {allObsCauses.filter(c => {
+                      const k = classifyEventDelta(c).kind;
+                      return k === 'bit_diff' || k === 'word_diff';
+                    }).length} bit/word diff ·{' '}
+                    {allObsCauses.filter(c => classifyEventDelta(c).kind === 'outside_mask_diff').length} outside mask ·{' '}
+                    {allObsCauses.filter(c => classifyEventDelta(c).kind === 'same').length} matched ref
+                  </span>
+                </div>
+
+                {showAllCauses && (
+                  <div className="all-causes-body">
+                    <div className="all-causes-controls">
+                      <input
+                        type="search"
+                        id="cause-search-input"
+                        value={causeSearch}
+                        onChange={e => setCauseSearch(e.target.value)}
+                        placeholder="Search signal, line, or edge (e.g. instr_blt, L1086, L1042, reg_next_pc)…"
+                      />
+                      <div className="cause-filter-pills">
+                        {[
+                          ['all', 'All'],
+                          ['diff', 'Bit/word diff'],
+                          ['outside', 'Outside mask'],
+                          ['same', 'Matched ref'],
+                          ['unknown', 'Unknown/No ref'],
+                          ['control', 'Control'],
+                          ['data', 'Data'],
+                        ].map(([id, lbl]) => (
+                          <button
+                            key={id}
+                            type="button"
+                            className={`btn xs${causeFilter === id ? ' primary' : ''}`}
+                            onClick={() => setCauseFilter(id)}
+                          >
+                            {lbl}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {judgmentDraft && (
+                      <div className="judgment-draft-box" id="judgment-draft-box">
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <strong style={{ fontSize: 12 }}>
+                            Record scoped judgment on {f.id} · {judgmentDraft.cause.signal} @ E{judgmentDraft.cause.edge}
+                            {judgmentDraft.cause.line != null ? ` (L${judgmentDraft.cause.line})` : ''}
+                          </strong>
+                          <button type="button" className="link-btn" onClick={() => setJudgmentDraft(null)}><X size={13} /></button>
+                        </div>
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
+                          <select
+                            value={judgmentDraft.verdict}
+                            onChange={e => setJudgmentDraft(prev => ({ ...prev, verdict: e.target.value }))}
+                          >
+                            <option value="matched_reference_ruled_out">Matched reference at sample — ruled out</option>
+                            <option value="candidate_for_rtl">Candidate for RTL review</option>
+                            <option value="needs_further_check">Needs further check</option>
+                          </select>
+                          <input
+                            type="text"
+                            style={{ flex: 1, minWidth: 220 }}
+                            value={judgmentDraft.reason}
+                            onChange={e => setJudgmentDraft(prev => ({ ...prev, reason: e.target.value }))}
+                            placeholder="Reason & scope for this judgment…"
+                          />
+                          <button
+                            type="button"
+                            id="save-judgment-btn"
+                            className="btn xs primary"
+                            onClick={() => {
+                              const c = judgmentDraft.cause;
+                              addRuledBranch({
+                                obsId: f.id,
+                                obsN: f.n,
+                                eventN: c.event,
+                                effectEventN: c.effect ?? null,
+                                effectSignal: c.effect_signal ?? null,
+                                effectEdge: c.effect_edge ?? null,
+                                edge: c.edge,
+                                signal: c.signal,
+                                line: c.line ?? null,
+                                viaKind: c.via_kind,
+                                viaLine: c.via_line ?? null,
+                                edgeUid: c.edge_uid ?? null,
+                                actual: c.value,
+                                refValue: c.ref_value,
+                                bitMask: c.bit_mask,
+                                deltaClass: c.deltaInfo.kind,
+                                verdict: judgmentDraft.verdict,
+                                scope: `Observation ${f.id} (${c.via_kind} input to ${c.effect_signal} @ E${c.effect_edge})`,
+                                reason: judgmentDraft.reason.trim() || c.deltaInfo.label,
+                              });
+                              setJudgmentDraft(null);
+                            }}
+                          >
+                            Save judgment
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="all-causes-list" id="all-causes-list">
+                      {filteredCauses.length === 0 ? (
+                        <p style={{ margin: '6px 0', fontSize: 12, color: 'var(--ink-3)' }}>No recorded causes match this filter.</p>
+                      ) : filteredCauses.map(c => (
+                        <div key={`${c.effect}-${c.event}-${c.edge_uid}`} className="cause-search-row">
+                          <div className="cause-search-main">
+                            <span className="mono"><strong>E{c.edge}</strong> {c.signal}</span>
+                            {c.line != null && <span className="eline">L{c.line}</span>}
+                            <span className={`delta-chip delta-${c.deltaInfo.kind}`} title={c.deltaInfo.label}>{c.deltaInfo.short}</span>
+                            <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-2)' }}>
+                              {bare(c.value)}{c.ref_value != null ? ` / ref ${bare(c.ref_value)}` : ''}
+                              {c.deltaInfo.xorHex && c.deltaInfo.maskHex ? ` · XOR ${c.deltaInfo.xorHex}, mask ${c.deltaInfo.maskHex}` : ''}
+                            </span>
+                            <span style={{ fontSize: 11, color: 'var(--ink-3)' }}>({c.via_kind} → {c.effect_signal} @ E{c.effect_edge})</span>
+                          </div>
+                          <div className="cause-search-acts">
+                            {byN.has(c.event) && (
+                              <button type="button" className="btn xs" onClick={() => showEventPath(c.event)}>
+                                Trace path
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="btn xs"
+                              onClick={() => setJudgmentDraft({
+                                cause: c,
+                                verdict: c.deltaInfo.kind === 'same' ? 'matched_reference_ruled_out' : 'candidate_for_rtl',
+                                reason: c.deltaInfo.label,
+                              })}
+                            >
+                              <BookmarkCheck size={11} /> Judge
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Scoped Investigator Judgments Tray (persists across observation switches!) */}
+              {ruledBranches.length > 0 && (
+                <div className="scoped-judgments-tray" id="scoped-judgments-tray">
+                  <div style={{ fontSize: 11.5, fontWeight: 600, marginBottom: 4 }}>
+                    Recorded investigator judgments ({ruledBranches.length} — scoped to their source observation):
+                  </div>
+                  {ruledBranches.map(j => {
+                    const targetObsObj = failById.get(j.obsId);
+                    return (
+                      <div key={j.id} className="scoped-j-item">
+                        <span className="mono scoped-j-obs">{j.obsId}</span>
+                        <span>
+                          <strong>{j.signal} @ E{j.edge}{j.line != null ? ` (L${j.line})` : ''}</strong> ·{' '}
+                          {j.actual != null ? `${bare(j.actual)} / ref ${bare(j.refValue)}` : ''} ·{' '}
+                          <em>{j.verdict}</em> — {j.reason}
+                        </span>
+                        <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
+                          {targetObsObj && targetObsObj.n !== f.n && (
+                            <button type="button" className="link-btn" onClick={() => selectObs(targetObsObj.n)}>
+                              Open {j.obsId}
+                            </button>
+                          )}
+                          <button type="button" className="link-btn" onClick={() => removeRuledBranch(j.id)} aria-label="Remove judgment">
+                            <X size={12} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* Traced Origin, Verdict, Immediate Operands (m22!), Same-Line Timed Writes (m06!), 4-Metric Pills & Opt-In Counterfactual Card */}
+            {originTarget && (
+              <section id="origin" className="origin-card" data-tour="debug-origin" aria-label="Traced causal evidence">
+                <div className="origin-head">
+                  <h2>
+                    <span>{targetEvent != null ? 'Selected event evidence' : 'Earliest recorded node on trail'}</span>
+                    {originTarget.line != null && <span className="oline">L{originTarget.line}</span>}
+                  </h2>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {originTarget.line != null && (
+                      <button
+                        type="button"
+                        id="pin-write-btn"
+                        className={`btn sm${isPinned ? ' primary' : ''}`}
+                        aria-pressed={isPinned}
+                        onClick={() => pinWriteImpact(originTarget.line, originTarget.signal)}
+                      >
+                        <Pin size={13} /> {isPinned ? 'Unpin write' : 'Pin write impact'}
+                      </button>
+                    )}
+                    {onOpenHandoff && (
+                      <button
+                        type="button"
+                        className="btn sm primary"
+                        onClick={() => onOpenHandoff(f, { includeInternalPath: true })}
+                      >
+                        <Share2 size={13} /> Copy investigation
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn sm"
+                      onClick={() => handleCopy(`${f.id}: ${originTarget.signal} @ Edge ${originTarget.edge} L${originTarget.line ?? '?'} (${strip(textMap.get(originTarget.line) || '')})`, 'note')}
+                    >
+                      {copiedId === 'note' ? <><Check size={13} /> Copied</> : <><Copy size={13} /> Copy note</>}
+                    </button>
+                  </div>
+                </div>
+
+                {originVerdict && (
+                  <div className={`verdict-row ${originVerdict.cls}`}>
+                    <span className={`verdict-badge ${originVerdict.cls}`}>{originVerdict.label}</span>
+                    <span style={{ color: 'var(--ink-2)', flex: '1 1 220px' }}>{originVerdict.detail}</span>
+                  </div>
+                )}
+
+                {/* Multiple timed writes at the same RTL line (m06 E120 vs E121!) */}
+                {sameLineTimedWrites.length > 1 && (
+                  <div className="same-line-writes-box" id="same-line-writes-box">
+                    <strong>Multiple timed writes at L{originTarget.line} ({originTarget.signal}) in this cone:</strong>
+                    <div className="same-line-chips">
+                      {sameLineTimedWrites.map(tw => (
+                        <button
+                          key={tw.n}
+                          type="button"
+                          className={`btn xs${tw.n === focusEv?.n ? ' primary' : ''}`}
+                          onClick={() => showEventPath(tw.n)}
+                        >
+                          E{tw.edge}: {bare(tw.value)} / ref {bare(tw.ref_value)} ({tw.deltaInfo.short})
+                        </button>
+                      ))}
+                    </div>
+                    <p style={{ margin: '4px 0 0', fontSize: 11.5, color: 'var(--ink-3)' }}>
+                      Chronology alone cannot establish which write caused the sampled output; inspect downstream hops or opt into fixed-stimulus Icarus intervention below.
+                    </p>
+                  </div>
+                )}
+
+                {originTarget.line != null && (
+                  <pre className="origin-code">
+                    <code>{spanOf(originTarget.line).map(ln => (textMap.get(ln) || '').replace(/^\s+/, '')).join('\n')}</code>
+                  </pre>
+                )}
+
+                {/* Immediate Recorded Inputs beside the assignment (critical for m22 L585 matching operands!) */}
+                {originInputs.length > 0 && (
+                  <div className="immediate-inputs-box" id="immediate-inputs-box">
+                    <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
+                      Immediate recorded inputs to {(focusEv?.line != null ? focusEv : originTarget)?.signal} @ E{(focusEv?.line != null ? focusEv : originTarget)?.edge} ({originInputs.length}):
+                    </div>
+                    <div className="immediate-inputs-grid">
+                      {originInputs.map(inp => {
+                        const ic = classifyEventDelta(inp);
+                        return (
+                          <button
+                            key={`${inp.event}-${inp.relation}`}
+                            type="button"
+                            className="imm-input-card"
+                            onClick={() => byN.has(inp.event) && showEventPath(inp.event)}
+                            title={ic.label}
+                          >
+                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, alignItems: 'center' }}>
+                              <strong className="mono">{inp.signal}</strong>
+                              <span className={`delta-chip delta-${ic.kind}`}>{ic.short}</span>
+                            </div>
+                            <div className="mono" style={{ fontSize: 11.5, color: 'var(--ink-2)' }}>
+                              E{inp.edge} · actual {bare(inp.value)} / ref {bare(inp.ref_value)}
+                              {inp.line != null ? ` · L${inp.line}` : ''}
+                            </div>
+                            <div style={{ fontSize: 11, color: 'var(--ink-3)' }}>
+                              {inp.relation}{inp.guard != null ? ` (guard L${inp.guard})` : ''}
+                              {ic.xorHex && ic.maskHex ? ` · XOR ${ic.xorHex}, mask ${ic.maskHex}` : ''}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {originInputs.every(i => classifyEventDelta(i).kind === 'same') && (
+                      <p style={{ margin: '6px 0 0', fontSize: 11.5, color: 'var(--ink-2)' }}>
+                        All recorded immediate inputs matched reference at their respective samples — no earlier divergent input is recorded here, pointing scrutiny to the local operator/assignment at L{(focusEv?.line != null ? focusEv : originTarget)?.line}.
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                <dl className="origin-facts">
+                  <dt>Change</dt>
+                  <dd>
+                    <code className="mono">{originTarget.signal}</code> {verbFor(originTarget)} at Edge {originTarget.edge}
+                    {originTarget.time_ns != null ? ` (${fmt(originTarget.time_ns)} ns)` : ''}, {plural(Math.max(path.length - 1, 0), 'step', 'steps')} before failure.
+                  </dd>
+
+                  {originMetrics && (
+                    <>
+                      <dt>Line metrics</dt>
+                      <dd>
+                        <div className="metric-pills">
+                          <span className="metric-pill"><b>{fmt(originMetrics.write_failures)}</b> write fails ({plural(originMetrics.write_tests, 'test', 'tests')})</span>
+                          <span className="metric-pill"><b>{fmt(originMetrics.slice_touches)}</b> slice touches</span>
+                          <span className="metric-pill"><b>{fmt(originMetrics.control_guards)}</b> control guards</span>
+                          <span className="metric-pill"><b>{fmt(originMetrics.pass_reads)}</b> passing reads</span>
+                        </div>
+                      </dd>
+                    </>
+                  )}
+
+                  {originTarget.line != null && stmtStats(originTarget.line) && (
+                    <>
+                      <dt>Statistical rank</dt>
+                      <dd>
+                        Ochiai rank #{stmtStats(originTarget.line).best} of {suspects.length} ({fmt(stmtStats(originTarget.line).ef)} failing / {fmt(stmtStats(originTarget.line).ep)} passing reads).{' '}
+                        <span style={{ color: 'var(--ink-3)' }}>Correlation only — rely on reference deltas and causal paths above.</span>
+                      </dd>
+                    </>
+                  )}
+                </dl>
+
+                {/* Reversible In-Memory Pinned Write Banner */}
+                {pinnedWrite && (
+                  <div className="pin-banner" role="region" aria-label="Pinned write impact">
+                    <div className="pin-banner-head">
+                      <strong>
+                        Pinned: {pinnedWrite.signal} @ L{pinnedWrite.line} impacts{' '}
+                        {plural(pinnedWrite.rows.reduce((s, r) => s + r.fails, 0), 'failing check', 'failing checks')} across{' '}
+                        {plural(pinnedWrite.rows.length, 'test/pin group', 'test/pin groups')}
+                      </strong>
+                      <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                        <button type="button" className="link-btn" onClick={() => onInspectQuery(pinnedWrite.receiptIndex)}>Inspect Cypher</button>
+                        <button type="button" className="btn xs" onClick={() => setPinnedWrite(null)}>Unpin</button>
+                      </div>
+                    </div>
+                    <div className="pin-chips">
+                      {pinnedWrite.rows.map(r => (
+                        <button key={`${r.test}:${r.pin}`} type="button" className="btn xs" onClick={() => selectObs(r.sample_obs)}>
+                          {r.test} · {r.pin} ({fmt(r.fails)} fails, first @ Edge {r.first_edge})
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Opt-in Recorded Icarus Counterfactual Proof / Soundness Card */}
+                {cfMatchesCurrent ? (
+                  Array.isArray(cfReceipt.arms) ? (
+                    <section className="cf-card" aria-label="Independent Icarus counterfactual verification">
+                      <div className="cf-head">
+                        <div>
+                          <h3>Independent Icarus Verilog counterfactual proof</h3>
+                          <p className="cf-sub">
+                            Recorded experiment in {(cfReceipt.simulator || 'Icarus Verilog').replace(/\s*\(\)$/, '')}: forcing{' '}
+                            <code>{cfReceipt.signal}[{cfReceipt.bit}]</code> at Edge {cfReceipt.write_edge} ({cfReceipt.write_ns} ns, L{cfReceipt.line}) fixes{' '}
+                            <code>{cfReceipt.actual_addr}</code> → <code>{cfReceipt.expected_addr}</code>, while earlier overwritten Edge {cfReceipt.decoy_edge} ({cfReceipt.decoy_ns} ns) has no effect.
+                          </p>
+                        </div>
+                        <span className="status-pill pass">{cfReceipt.arms.length}/{cfReceipt.arms.length} arms verified</span>
+                      </div>
+                      <table className="cf-table">
+                        <thead>
+                          <tr><th>Intervention arm</th><th>RTL</th><th>mem_addr</th><th>Verdict</th></tr>
+                        </thead>
+                        <tbody>
+                          {cfReceipt.arms.map(arm => (
+                            <tr key={arm.id}>
+                              <td>{arm.label}</td>
+                              <td className="mono">{arm.design}</td>
+                              <td className="mono">{arm.result}</td>
+                              <td>
+                                <span className={`status-pill ${arm.verdict === 'no_effect' ? '' : 'pass'}`} style={arm.verdict === 'no_effect' ? { background: 'var(--surface-2)', color: 'var(--ink-3)' } : undefined}>
+                                  {arm.verdict === 'recovered_expected' ? 'Recovered expected' : arm.verdict === 'reproduced_bug' ? 'Reproduced bug' : 'No effect (control)'}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11.5, color: 'var(--ink-3)' }}>
+                        <span>Reproduce: <code className="mono">{cfReceipt.repro_cmd}</code></span>
+                        <button type="button" className="link-btn" onClick={() => handleCopy(cfReceipt.repro_cmd, 'cfcmd')}>
+                          {copiedId === 'cfcmd' ? 'Copied' : 'Copy command'}
+                        </button>
+                      </div>
+                    </section>
+                  ) : (
+                    <section className="cf-card" aria-label="Equal-value soundness verification">
+                      <div className="cf-head">
+                        <div>
+                          <h3>Soundness check: equal-value false attribution rejected</h3>
+                          <p className="cf-sub">
+                            A naive equal-value trace walks from <code>{cfReceipt.verified_signal} (L{cfReceipt.verified_line})</code> onto{' '}
+                            <code>{cfReceipt.rejected_signal} (L{cfReceipt.rejected_line})</code>. {cfReceipt.rejected_reason} Relate stops at <strong>L{cfReceipt.verified_line}</strong>.
+                          </p>
+                        </div>
+                        <span className="status-pill pass">Rejected L{cfReceipt.rejected_line} → L{cfReceipt.verified_line}</span>
+                      </div>
+                    </section>
+                  )
+                ) : (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', paddingTop: 4 }}>
+                    <button
+                      type="button"
+                      id="debug-load-cf"
+                      className="btn xs"
+                      disabled={cfStatus === 'loading'}
+                      onClick={loadRecordedVerification}
+                    >
+                      <FlaskConical size={13} />
+                      <span>{cfStatus === 'loading' ? 'Checking receipts…' : 'Compare recorded Icarus verification'}</span>
+                    </button>
+                    {cfStatus === 'none' && (
+                      <span style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>
+                        No pre-recorded counterfactual receipt matches this observation.
+                      </span>
+                    )}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* Ask Relate Agent Bar */}
+            <section className="ask-bar" aria-label="Ask the graph agent">
+              <div className="ask-top">
+                <span className={`agent-badge${agent.on ? ' live' : ''}`}>
+                  {agent.on ? `Live LLM (${agent.model})` : 'Relate Guided Mode'}
+                </span>
+                {(activeCase?.suggested_questions || [...PROMPT_LABELS.keys()]).map(q => (
+                  <button
+                    key={q}
+                    type="button"
+                    className="btn xs ghost"
+                    onClick={() => { setAskInput(q); handleAsk(q); }}
+                  >
+                    {PROMPT_LABELS.get(q) || q}
+                  </button>
+                ))}
+              </div>
+              <form className="ask-form" onSubmit={e => { e.preventDefault(); handleAsk(askInput); }}>
+                <input
+                  type="text"
+                  value={askInput}
+                  onChange={e => setAskInput(e.target.value)}
+                  placeholder="Ask about this run, e.g. What is the data path of this error?"
+                  aria-label="Ask the graph agent about this run"
+                />
+                <button type="submit" className="btn sm primary" disabled={agent.busy}>
+                  <Send size={13} /> {agent.busy ? 'Running…' : 'Ask'}
+                </button>
+              </form>
+            </section>
+          </>
+        )}
+      </section>
+
+      {/* RIGHT PANE: Synced Verilog Source Viewer */}
+      <section className="source-pane" aria-label="Synced Verilog source">
+        <div className="source-head">
+          <span className="source-file">project.v</span>
+          <div className="source-controls">
+            <span><span style={{ color: 'var(--path)' }}>■</span> on path</span>
+            <span><span style={{ color: 'var(--decision)' }}>▮</span> top 10</span>
+            {onOpenRtlAtLine && (
+              <button
+                type="button"
+                className="btn xs"
+                title="Open full-width Browse RTL preserving current line"
+                onClick={() => onOpenRtlAtLine(focusEv?.line ?? originTarget?.line ?? null)}
+              >
+                <Maximize2 size={11} /> Full RTL
+              </button>
+            )}
+            <button type="button" className="btn xs" aria-pressed={wrapSource} onClick={() => setWrapSource(w => !w)}>Wrap</button>
+            <button
+              type="button"
+              className="btn xs"
+              disabled={focusEv?.line == null}
+              onClick={() => focusEv?.line != null && handleCopy(`project.v:${focusEv.line}`, 'loc')}
+            >
+              {copiedId === 'loc' ? 'Copied' : 'Copy loc'}
+            </button>
+          </div>
+        </div>
+        <div ref={codeRef} id="code" className={`code-scroll${wrapSource ? ' wrap' : ''}`} tabIndex={0}>
+          {lines.map(l => {
+            const s = susByLine.get(l.no);
+            const hot = Boolean(s && s.best <= 10);
+            const heat = hot && topSus ? Math.max(0.28, 1 - (s.best - 1) / 10) : 0;
+            return (
+              <SourceLineRow
+                key={l.no}
+                line={l}
+                hot={hot}
+                heat={heat}
+                onTrail={sourceMarks.trail.has(l.no)}
+                isOrigin={sourceMarks.originSet.has(l.no)}
+                isFocus={sourceMarks.focusSet.has(l.no)}
+                isPlanted={sourceMarks.plantedSet.has(l.no)}
+                flashKey={flashKey}
+                notes={sourceMarks.notes.get(l.no)}
+              />
+            );
+          })}
+        </div>
+      </section>
+    </div>
+  );
+}

@@ -1,0 +1,23 @@
+[
+ {
+  "id": "m01",
+  "line": 1042,
+  "op": "SLICE",
+  "before": "instr_blt   <= is_beq_bne_blt_bge_bltu_bgeu && mem_rdata_q[14:12] == 3'b100;",
+  "after": "instr_blt   <= is_beq_bne_blt_bge_bltu_bgeu && mem_rdata_q[14:13] == 3'b100;"
+ },
+ {
+  "id": "m06",
+  "line": 1806,
+  "op": "AOR",
+  "before": "reg_out <= reg_pc + decoded_imm;",
+  "after": "reg_out <= reg_pc - decoded_imm;"
+ },
+ {
+  "id": "m22",
+  "line": 585,
+  "op": "LOR",
+  "before": "mem_instr <= mem_do_prefetch || mem_do_rinst;",
+  "after": "mem_instr <= mem_do_prefetch && mem_do_rinst;"
+ }
+]

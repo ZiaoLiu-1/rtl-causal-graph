@@ -1,0 +1,584 @@
+"""Local server for the RTL causal graph page, debugging agent, and live testcase runner.
+
+  python agent/server.py                           # http://127.0.0.1:8000 (bundled examples)
+  python agent/server.py --store path/to/out.rl    # inspect any user-built .rl store
+  OPENAI_API_KEY=... python agent/server.py        # enable live OpenAI debugging & testcase agent
+
+Serves web/ and answers:
+  GET  /api/status          agent + local testcase runner availability
+  POST /api/ask             run the Cypher debugging agent against the active .rl store
+  POST /api/testcase/draft  draft a targeted RV32I testcase from graph relationships
+  POST /api/testcase/run    simulate Golden vs DUT and return graph delta to append live
+
+OPENAI_MODEL defaults to gpt-5-mini.
+The API key is read from the environment on this machine and is never sent to the browser.
+"""
+import argparse
+import atexit
+import gzip
+import hashlib
+import json
+import mimetypes
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from urllib.parse import parse_qs, quote, unquote
+from concurrent.futures import ThreadPoolExecutor
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from tools import SPECS, CaseGraph, Tools, tool_result_text  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+MODEL = os.environ.get('OPENAI_MODEL', 'gpt-5-mini')
+BASE_URL = os.environ.get('OPENAI_BASE_URL', 'https://api.openai.com/v1').rstrip('/')
+MAX_ROUNDS = 12
+
+INSTRUCTIONS = """You are a design-verification debugging assistant inside a web page that shows one RTL simulation
+run with failing checks. The run is stored as a causal graph: each failing check (Obs) has a root event (the wrong
+output pin value), and CAUSED_BY edges lead from each register write back to the earlier writes it depended on,
+each attached to the source line that made it (AT). Edges are clock edges; values are hex.
+
+How to work:
+- Ground every claim in tool results. Quote signal names, edges, values and line numbers exactly as returned.
+- If the user does not name a failure, use the one open in the page (given in the page state); otherwise call
+  list_failures and pick the earliest one that matches.
+- "Data path" or "where did this value come from" means trace_value: it follows the wrong value back while it is
+  copied unchanged and stops at the statement that computed it. Read that statement and its input values and say
+  what it computed and what the expected value would have needed.
+- To connect a failure to a specific line or signal, use find_cause_paths. To see how many failures one statement
+  explains, use failures_sharing_line or analyze_test_coverage.
+- If the user asks to generate, verify, or test a hypothesis with a new testcase, call analyze_test_coverage first
+  and then call run_generated_testcase with minimal RV32I assembly.
+- When you have found a path, show it in the page: show_failure, then show_path with the event numbers in order,
+  then highlight_lines for the key statement. Do this before your final answer.
+- The suspicious-line ranking is a hint for where to look first, not proof. Never call something the root cause
+  unless the values show it; say "likely" otherwise.
+- Answer in the user's language, in a few short sentences or a short list. Use `code` for signals and lines.
+"""
+
+
+# ------------------------------------------------------------------------------------------------ model clients
+class ModelError(Exception):
+    pass
+
+
+def responses_call(payload):
+    key = os.environ.get('OPENAI_API_KEY')
+    if not key:
+        raise ModelError('OPENAI_API_KEY is not set on the machine running the server.')
+    req = urllib.request.Request(
+        f'{BASE_URL}/responses',
+        data=json.dumps(payload).encode(),
+        headers={'Authorization': f'Bearer {key}', 'Content-Type': 'application/json'},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        body = e.read().decode(errors='replace')[:600]
+        raise ModelError(f'model API returned {e.code}: {body}') from None
+    except urllib.error.URLError as e:
+        raise ModelError(f'cannot reach the model API at {BASE_URL}: {e.reason}') from None
+
+
+def openai_turn(history):
+    """One model call over the conversation items; returns (text, calls, output_items, usage)."""
+    resp = responses_call({'model': MODEL, 'instructions': INSTRUCTIONS, 'input': history, 'tools': SPECS})
+    out = resp.get('output') or []
+    text = ''.join(c.get('text', '') for it in out if it.get('type') == 'message'
+                   for c in it.get('content') or [] if c.get('type') == 'output_text')
+    calls = [it for it in out if it.get('type') == 'function_call']
+    return text, calls, out, resp.get('usage') or {}
+
+
+class ScriptedModel:
+    """A fixed tool sequence for automated tests of the tools and the page actions. Not a language model."""
+
+    def __init__(self, obs):
+        self.obs, self.step, self.trace = obs, 0, {}
+
+    def turn(self, history):
+        last = next((it for it in reversed(history) if it.get('type') == 'function_call_output'), None)
+        if self.step == 1 and last:
+            self.trace = json.loads(last['output'])
+        self.step += 1
+
+        def call(name, args):
+            return '', [{'type': 'function_call', 'call_id': f's{self.step}', 'name': name,
+                         'arguments': json.dumps(args)}], [], {}
+
+        at = self.trace.get('computed_at') or {}
+        if self.step == 1:
+            return call('trace_value', {'obs': self.obs})
+        if self.step == 2:
+            return call('show_failure', {'obs': self.obs})
+        if self.step == 3:
+            return call('show_path', {'obs': self.obs, 'events': self.trace.get('path_events', [])})
+        if self.step == 4 and at.get('line'):
+            return call('highlight_lines', {'lines': [at['line']], 'label': 'computed the wrong value'})
+        ins = ', '.join(f"`{i['signal']}` = {i['value']}" for i in self.trace.get('inputs_of_that_write', [])
+                        if i.get('relation') == 'data')
+        first = (self.trace.get('steps') or [{}])[0]
+        text = (f"Scripted test run, no language model. `{first.get('signal')}` read {first.get('value')} at Edge "
+                f"{first.get('edge')}, expected {first.get('expected')}. The value was copied back from "
+                f"`{at.get('signal')}` at Edge {at.get('edge')}, which L{at.get('line')} `{at.get('code')}` "
+                f"computed from {ins}.")
+        return text, [], [], {}
+
+
+# -------------------------------------------------------------------------------------- custom --store overlay
+_custom_overlay = None  # {'id', 'store', 'cases_json', 'data_dir'}
+
+
+def prepare_custom_store(store_path: Path):
+    """Prepare the compact browser export and optional reference sidecar for a custom store."""
+    global _custom_overlay
+    store_path = store_path.resolve()
+    if not store_path.exists():
+        raise FileNotFoundError(f'Relate store not found: {store_path}')
+
+    tmp_dir = Path(tempfile.mkdtemp(prefix='rtl-graph-store-'))
+    atexit.register(lambda: shutil.rmtree(tmp_dir, ignore_errors=True))
+    data_dir = tmp_dir / 'data'
+    data_dir.mkdir(parents=True, exist_ok=True)
+    case_id = store_path.stem
+    out_json = data_dir / f'{case_id}.json'
+
+    export_script = ROOT / 'pipeline' / 'export_web.py'
+    subprocess.run([sys.executable, str(export_script), str(store_path), str(out_json)], check=True)
+    exported = json.loads(out_json.read_text())
+    cm = exported.get('case') or {}
+    fail_obs = cm.get('fail_obs', 0)
+    total_tests = cm.get('total_tests', 0)
+
+    export_sha256 = hashlib.sha256(out_json.read_bytes()).hexdigest()
+    entry = {
+        'id': case_id,
+        'name': exported['display_name'],
+        'badge': 'Custom .rl store',
+        'custom': True,
+        'export_sha256': export_sha256,
+        'summary': f'{total_tests} test(s), {fail_obs} failing checks',
+        'file': f'data/{quote(case_id, safe="")}.json',
+        'store': str(store_path),
+        'design': cm.get('design') or cm.get('top') or case_id,
+        'tagline': 'Opened from a local Relate store.',
+        'why_relate': 'The browser imports this compact export into an in-memory Relate WASM graph for interactive queries.',
+        'walkthrough_question': 'What is the data path of this error?',
+        'suggested_questions': [
+            'What is the data path of this error?',
+            'Which tests pass and fail, and where does each failing test diverge first?',
+            'Which register writes sit on the most failure cause chains?',
+        ],
+    }
+    _custom_overlay = {
+        'id': case_id,
+        'store': store_path,
+        'cases_json': json.dumps([entry], indent=2).encode(),
+        'data_dir': data_dir,
+    }
+    return entry
+
+
+# --------------------------------------------------------------------------------------------------- the agent
+# Relate connections are bound to the thread that opened them: all graph work runs on this one worker thread.
+_graphs, _worker = {}, ThreadPoolExecutor(max_workers=1, thread_name_prefix='relate')
+
+
+def case_store(case_id):
+    if _custom_overlay and (not case_id or case_id == _custom_overlay['id']):
+        return _custom_overlay['store']
+    cases = json.loads((ROOT / 'web' / 'cases.json').read_text())
+    for c in cases:
+        if c['id'] == case_id and c.get('store'):
+            return (ROOT / c['store']).resolve()
+    return None
+
+
+def _get_graph(case_id):
+    store = case_store(case_id)
+    if store is None or not store.exists():
+        raise ModelError(f'no .rl store for case {case_id!r}; build it with pipeline/build_graph.py')
+    g = _graphs.get(store)
+    if g is None:
+        g = _graphs[store] = CaseGraph(store)
+    return g
+
+
+def run_agent(case_id, question, page, scripted=False):
+    return _worker.submit(_run_agent, case_id, question, page, scripted).result()
+
+
+def _run_agent(case_id, question, page, scripted):
+    g = _get_graph(case_id)
+    g.log = []
+    tools = Tools(g, case_id=case_id)
+    state = {k: page.get(k) for k in ('obs', 'failure', 'path_events', 'focus_event') if page.get(k) is not None}
+    history = [{'role': 'user', 'content': f'Page state: {json.dumps(state)}\n\nQuestion: {question}'}]
+    model = ScriptedModel(page.get('obs')) if scripted else None
+    steps, usage, text = [], {}, ''
+    t0 = time.time()
+    for _ in range(MAX_ROUNDS):
+        text, calls, out, u = model.turn(history) if model else openai_turn(history)
+        for k, v in u.items():
+            if isinstance(v, int):
+                usage[k] = usage.get(k, 0) + v
+        history += out if out else calls
+        if not calls:
+            break
+        for c in calls:
+            try:
+                args = json.loads(c.get('arguments') or '{}')
+            except json.JSONDecodeError:
+                args = {}
+            n_before = len(g.log)
+            if c['name'] == 'run_generated_testcase' and case_id not in local_case_resources()[1]:
+                result = {'error': 'This store has no verified PicoRV32 simulation fixture.'}
+            else:
+                result = tools.call(c['name'], args)
+            steps.append({'tool': c['name'], 'args': args, 'queries': g.log[n_before:],
+                          'error': result.get('error') if isinstance(result, dict) else None})
+            history.append({'type': 'function_call_output', 'call_id': c['call_id'],
+                            'output': tool_result_text(result)})
+    else:
+        text = text or 'Stopped after too many tool calls.'
+    return {'answer': text.strip(), 'actions': tools.actions, 'steps': steps,
+            'model': 'scripted test sequence' if scripted else MODEL,
+            'seconds': round(time.time() - t0, 1), 'usage': usage}
+
+
+def _sha256_file(path: Path):
+    if not path or not path.is_file():
+        return None
+    h = hashlib.sha256()
+    with path.open('rb') as f:
+        for chunk in iter(lambda: f.read(65536), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _extract_gating(cfg: dict):
+    """Derive gated outputs and gate signal from comparator config.valid_when (falling back to valid_gated)."""
+    valid_when = cfg.get('valid_when')
+    if isinstance(valid_when, dict) and valid_when:
+        gated = list(valid_when.keys())
+        signals = list(dict.fromkeys(str(v) for v in valid_when.values() if v))
+        return valid_when, gated, (', '.join(signals) if signals else 'mem_valid')
+    gated = list(cfg.get('valid_gated') or [])
+    sig = cfg.get('valid_signal') or ('mem_valid' if gated else None)
+    return ({p: sig for p in gated} if gated and sig else {}), gated, sig
+
+
+def archived_stimulus_info(case_id: str, test_name: str):
+    """Return read-only archived stimulus & oracle provenance for verified bundled cases only."""
+    sources, supported = local_case_resources()
+    canonical = case_id if case_id.startswith('picorv32-') else f'picorv32-{case_id}'
+    if canonical not in supported:
+        return None
+    short = canonical.split('-', 1)[1]
+    safe_test = Path(test_name).name
+    if not safe_test or safe_test != test_name or '..' in safe_test:
+        return None
+    base = ROOT / 'examples' / 'picorv32'
+    cfg_path = ROOT / 'configs' / 'picorv32.json'
+    golden_path = base / 'src' / 'picorv32.v'
+    dut_path = base / 'cases' / short / 'project.v'
+    tb_path = base / 'tb' / 'picorv32_tb.v'
+    test_dir = base / 'cases' / short / safe_test
+    pins_path = test_dir / 'pins.fst'
+    run_ys_path = test_dir / 'run.ys'
+    hex_path = base / 'tb' / f'{safe_test}.hex'
+
+    cfg = json.loads(cfg_path.read_text()) if cfg_path.is_file() else {}
+    valid_when, valid_gated, valid_signal = _extract_gating(cfg)
+    ref_sha = _sha256_file(golden_path)
+    dut_sha = _sha256_file(dut_path)
+    cfg_sha = _sha256_file(cfg_path)
+    tb_sha = _sha256_file(tb_path)
+    pins_sha = _sha256_file(pins_path)
+    run_ys_sha = _sha256_file(run_ys_path)
+    missing_oracle = [k for k, v in (
+        ('reference_rtl_sha256', ref_sha),
+        ('dut_rtl_sha256', dut_sha),
+        ('config_sha256', cfg_sha),
+    ) if not v]
+    missing_stimulus = [k for k, v in (
+        ('pins_fst_sha256', pins_sha),
+        ('run_ys_sha256', run_ys_sha),
+    ) if not v]
+    return {
+        'case_id': canonical,
+        'test': safe_test,
+        'archived_replay_mode': 'frozen_pins_fst',
+        'complete': len(missing_oracle) == 0 and len(missing_stimulus) == 0,
+        'missing_required_digests': missing_oracle + missing_stimulus,
+        'oracle': {
+            'type': 'differential_golden_rtl',
+            'provenance_status': 'verified_local_files' if not missing_oracle else 'incomplete_local_files',
+            'missing_required_digests': missing_oracle,
+            'reference_rtl': 'examples/picorv32/src/picorv32.v',
+            'reference_rtl_sha256': ref_sha,
+            'dut_rtl': f'examples/picorv32/cases/{short}/project.v',
+            'dut_rtl_sha256': dut_sha,
+            'config_path': 'configs/picorv32.json',
+            'config_sha256': cfg_sha,
+            'probe_tb_path': 'examples/picorv32/tb/picorv32_tb.v',
+            'probe_tb_sha256': tb_sha,
+            'outputs': cfg.get('outputs') or [],
+            'valid_when': valid_when,
+            'valid_signal': valid_signal,
+            'valid_gated': valid_gated,
+            'clock': cfg.get('clock') or 'clk',
+            'run_start': cfg.get('run_start'),
+            'sample_phase': 'pre-posedge (1 ps before next rising clock edge; UI edge timestamp marks edge start)',
+            'spec_clause_linked': False,
+        },
+        'stimulus': {
+            'pins_fst_path': f'examples/picorv32/cases/{short}/{safe_test}/pins.fst' if pins_path.is_file() else None,
+            'pins_fst_sha256': pins_sha,
+            'pins_fst_bytes': pins_path.stat().st_size if pins_path.is_file() else None,
+            'hex_path': f'examples/picorv32/tb/{safe_test}.hex' if hex_path.is_file() else None,
+            'hex_sha256': _sha256_file(hex_path),
+            'hex_text': hex_path.read_text()[:8000] if hex_path.is_file() else None,
+            'run_ys_path': f'examples/picorv32/cases/{short}/{safe_test}/run.ys' if run_ys_path.is_file() else None,
+            'run_ys_sha256': run_ys_sha,
+            'run_ys_text': run_ys_path.read_text() if run_ys_path.is_file() else None,
+            'replay_command': f'cd examples/picorv32/cases/{short}/{safe_test} && yosys -q -s run.ys' if (run_ys_path.is_file() and pins_path.is_file()) else None,
+        },
+    }
+
+
+def _runner_available():
+    return bool(shutil.which('iverilog') and shutil.which('vvp') and shutil.which('yosys'))
+
+
+def local_case_resources():
+    """Match the exported Line table to the on-disk RTL used by the bundled simulator."""
+    base = ROOT / 'examples' / 'picorv32'
+    sources = {}
+    for short in ('m06', 'm22', 'm01'):
+        case_id = f'picorv32-{short}'
+        data_dir = ROOT / 'web' / 'data'
+        if _custom_overlay:
+            if _custom_overlay['store'] != (ROOT / 'stores' / f'{case_id}.rl').resolve():
+                continue
+            data_dir = _custom_overlay['data_dir']
+        src = base / 'cases' / short / 'project.v'
+        try:
+            lines = src.read_text().split('\n')  # Same indexing as build_graph, including the trailing empty line.
+            with gzip.open(data_dir / f'{case_id}.json.gz', 'rt') as f:
+                recorded = json.load(f)['lines']['rows']
+            # The export blanks out inactive preprocessor branches and strips trailing whitespace.
+            if len(lines) == len(recorded) and all(
+                row[0] == n and (not row[1] or row[1] == line.rstrip())
+                for n, (line, row) in enumerate(zip(lines, recorded), 1)
+            ):
+                sources[case_id] = str(src.resolve())
+        except (OSError, ValueError, KeyError, IndexError):
+            continue
+    fixtures = (base / 'src' / 'picorv32.v', base / 'tb' / 'picorv32_tb.v', ROOT / 'configs' / 'picorv32.json')
+    supported = list(sources) if all(f.is_file() for f in fixtures) else []
+    return sources, supported
+
+
+def draft_testcase(case_id, focus_line, page):
+    return _worker.submit(_draft_testcase, case_id, focus_line, page).result()
+
+
+def _draft_testcase(case_id, focus_line, page):
+    if not os.environ.get('OPENAI_API_KEY'):
+        raise ModelError('OPENAI_API_KEY is required for AI-drafted testcases; select one of the preset RV32I probes instead.')
+
+    g = _get_graph(case_id)
+    g.log = []
+    if focus_line is not None:
+        line = int(focus_line)
+        evidence = Tools(g, case_id=case_id).t_analyze_test_coverage(line)
+        target = f'the selected source line L{line}'
+    else:
+        evidence = g.q('Test suite results', """
+            MATCH (o:Obs)
+            RETURN o.test AS test, count(o) AS checks, sum(CASE WHEN o.fail THEN 1 ELSE 0 END) AS failures
+            ORDER BY test""")
+        target = 'the observed testcase results'
+
+    prompt = (
+        "Draft a minimal RV32I assembly testcase (max 10 instructions, ending in `ebreak`, using only "
+        "ADDI/ADD/SUB/AND/OR/XOR/LW/SW/BEQ/BNE/BLT/BGE/JAL/EBREAK) to investigate "
+        f"{target} in PicoRV32.\nGraph evidence:\n{json.dumps(evidence, indent=2)}\n\n"
+        "Return strictly JSON with keys: name (identifier), description (1 sentence), rationale (1 sentence), asm (string)."
+    )
+    resp = responses_call({'model': MODEL, 'input': [{'role': 'user', 'content': prompt}]})
+    raw = ''.join(c.get('text', '') for it in resp.get('output') or [] if it.get('type') == 'message'
+                  for c in it.get('content') or [] if c.get('type') == 'output_text').strip()
+    if raw.startswith('```') and raw.endswith('```'):
+        raw = raw.removeprefix('```').removeprefix('json').removesuffix('```').strip()
+    try:
+        draft = json.loads(raw)
+    except json.JSONDecodeError as err:
+        raise ModelError('The model returned an invalid testcase draft.') from err
+    if not isinstance(draft, dict) or not isinstance(draft.get('asm'), str) or not draft['asm'].strip():
+        raise ModelError('The model returned a testcase draft without assembly.')
+    return draft
+
+
+def run_testcase_req(req):
+    pipeline_dir = str(ROOT / 'pipeline')
+    if pipeline_dir not in sys.path:
+        sys.path.insert(0, pipeline_dir)
+    from run_testcase import run_pico_testcase  # noqa: E402
+    return run_pico_testcase(
+        case_id=str(req.get('case') or 'picorv32-m06'),
+        name=str(req.get('name') or 't_custom_probe'),
+        description=str(req.get('description') or ''),
+        asm_text=str(req.get('asm') or ''),
+        next_obs_n=int(req.get('next_obs_n') or 0),
+        next_event_n=int(req.get('next_event_n') or 0),
+    )
+
+
+# ------------------------------------------------------------------------------------------------- http server
+class Handler(SimpleHTTPRequestHandler):
+    scripted = False
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, directory=str(ROOT / 'web'), **kw)
+
+    def end_headers(self):
+        self.send_header('Cache-Control', 'no-store')
+        super().end_headers()
+
+    def guess_type(self, path):
+        if str(path).endswith('.wasm'):
+            return 'application/wasm'
+        if str(path).endswith(('.js', '.mjs')):
+            return 'text/javascript; charset=utf-8'
+        if str(path).endswith('.gz'):
+            return 'application/gzip'
+        return mimetypes.guess_type(str(path))[0] or 'application/octet-stream'
+
+    def log_message(self, fmt, *args):
+        if '/api/' in str(args[0] if args else ''):
+            sys.stderr.write('%s %s\n' % (time.strftime('%H:%M:%S'), fmt % args))
+
+    def send_json(self, code, obj):
+        body = json.dumps(obj, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_bytes(self, code, body, content_type):
+        self.send_response(code)
+        self.send_header('Content-Type', content_type)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        path_only, _, query_str = self.path.partition('?')
+        if path_only == '/api/status':
+            sources, supported = local_case_resources()
+            return self.send_json(200, {
+                'agent': bool(os.environ.get('OPENAI_API_KEY')) or self.scripted,
+                'draft': bool(os.environ.get('OPENAI_API_KEY')),
+                'model': 'scripted test sequence' if self.scripted else MODEL,
+                'runner': _runner_available(),
+                'local_sources': sources,
+                'supported_runner_cases': supported,
+                'custom_store': str(_custom_overlay['store']) if _custom_overlay else None,
+            })
+        if path_only == '/api/stimulus':
+            qs = parse_qs(query_str)
+            case_id = (qs.get('case') or [''])[0]
+            test_name = (qs.get('test') or [''])[0]
+            info = archived_stimulus_info(case_id, test_name)
+            if not info:
+                return self.send_json(404, {'error': 'Archived stimulus metadata is unavailable for this store or test.'})
+            return self.send_json(200, info)
+        if _custom_overlay:
+            if path_only == '/cases.json':
+                return self.send_bytes(200, _custom_overlay['cases_json'], 'application/json; charset=utf-8')
+            if path_only.startswith('/data/'):
+                fname = Path(unquote(path_only)).name
+                cand = _custom_overlay['data_dir'] / fname
+                if cand.exists() and cand.is_file():
+                    ctype = 'application/gzip' if fname.endswith('.gz') else 'application/json; charset=utf-8'
+                    return self.send_bytes(200, cand.read_bytes(), ctype)
+                return self.send_error(404, 'Case data unavailable')
+        return super().do_GET()
+
+    def do_POST(self):
+        path_only = self.path.split('?', 1)[0]
+        n = int(self.headers.get('Content-Length') or 0)
+        if n > 200_000:
+            return self.send_json(413, {'error': 'request too large'})
+        try:
+            req = json.loads(self.rfile.read(n) or b'{}')
+        except json.JSONDecodeError:
+            return self.send_json(400, {'error': 'invalid JSON body'})
+
+        try:
+            if path_only in ('/api/testcase/run', '/api/testcase/draft'):
+                case = str(req.get('case') or 'picorv32-m06')
+                canonical = case if case.startswith('picorv32-') else f'picorv32-{case}'
+                if canonical not in local_case_resources()[1]:
+                    return self.send_json(400, {'error': 'This store has no verified PicoRV32 simulation fixture.'})
+            if path_only == '/api/ask':
+                q = str(req.get('question') or '').strip()[:2000]
+                if not q:
+                    return self.send_json(400, {'error': 'empty question'})
+                res = run_agent(str(req.get('case') or ''), q, req.get('page') or {}, scripted=self.scripted)
+                return self.send_json(200, res)
+
+            if path_only == '/api/testcase/draft':
+                res = draft_testcase(str(req.get('case') or ''), req.get('focus_line'), req.get('page') or {})
+                return self.send_json(200, res)
+
+            if path_only == '/api/testcase/run':
+                if not _runner_available():
+                    return self.send_json(503, {'error': 'iverilog, vvp, and yosys are required on PATH to simulate testcases'})
+                res = run_testcase_req(req)
+                return self.send_json(200, res)
+
+            return self.send_json(404, {'error': 'not found'})
+        except ModelError as e:
+            return self.send_json(503, {'error': str(e)})
+        except ValueError as e:
+            return self.send_json(400, {'error': str(e)})
+        except Exception as e:
+            return self.send_json(500, {'error': f'{type(e).__name__}: {e}'})
+
+
+def main():
+    ap = argparse.ArgumentParser(description='Serve the RTL causal graph UI, agent, and testcase runner.')
+    ap.add_argument('--port', type=int, default=8000)
+    ap.add_argument('--host', default='127.0.0.1')
+    ap.add_argument('--scripted', action='store_true', help='test mode: a fixed tool sequence instead of a model')
+    ap.add_argument('--store', type=Path, default=None, help='open a single custom .rl store directly in the UI')
+    a = ap.parse_args()
+    if a.store is not None:
+        entry = prepare_custom_store(a.store)
+        print(f"Loaded custom store: {a.store} ({entry['summary']})", flush=True)
+    Handler.scripted = a.scripted
+    srv = ThreadingHTTPServer((a.host, a.port), Handler)
+    who = 'scripted test sequence' if a.scripted else (MODEL if os.environ.get('OPENAI_API_KEY')
+                                                         else 'guided WASM mode (set OPENAI_API_KEY for LLM)')
+    runner = 'ready (iverilog + yosys)' if _runner_available() else 'off (install iverilog + yosys)'
+    print(f'RTL causal graph on http://{a.host}:{a.port}   agent: {who}   runner: {runner}', flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == '__main__':
+    main()
