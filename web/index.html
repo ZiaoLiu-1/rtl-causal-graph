@@ -2,7 +2,147 @@
 <html lang="en" data-type="software" data-radius="soft" data-ground="sand" data-buttons="tonal" data-motion data-surface="landing">
 <head>
 <meta charset="utf-8">
-<script>(function(){var p=new URLSearchParams(location.search);if(p.get('app')==='1'||p.has('view')||p.has('obs')||p.has('obsId')||p.has('handoff')||p.has('case')){document.documentElement.dataset.surface='workspace';}})();</script>
+<style id="surface-switch-rules">
+  /* Permanent surface-switch rules — NEVER tagged data-landing-css */
+  #root { display: none; }
+  html[data-surface="workspace"] .nav,
+  html[data-surface="workspace"] #top,
+  html[data-surface="workspace"] .closing,
+  html[data-surface="workspace"] .actionbar,
+  html[data-surface="workspace"] .nav__sheet,
+  html[data-surface="workspace"] [data-landing-only] { display: none !important; }
+  html[data-surface="workspace"] #root { display: block; height: 100%; }
+</style>
+<script>
+(function () {
+  var p = new URLSearchParams(location.search);
+  var isWs = p.get('app') === '1' || p.has('view') || p.has('obs') || p.has('obsId') || p.has('handoff') || p.has('case');
+  var landingLoaded = false;
+
+  window.__rtlEnsureLandingAssets = function () {
+    if (landingLoaded) return;
+    landingLoaded = true;
+    var head = document.head;
+    var fontCss = document.createElement('style');
+    fontCss.setAttribute('data-landing-css', '');
+    fontCss.textContent = [
+      "@font-face{font-family:'Geist';src:url('fonts/geist-sans-latin-400-normal.woff2') format('woff2');font-weight:400;font-display:swap}",
+      "@font-face{font-family:'Geist';src:url('fonts/geist-sans-latin-500-normal.woff2') format('woff2');font-weight:500;font-display:swap}",
+      "@font-face{font-family:'Geist';src:url('fonts/geist-sans-latin-600-normal.woff2') format('woff2');font-weight:600;font-display:swap}",
+      "@font-face{font-family:'Geist Mono';src:url('fonts/geist-mono-latin-400-normal.woff2') format('woff2');font-weight:400;font-display:swap}",
+      "@font-face{font-family:'Geist Mono';src:url('fonts/geist-mono-latin-500-normal.woff2') format('woff2');font-weight:500;font-display:swap}",
+      "@font-face{font-family:'Geist Mono';src:url('fonts/geist-mono-latin-600-normal.woff2') format('woff2');font-weight:600;font-display:swap}",
+    ].join('');
+    head.appendChild(fontCss);
+    var cssFiles = [
+      'assets/system.css', 'assets/ui/cards.css', 'assets/motion/motion.css',
+      'assets/backgrounds/backgrounds.css', 'assets/layout/layout.css', 'assets/icons/icon.css',
+      'assets/ui/base.css', 'assets/ui/window/fragment.css', 'assets/ui/diff-review/fragment.css',
+      'assets/ui/terminal-run/fragment.css', 'assets/diagrams/diagram.css',
+    ];
+    for (var i = 0; i < cssFiles.length; i++) {
+      var ln = document.createElement('link');
+      ln.rel = 'stylesheet';
+      ln.href = cssFiles[i];
+      ln.setAttribute('data-landing-css', '');
+      head.appendChild(ln);
+    }
+    var bg = document.createElement('script');
+    bg.src = 'assets/backgrounds/backgrounds.js';
+    head.appendChild(bg);
+    var mods = ['assets/system.js', 'assets/motion/motion.js', 'assets/layout/layout.js', 'assets/diagrams/mount.js'];
+    var appendMods = function () {
+      for (var j = 0; j < mods.length; j++) {
+        var s = document.createElement('script');
+        s.type = 'module';
+        s.src = mods[j];
+        document.body.appendChild(s);
+      }
+    };
+    if (document.body) appendMods();
+    else document.addEventListener('DOMContentLoaded', appendMods, { once: true });
+    document.documentElement.classList.add('m-enter', 'mo-js');
+    setTimeout(function () { document.documentElement.classList.add('m-enter-done'); }, 700);
+    setTimeout(function () { document.documentElement.classList.add('mo-safe'); }, 2500);
+  };
+
+  if (!isWs) {
+    window.__rtlEnsureLandingAssets();
+    return;
+  }
+
+  document.documentElement.dataset.surface = 'workspace';
+  try { document.documentElement.dataset.theme = localStorage.getItem('rtl-theme-v2') || 'light'; } catch (e) { document.documentElement.dataset.theme = 'light'; }
+  var wbCss = document.createElement('link');
+  wbCss.rel = 'stylesheet';
+  wbCss.href = 'app-bundle/workbench.css';
+  wbCss.dataset.workbenchCss = '1';
+  document.head.appendChild(wbCss);
+
+  // E1.4: Kick off Relate WASM, runtime modules, manifest, status, and default m01 data at t~2ms in <head>,
+  // BEFORE body parse or initial font layout can block the main thread.
+  var baseUrl = document.baseURI;
+  var resUrl = function (rel) { return new URL(rel, baseUrl).href; };
+  var wasmResp = fetch(resUrl('vendor/relate/relate_bg.wasm'));
+  var relateMod = import(resUrl('vendor/relate/relate.js'));
+  var wasmReady = relateMod.then(function (m) { return m.default({ module_or_path: wasmResp }); });
+  var graphMod = import(resUrl('js/graph.js'));
+  var diagramMod = import(resUrl('js/diagram.js'));
+  var coneMod = import(resUrl('js/cone.js'));
+  var explorerMod = import(resUrl('js/explorer.js'));
+  var workbenchMod = import(resUrl('app-bundle/workbench.js'));
+  var casesData = fetch(resUrl('cases.json'), { cache: 'no-store' }).then(function (r) {
+    if (!r.ok) throw new Error('Case manifest unavailable (' + r.status + ')');
+    var noStore = /(?:^|,)\s*no-store\s*(?:,|$)/i.test(r.headers.get('Cache-Control') || '');
+    return r.json().then(function (list) { return { list: list, noStore: noStore }; });
+  });
+  var statusData = casesData.then(function (c) {
+    if (!c.noStore) return null;
+    return fetch(resUrl('api/status'), { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .catch(function () { return null; });
+  });
+
+  var wantCase = p.get('case');
+  var preloadedDb = null;
+  if ((!wantCase || wantCase === 'picorv32-m01') && !p.has('sha') && 'DecompressionStream' in window && globalThis.crypto && globalThis.crypto.subtle) {
+    var m01Gz = fetch(resUrl('data/picorv32-m01.json.gz'), { cache: 'no-store' });
+    preloadedDb = Promise.all([casesData, wasmReady, relateMod, graphMod, m01Gz]).then(async function (arr) {
+      var cb = arr[0], rm = arr[2], gm = arr[3], gz = arr[4];
+      var target = (cb.list || [])[0];
+      if (!target || target.id !== 'picorv32-m01' || target.custom || !gz.ok) return null;
+      var buf = await new Response(gz.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+      var bytes = new Uint8Array(buf);
+      var rawText = new TextDecoder().decode(bytes);
+      var hashBuf = await crypto.subtle.digest('SHA-256', bytes);
+      var exportSha256 = Array.from(new Uint8Array(hashBuf), function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+      var raw = JSON.parse(rawText);
+      var db = new rm.RelateDb();
+      var cnt = { nodes: 1, rels: 0 };
+      var count = function (n, label) { if (label.endsWith('nodes')) cnt.nodes += n; else cnt.rels += n; };
+      var buildLog = [];
+      var logB = function (name, cypher, ms, rows) { buildLog.push({ name: name, cypher: cypher, ms: ms, rows: rows }); };
+      var coreMs = await gm.loadCore(db, raw, count, logB, { noYield: true });
+      var restMs = await gm.loadRest(db, raw, count, logB, { noYield: true });
+      return { caseId: target.id, db: db, raw: raw, rawText: rawText, exportSha256: exportSha256, counts: cnt, buildLog: buildLog, buildMs: coreMs + restMs };
+    }).catch(function () { return null; });
+  }
+
+  window.__rtlBoot = {
+    wasmResp: wasmResp,
+    relateMod: relateMod,
+    wasmReady: wasmReady,
+    graphMod: graphMod,
+    diagramMod: diagramMod,
+    coneMod: coneMod,
+    explorerMod: explorerMod,
+    workbenchMod: workbenchMod,
+    casesData: casesData,
+    statusData: statusData,
+    preloadedDb: preloadedDb,
+  };
+})();
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>RTL Causal Graph: Verilog debugger in Relate WASM</title>
 <meta name="description" content="DV regression triage and RTL causal debugging in browser Relate WASM, with reproducible DV-to-RTL evidence handoffs.">
@@ -16,20 +156,6 @@
 <!-- <link rel="canonical" href="https://rtl-causal-graph.local/"> -->
 <meta name="site-kind" content="software">
 <meta name="page-type" content="software">
-<style>
-@font-face { font-family: 'Geist'; src: url('fonts/geist-sans-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
-@font-face { font-family: 'Geist'; src: url('fonts/geist-sans-latin-500-normal.woff2') format('woff2'); font-weight: 500; font-display: swap; }
-@font-face { font-family: 'Geist'; src: url('fonts/geist-sans-latin-600-normal.woff2') format('woff2'); font-weight: 600; font-display: swap; }
-@font-face { font-family: 'Geist Mono'; src: url('fonts/geist-mono-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
-@font-face { font-family: 'Geist Mono'; src: url('fonts/geist-mono-latin-500-normal.woff2') format('woff2'); font-weight: 500; font-display: swap; }
-@font-face { font-family: 'Geist Mono'; src: url('fonts/geist-mono-latin-600-normal.woff2') format('woff2'); font-weight: 600; font-display: swap; }
-</style>
-<link rel="stylesheet" href="assets/system.css" data-landing-css>
-<link rel="stylesheet" href="assets/ui/cards.css" data-landing-css>
-<link rel="stylesheet" href="assets/motion/motion.css" data-landing-css>
-<link rel="stylesheet" href="assets/backgrounds/backgrounds.css" data-landing-css>
-<link rel="stylesheet" href="assets/layout/layout.css" data-landing-css>
-<link rel="stylesheet" href="assets/icons/icon.css" data-landing-css>
 <style data-landing-css>
 :root {
   --p-bg: #ffffff; --p-surface: #f4f7fb; --p-ink: #0a2540; --p-muted: #425466;
@@ -45,17 +171,6 @@
   --ly-scale: 0.98;
 }
 </style>
-<link rel="stylesheet" href="assets/ui/base.css" data-landing-css>
-<link rel="stylesheet" href="assets/ui/window/fragment.css" data-landing-css>
-<link rel="stylesheet" href="assets/ui/diff-review/fragment.css" data-landing-css>
-<link rel="stylesheet" href="assets/ui/terminal-run/fragment.css" data-landing-css>
-<link rel="stylesheet" href="assets/diagrams/diagram.css" data-landing-css>
-<script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
-<script src="assets/backgrounds/backgrounds.js"></script>
-<script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
-<link rel="modulepreload" href="assets/moments/moments.js">
-<link rel="modulepreload" href="assets/moments/lib.js">
-<link rel="modulepreload" href="assets/moments/pinned-chapters/moment.js">
 <style data-landing-css>
   /* Nav-cards panel height */
   .menu-card .panel { --p-h: 196px; }
@@ -225,17 +340,6 @@
   @media (max-width: 639px) {
     .close__word { font-size: clamp(32px, 9.6vw, 44px); line-height: 1.08; }
   }
-</style>
-<style id="surface-switch-rules">
-  /* Permanent surface-switch rules — NEVER tagged data-landing-css */
-  #root { display: none; }
-  html[data-surface="workspace"] .nav,
-  html[data-surface="workspace"] #top,
-  html[data-surface="workspace"] .closing,
-  html[data-surface="workspace"] .actionbar,
-  html[data-surface="workspace"] .nav__sheet,
-  html[data-surface="workspace"] [data-landing-only] { display: none !important; }
-  html[data-surface="workspace"] #root { display: block; height: 100%; }
 </style>
 </head>
 <body>
@@ -626,9 +730,5 @@
 </footer>
 
 <script type="module" src="assets/launch-workbench.js"></script>
-<script type="module" src="assets/system.js"></script>
-<script type="module" src="assets/motion/motion.js"></script>
-<script type="module" src="assets/layout/layout.js"></script>
-<script type="module" src="assets/diagrams/mount.js"></script>
 </body>
 </html>

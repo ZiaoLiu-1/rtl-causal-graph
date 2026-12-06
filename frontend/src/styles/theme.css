@@ -1,9 +1,5 @@
-@font-face { font-family: 'Geist'; src: url('../fonts/geist-sans-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
-@font-face { font-family: 'Geist'; src: url('../fonts/geist-sans-latin-500-normal.woff2') format('woff2'); font-weight: 500; font-display: swap; }
-@font-face { font-family: 'Geist'; src: url('../fonts/geist-sans-latin-600-normal.woff2') format('woff2'); font-weight: 600; font-display: swap; }
-@font-face { font-family: 'Geist Mono'; src: url('../fonts/geist-mono-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
-@font-face { font-family: 'Geist Mono'; src: url('../fonts/geist-mono-latin-500-normal.woff2') format('woff2'); font-weight: 500; font-display: swap; }
-@font-face { font-family: 'Geist Mono'; src: url('../fonts/geist-mono-latin-600-normal.woff2') format('woff2'); font-weight: 600; font-display: swap; }
+/* Geist and Geist Mono web fonts are loaded lazily after interactive via loadGeistFontsDeferred()
+   so initial workbench paint never contends on WOFF2 decoding or CoreText font locks (E1.4). */
 
 /* =========================================================================
    STRIPE × MERCOR DAYLIGHT (DEFAULT) — Airy Porcelain, Deep Slate-Navy Ink & Whisper Elevation

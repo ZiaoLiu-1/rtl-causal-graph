@@ -5,20 +5,50 @@ export const resolveAsset = rel => new URL(rel, document.baseURI).href;
 
 let modulesPromise = null;
 let wasmInitPromise = null;
+let geistFontsLoaded = false;
+
+export function loadGeistFontsDeferred() {
+  if (geistFontsLoaded || typeof window === 'undefined' || typeof FontFace === 'undefined' || !document.fonts) return;
+  geistFontsLoaded = true;
+  const loadNow = () => {
+    const specs = [
+      ['Geist', 'fonts/geist-sans-latin-400-normal.woff2', '400'],
+      ['Geist', 'fonts/geist-sans-latin-500-normal.woff2', '500'],
+      ['Geist', 'fonts/geist-sans-latin-600-normal.woff2', '600'],
+      ['Geist Mono', 'fonts/geist-mono-latin-400-normal.woff2', '400'],
+      ['Geist Mono', 'fonts/geist-mono-latin-500-normal.woff2', '500'],
+      ['Geist Mono', 'fonts/geist-mono-latin-600-normal.woff2', '600'],
+    ];
+    for (const [family, rel, weight] of specs) {
+      try {
+        const face = new FontFace(family, `url(${resolveAsset(rel)}) format("woff2")`, { weight, display: 'swap' });
+        face.load().then(loaded => {
+          try { document.fonts.add(loaded); } catch {}
+        }).catch(() => {});
+      } catch {}
+    }
+  };
+  if (typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(loadNow, { timeout: 1500 });
+  } else {
+    setTimeout(loadNow, 300);
+  }
+}
 
 export async function loadRuntimeModules() {
   if (!modulesPromise) {
     modulesPromise = (async () => {
+      const pre = typeof window !== 'undefined' ? window.__rtlBoot : null;
       const [relateMod, graphMod, diagramMod, coneMod, explorerMod] = await Promise.all([
-        import(/* @vite-ignore */ resolveAsset('vendor/relate/relate.js')),
-        import(/* @vite-ignore */ resolveAsset('js/graph.js')),
-        import(/* @vite-ignore */ resolveAsset('js/diagram.js')),
-        import(/* @vite-ignore */ resolveAsset('js/cone.js')),
-        import(/* @vite-ignore */ resolveAsset('js/explorer.js')),
+        pre?.relateMod || import(/* @vite-ignore */ resolveAsset('vendor/relate/relate.js')),
+        pre?.graphMod || import(/* @vite-ignore */ resolveAsset('js/graph.js')),
+        pre?.diagramMod || import(/* @vite-ignore */ resolveAsset('js/diagram.js')),
+        pre?.coneMod || import(/* @vite-ignore */ resolveAsset('js/cone.js')),
+        pre?.explorerMod || import(/* @vite-ignore */ resolveAsset('js/explorer.js')),
       ]);
       if (!wasmInitPromise) {
-        wasmInitPromise = relateMod.default({
-          module_or_path: resolveAsset('vendor/relate/relate_bg.wasm'),
+        wasmInitPromise = pre?.wasmReady || relateMod.default({
+          module_or_path: pre?.wasmResp || resolveAsset('vendor/relate/relate_bg.wasm'),
         });
       }
       await wasmInitPromise;

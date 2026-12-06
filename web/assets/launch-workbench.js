@@ -35,6 +35,9 @@ function setLandingSheetsDisabled(disabled) {
 
 function ensureWorkbenchStyle() {
   if (!wbStyleEl) {
+    wbStyleEl = document.querySelector('link[data-workbench-css="1"]');
+  }
+  if (!wbStyleEl) {
     wbStyleEl = document.createElement('link');
     wbStyleEl.rel = 'stylesheet';
     wbStyleEl.href = new URL('./app-bundle/workbench.css', document.baseURI).href;
@@ -64,6 +67,7 @@ function hasWorkspaceDeepLink(params) {
 }
 
 function returnToLanding({ push = true } = {}) {
+  if (typeof window.__rtlEnsureLandingAssets === 'function') window.__rtlEnsureLandingAssets();
   document.documentElement.dataset.surface = 'landing';
   if (savedTheme !== null) {
     const tc = document.querySelector('meta[name="theme-color"]');
@@ -110,8 +114,19 @@ async function openWorkbench(target = 'overview', { push = true } = {}) {
   window.scrollTo({ top: 0, behavior: 'instant' });
 
   if (!wbModule) {
-    const entryUrl = new URL('./app-bundle/workbench.js', document.baseURI).href;
-    wbModule = await import(entryUrl);
+    const pre = window.__rtlBoot;
+    if (pre?.workbenchMod) {
+      wbModule = await pre.workbenchMod;
+    } else {
+      const entryUrl = new URL('./app-bundle/workbench.js', document.baseURI).href;
+      wbModule = await import(entryUrl);
+    }
+  }
+
+  // E1.4: When prebuilding default m01 in <head>, wait for preloadedDb BEFORE mounting text into DOM
+  // so Relate WASM + m01 graph finish while zero text layout has triggered font subsystem locks.
+  if (!mounted && window.__rtlBoot?.preloadedDb) {
+    try { await window.__rtlBoot.preloadedDb; } catch {}
   }
 
   if (!mounted) {

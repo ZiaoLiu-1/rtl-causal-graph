@@ -248,18 +248,33 @@ def _get_graph(case_id):
     return g
 
 
+def _all_case_stores():
+    if _custom_overlay:
+        return {_custom_overlay['id']: _custom_overlay['store']}
+    out = {}
+    for c in json.loads((ROOT / 'web' / 'cases.json').read_text()):
+        if c.get('id') and c.get('store'):
+            out[c['id']] = (ROOT / c['store']).resolve()
+    return out
+
+
 def _persist_probe_on_worker(case_id, res):
     """Persist simulated probe delta into copy-on-write workspace store. Must be called on _worker thread."""
     base = case_store(case_id)
     if base is None or not base.exists() or not res.get('delta'):
         return None
+    _invalidate_graph_cache(case_id)
     persisted = workspace_store.append_probe_to_workspace(
         case_id,
         base,
         res['delta'],
         run_meta={
             'run_id': res.get('run_id'),
+            'run_digest': res.get('run_digest'),
+            'asm': res.get('asm') or '',
             'asm_sha256': res.get('asm_sha256'),
+            'description': res.get('description') or '',
+            'qualifiers': res.get('qualifiers'),
             'actor': 'agent' if res.get('_from_agent') else 'DV',
             'role': 'DV',
         },
@@ -278,7 +293,11 @@ def _run_agent(case_id, question, page, scripted):
 
     def _on_probe(res):
         res['_from_agent'] = True
-        return _persist_probe_on_worker(case_id, res)
+        persisted = _persist_probe_on_worker(case_id, res)
+        old_log = tools.g.log
+        tools.g = _get_graph(case_id)
+        tools.g.log = old_log
+        return persisted
 
     tools = Tools(g, case_id=case_id, on_probe_persisted=_on_probe)
     state = {k: page.get(k) for k in ('obs', 'failure', 'path_events', 'focus_event') if page.get(k) is not None}
@@ -547,11 +566,19 @@ def run_testcase_req(req):
         next_obs_n=int(req.get('next_obs_n') or 0),
         next_event_n=int(req.get('next_event_n') or 0),
     )
+    res['asm'] = str(req.get('asm') or '')
+    res['description'] = str(req.get('description') or '')
     # Persist probe into copy-on-write workspace store (never mutating stores/*.rl) when relate-db is installed.
     try:
         persisted = _worker.submit(_persist_probe_on_worker, case_id, res).result()
-        if isinstance(persisted, dict) and persisted.get('counts'):
-            res['workspace_counts'] = persisted['counts']
+        if isinstance(persisted, dict):
+            if persisted.get('delta'):
+                res['delta'] = persisted['delta']
+            if persisted.get('first_fail') is not None:
+                res['first_fail'] = persisted['first_fail']
+            if persisted.get('counts'):
+                res['workspace_counts'] = persisted['counts']
+            res['deduplicated'] = bool(persisted.get('deduplicated'))
     except Exception:
         pass
     return res
@@ -609,12 +636,18 @@ class Handler(SimpleHTTPRequestHandler):
                 'supported_runner_cases': supported,
                 'custom_store': str(_custom_overlay['store']) if _custom_overlay else None,
                 'selftest': _read_selftest_status(),
+                'workspace_cases': workspace_store.list_active_workspace_cases(_all_case_stores()),
             })
         if path_only == '/api/workflow/state':
             qs = parse_qs(query_str)
             case_id = (qs.get('case') or ['picorv32-m01'])[0]
+            include_probes = (qs.get('include_probes') or ['0'])[0] in ('1', 'true', 'yes')
             try:
-                res = _worker.submit(_workflow_call, workspace_store.get_workflow_state, case_id).result()
+                res = _worker.submit(
+                    _workflow_call,
+                    lambda cid, src: workspace_store.get_workflow_state(cid, src, include_probes=include_probes),
+                    case_id,
+                ).result()
                 return self.send_json(200, res)
             except ValueError as e:
                 return self.send_json(400, {'error': str(e)})

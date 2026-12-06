@@ -102,6 +102,166 @@ def workspace_store_path(case_id: str, source_store: Path) -> Path:
     return (WORKSPACE_DIR / f'{safe_id}-{tag}.rl').resolve()
 
 
+def list_active_workspace_cases(case_stores: dict[str, Path]) -> list[str]:
+    """Return sorted case IDs that currently have a copy-on-write workspace .rl file on disk (no DB open)."""
+    active = []
+    for cid, src in (case_stores or {}).items():
+        try:
+            if src and Path(src).is_file() and workspace_store_path(cid, Path(src)).is_file():
+                active.append(str(cid))
+        except Exception:
+            continue
+    return sorted(set(active))
+
+
+def _reconstruct_probe_delta_from_db(db, test_name: str, run_row: dict | None = None) -> dict:
+    """Reconstruct a canonical probe delta directly from workspace .rl nodes if delta_json wasn't stored."""
+    obs_q = _q(db, """
+        MATCH (o:Obs {test: $t})
+        RETURN o.n AS n, o.id AS id, o.test AS test, o.subcase AS subcase, o.out AS out,
+               o.diff_mask AS diff_mask, o.start_edge AS start_edge, o.end_edge AS end_edge,
+               o.rel_edge AS rel_edge, o.time_ns AS time_ns, o.expected AS expected,
+               o.actual AS actual, o.fail AS fail
+        ORDER BY o.n ASC
+    """, {'t': test_name})
+    obs_rows = [[
+        r['n'], r['id'], r['test'], r['subcase'], r['out'], r['diff_mask'],
+        r['start_edge'], r['end_edge'], r['rel_edge'], r['time_ns'],
+        r['expected'], r['actual'], r['fail'],
+    ] for r in obs_q]
+    obs_ns = [r[0] for r in obs_rows]
+    ev_q = _q(db, """
+        MATCH (e:Event) WHERE e.obs IN $obs_ns
+        RETURN e.n AS n, e.obs AS obs, e.kind AS kind, e.signal AS signal, e.edge AS edge,
+               e.time_ns AS time_ns, e.rel_edge AS rel_edge, e.value AS value,
+               e.pre_value AS pre_value, e.expected_value AS expected_value,
+               e.step AS step, e.bit_mask AS bit_mask, e.ref_value AS ref_value, e.delta AS delta
+        ORDER BY e.n ASC
+    """, {'obs_ns': obs_ns}) if obs_ns else []
+    ev_rows = [[
+        r['n'], r['obs'], r['kind'], r['signal'], r['edge'], r['time_ns'], r['rel_edge'],
+        r['value'], r['pre_value'], r['expected_value'], r['step'],
+        r['bit_mask'], r['ref_value'], r['delta'],
+    ] for r in ev_q]
+    ev_ns = [r[0] for r in ev_rows]
+    root_q = _q(db, """
+        MATCH (o:Obs {test: $t})-[:ROOT_EVENT]->(e:Event)
+        RETURN o.n AS a, e.n AS b ORDER BY a ASC, b ASC
+    """, {'t': test_name})
+    root_rows = [[r['a'], r['b']] for r in root_q]
+    caused_q = _q(db, """
+        MATCH (a:Event)-[c:CAUSED_BY]->(b:Event)
+        WHERE a.n IN $ev_ns AND b.n IN $ev_ns
+        RETURN a.n AS a, b.n AS b, c.hop AS hop, c.via_kind AS via_kind,
+               c.via_line AS via_line, c.is_primary AS is_primary, c.edge_uid AS edge_uid
+    """, {'ev_ns': ev_ns}) if ev_ns else []
+    caused_rows = [[r['a'], r['b'], r['hop'], r['via_kind'], r['via_line'], r['is_primary'], r['edge_uid']] for r in caused_q]
+    at_q = _q(db, """
+        MATCH (e:Event)-[:AT]->(l:Line) WHERE e.n IN $ev_ns
+        RETURN e.n AS a, l.no AS b ORDER BY a ASC, b ASC
+    """, {'ev_ns': ev_ns}) if ev_ns else []
+    at_rows = [[r['a'], r['b']] for r in at_q]
+    touch_q = _q(db, """
+        MATCH (o:Obs {test: $t})-[r:TOUCHES]->(l:Line)
+        RETURN o.n AS a, l.no AS b, r.first_edge AS first_edge, r.hop AS hop,
+               r.role AS role, r.sig AS sig, r.post_val AS post_val
+    """, {'t': test_name})
+    touch_rows = [[r['a'], r['b'], r['first_edge'], r['hop'], r['role'], r['sig'], r['post_val']] for r in touch_q]
+    meta_rows = _q(db, 'MATCH (m:CaseMeta) RETURN m.outputs AS outputs, m.watch AS watch LIMIT 1')
+    m = meta_rows[0] if meta_rows else {}
+    wave_cols = ['test', 'edge', 'rel_edge', 'time_ns']
+    for w in m.get('watch') or []:
+        if isinstance(w, str) and SAFE_IDENT_RE.match(w):
+            wave_cols.extend([f'pre_{w}', f'post_{w}'])
+    for o in m.get('outputs') or []:
+        if isinstance(o, str) and SAFE_IDENT_RE.match(o):
+            wave_cols.extend([o, f'exp_{o}'])
+    ret_expr = ', '.join(f'w.{c} AS {c}' for c in wave_cols)
+    wave_q = _q(db, f'MATCH (w:WaveSample {{test: $t}}) RETURN {ret_expr} ORDER BY w.edge ASC', {'t': test_name})
+    wave_rows = [[r.get(c) for c in wave_cols] for r in wave_q]
+    fail_cnt = sum(1 for r in obs_rows if r[12])
+    return {
+        'test': test_name,
+        'description': (run_row or {}).get('description') or '',
+        'run_id': (run_row or {}).get('id') or f'run-probe-{test_name}',
+        'asm_sha256': (run_row or {}).get('asm_sha256') or '',
+        'run_digest': (run_row or {}).get('run_digest') or '',
+        'fail_count': fail_cnt,
+        'pass_count': len(obs_rows) - fail_cnt,
+        'obs': obs_rows,
+        'events': ev_rows,
+        'root': root_rows,
+        'caused': caused_rows,
+        'at': at_rows,
+        'touch': touch_rows,
+        'wave': {'cols': wave_cols, 'rows': wave_rows},
+        'passing_line_increments': [],
+    }
+
+
+def _read_workspace_probes_from_db(db) -> list[dict]:
+    """Read all persisted probe Run records with their canonical deltas ordered by obs.n ASC."""
+    run_rows = _q(db, """
+        MATCH (run:Run {kind: 'probe'})
+        RETURN run.id AS id, run.test AS test, run.description AS description,
+               run.asm AS asm, run.asm_sha256 AS asm_sha256, run.run_digest AS run_digest,
+               run.qualifiers_json AS qualifiers_json, run.delta_json AS delta_json,
+               run.total_obs AS total_obs, run.fail_obs AS fail_obs,
+               run.pass_obs AS pass_obs, run.passed AS passed,
+               run.actor AS actor, run.role AS role, run.created_at AS created_at
+        ORDER BY run.created_at ASC, run.id ASC
+    """)
+    probes = []
+    seen_tests = set()
+    for r in run_rows:
+        tname = r.get('test')
+        if not tname or tname in seen_tests:
+            continue
+        seen_tests.add(tname)
+        delta_obj = None
+        if isinstance(r.get('delta_json'), str) and r['delta_json']:
+            try:
+                delta_obj = json.loads(r['delta_json'])
+            except Exception:
+                delta_obj = None
+        if not isinstance(delta_obj, dict) or not delta_obj.get('obs'):
+            delta_obj = _reconstruct_probe_delta_from_db(db, tname, r)
+        quals = None
+        if isinstance(r.get('qualifiers_json'), str) and r['qualifiers_json']:
+            try:
+                quals = json.loads(r['qualifiers_json'])
+            except Exception:
+                quals = None
+        obs_rows = delta_obj.get('obs') or []
+        min_obs_n = min((int(x[0]) for x in obs_rows), default=10**9)
+        first_fail = _pick_earliest_fail(obs_rows)
+        probes.append({
+            'run_id': r.get('id') or delta_obj.get('run_id') or f'run-probe-{tname}',
+            'test': tname,
+            'description': r.get('description') or delta_obj.get('description') or '',
+            'asm': r.get('asm') or '',
+            'asm_sha256': r.get('asm_sha256') or delta_obj.get('asm_sha256') or '',
+            'run_digest': r.get('run_digest') or delta_obj.get('run_digest') or '',
+            'qualifiers': quals if quals is not None else delta_obj.get('qualifiers'),
+            'actor': r.get('actor') or 'DV',
+            'role': r.get('role') or 'DV',
+            'created_at': r.get('created_at') or '',
+            'min_obs_n': min_obs_n,
+            'summary': {
+                'total_obs': int(r.get('total_obs') if r.get('total_obs') is not None else len(obs_rows)),
+                'fail_obs': int(r.get('fail_obs') if r.get('fail_obs') is not None else sum(1 for x in obs_rows if x[12])),
+                'pass_obs': int(r.get('pass_obs') if r.get('pass_obs') is not None else sum(1 for x in obs_rows if not x[12])),
+                'passed': bool(r.get('passed')) if r.get('passed') is not None else (first_fail is None),
+                'first_fail': first_fail,
+                'run_id': r.get('id') or delta_obj.get('run_id') or f'run-probe-{tname}',
+                'run_digest': r.get('run_digest') or delta_obj.get('run_digest') or '',
+            },
+            'delta': delta_obj,
+        })
+    probes.sort(key=lambda p: (p['min_obs_n'], p['created_at'], p['run_id']))
+    return probes
+
+
 def active_read_store(case_id: str, source_store: Path) -> Path:
     """Return workspace store if already created via copy-on-write, else immutable source store."""
     ws = workspace_store_path(case_id, source_store)
@@ -340,23 +500,27 @@ def append_probe_to_workspace(
 
         existing = _q(db, 'MATCH (o:Obs {test: $t}) RETURN count(o) AS c', {'t': delta['test']})[0]['c']
         if existing > 0:
-            # Already persisted in workspace (idempotent retry)
-            obs_existing = _q(db, """
-                MATCH (o:Obs {test: $t})
-                RETURN o.n AS n, o.id AS id, o.out AS out, o.start_edge AS edge,
-                       o.actual AS actual, o.expected AS expected, o.fail AS fail
-                ORDER BY o.start_edge ASC, o.n ASC
+            # Already persisted in workspace (idempotent retry): return the exact canonical persisted delta!
+            stored_runs = _q(db, """
+                MATCH (run:Run {kind: 'probe', test: $t})
+                RETURN run.id AS id, run.description AS description, run.asm_sha256 AS asm_sha256,
+                       run.run_digest AS run_digest, run.delta_json AS delta_json
+                ORDER BY run.created_at ASC LIMIT 1
             """, {'t': delta['test']})
-            first_f = next((
-                {'obs': int(r['n']), 'id': r['id'], 'out': r['out'], 'edge': int(r['edge']),
-                 'actual': r['actual'], 'expected': r['expected']}
-                for r in obs_existing if r['fail']
-            ), None)
+            canonical_delta = None
+            if stored_runs and isinstance(stored_runs[0].get('delta_json'), str) and stored_runs[0]['delta_json']:
+                try:
+                    canonical_delta = json.loads(stored_runs[0]['delta_json'])
+                except Exception:
+                    canonical_delta = None
+            if not isinstance(canonical_delta, dict) or not canonical_delta.get('obs'):
+                canonical_delta = _reconstruct_probe_delta_from_db(db, delta['test'], stored_runs[0] if stored_runs else None)
+            first_f = _pick_earliest_fail(canonical_delta.get('obs') or [])
             counts = _workspace_counts(db)
             return {
                 'deduplicated': True,
                 'workspace_path': str(ws_path),
-                'delta': delta,
+                'delta': canonical_delta,
                 'first_fail': first_f,
                 'counts': counts,
             }
@@ -466,10 +630,15 @@ def append_probe_to_workspace(
         rev = _ensure_revision_in_db(db, case_id, source_store)
         rm = run_meta or {}
         run_id = rm.get('run_id') or safe.get('run_id') or f"run-probe-{safe['test']}"
+        safe_delta_json = json.dumps(safe, ensure_ascii=False, separators=(',', ':'))
+        quals_obj = rm.get('qualifiers') if rm.get('qualifiers') is not None else safe.get('qualifiers')
+        quals_json = json.dumps(quals_obj, ensure_ascii=False, separators=(',', ':')) if quals_obj is not None else ''
         _q(db, """
             MATCH (rev:Revision {id: $rev_id})
             CREATE (run:Run {
                 id: $run_id, kind: 'probe', test: $test,
+                description: $description, asm: $asm, run_digest: $run_digest,
+                qualifiers_json: $qualifiers_json, delta_json: $delta_json,
                 total_obs: $tot, fail_obs: $f, pass_obs: $p, passed: $passed,
                 asm_sha256: $asm_sha, rtl_sha: $rtl_sha,
                 actor: $actor, role: $role, created_at: $created_at
@@ -478,6 +647,11 @@ def append_probe_to_workspace(
             'rev_id': rev['id'],
             'run_id': run_id,
             'test': safe['test'],
+            'description': rm.get('description') or safe.get('description') or '',
+            'asm': rm.get('asm') or '',
+            'run_digest': rm.get('run_digest') or safe.get('run_digest') or '',
+            'qualifiers_json': quals_json,
+            'delta_json': safe_delta_json,
             'tot': len(obs_rows),
             'f': fail_cnt,
             'p': pass_cnt,
@@ -514,11 +688,12 @@ def _workspace_counts(db) -> dict:
     }
 
 
-def get_workflow_state(case_id: str, source_store: Path) -> dict:
+def get_workflow_state(case_id: str, source_store: Path, include_probes: bool = False) -> dict:
     """Read workflow nodes & links from workspace store if present (zero copy-on-write on pure read)."""
     relate = _require_relate()
     ws = workspace_store_path(case_id, source_store)
-    read_path = ws if ws.is_file() else Path(source_store).resolve()
+    ws_exists = ws.is_file()
+    read_path = ws if ws_exists else Path(source_store).resolve()
     rev_default = dut_rtl_info(case_id, source_store)
     db = relate.connect(str(read_path), read_only=True)
     try:
@@ -585,9 +760,9 @@ def get_workflow_state(case_id: str, source_store: Path) -> dict:
             ORDER BY run.created_at ASC, run.id ASC
         """)
         ev_digest = compute_evidence_digest(db)
-        return {
+        out = {
             'case_id': case_id,
-            'workspace_exists': ws.is_file(),
+            'workspace_exists': ws_exists,
             'default_revision': rev_default,
             'evidence_digest': ev_digest,
             'counts': _workspace_counts(db),
@@ -598,6 +773,9 @@ def get_workflow_state(case_id: str, source_store: Path) -> dict:
             'fixes': fixes,
             'runs': runs,
         }
+        if include_probes:
+            out['probes'] = _read_workspace_probes_from_db(db) if ws_exists else []
+        return out
     finally:
         db.close()
 

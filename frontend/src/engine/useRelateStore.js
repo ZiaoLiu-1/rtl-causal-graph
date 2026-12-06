@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
-  classifyEventDelta, fmt, hexv, isValidFullSha256, loadRuntimeModules, normalizeAsm, plural, resolveAsset, sha256Hex, sha256HexSync, strip,
+  classifyEventDelta, fmt, hexv, isValidFullSha256, loadGeistFontsDeferred, loadRuntimeModules, normalizeAsm, plural, resolveAsset, sha256Hex, sha256HexSync, strip,
 } from './runtime.js';
 import { computeNamedQueryDigest, evidenceScopeKey } from './handoff.js';
 
@@ -156,9 +156,16 @@ export function useRelateStore() {
   const inFlightRunsRef = useRef(new Map());
   const exportSha256Ref = useRef('');
   const baseExportTextRef = useRef('');
+  const serverOnlineRef = useRef(false);
+  const workspaceCasesRef = useRef(new Set());
 
   const [ready, setReady] = useState(false);
-  const [loader, setLoader] = useState({ visible: true, title: 'Starting Relate…', steps: [], error: null });
+  const [loader, setLoader] = useState(() => ({
+    visible: !(typeof window !== 'undefined' && window.__rtlBoot?.preloadedDb),
+    title: 'Starting Relate…',
+    steps: [],
+    error: null,
+  }));
   const [cases, setCases] = useState([]);
   const [ci, setCi] = useState(-1);
   const [exportSha256, setExportSha256] = useState('');
@@ -774,11 +781,22 @@ export function useRelateStore() {
     };
   }, []);
 
-  const commitDeltaToLiveDb = useCallback((delta, runRecord, { testOpts = null, baseData = null } = {}) => {
+  const commitDeltaToLiveDb = useCallback((delta, runRecord, { testOpts = null, baseData = null, preserveCanonicalIds = false } = {}) => {
     const mods = modsRef.current;
     if (!dbRef.current || !mods) throw new Error('Relate WASM database is not ready');
+    const cleanTestName = delta?.test || runRecord?.name || '';
     if (runRecord?.runId && appliedRunIdsRef.current.has(runRecord.runId)) {
-      const existing = snapRef.current.generatedTests?.get(delta?.test || runRecord?.name);
+      const existing = snapRef.current.generatedTests?.get(cleanTestName);
+      return {
+        deduplicated: true,
+        data: baseData || snapRef.current.data,
+        delta: existing?.delta || delta,
+        summary: existing?.summary || runRecord?.summary || null,
+        rollbackHandle: null,
+      };
+    }
+    if (cleanTestName && snapRef.current.generatedTests?.has(cleanTestName)) {
+      const existing = snapRef.current.generatedTests.get(cleanTestName);
       return {
         deduplicated: true,
         data: baseData || snapRef.current.data,
@@ -793,7 +811,9 @@ export function useRelateStore() {
     const activeCaseId = snapRef.current.cases[snapRef.current.ci]?.id || '';
     const activeBaseSha = snapRef.current.exportSha256 || exportSha256Ref.current || '';
     const activeBaseKey = baseRunKey(activeCaseId, activeBaseSha);
-    const safeDelta = mods.reindexTestcaseDelta(delta, (snap?.maxObsN ?? -1) + 1, (snap?.maxEventN ?? -1) + 1);
+    const safeDelta = (preserveCanonicalIds && typeof mods.validateCanonicalDelta === 'function')
+      ? mods.validateCanonicalDelta(delta, snap?.maxObsN ?? -1, snap?.maxEventN ?? -1)
+      : mods.reindexTestcaseDelta(delta, (snap?.maxObsN ?? -1) + 1, (snap?.maxEventN ?? -1) + 1);
     const stagedLogs = [];
     // Atomic append with schema column whitelist + pre-validation + count checks + compensating rollback on any error.
     const appendOpts = {
@@ -908,7 +928,68 @@ export function useRelateStore() {
     refreshGraphFromDb(rollbackHandle.prevData);
   }, [getDbSnapshot, refreshGraphFromDb]);
 
-  const openCase = useCallback(async (index, { initialObs = null, initialObsId = null, caseList = null, expectedSha = null, preserveHandoff = false } = {}) => {
+  // M7.1: Rehydrate all previously persisted server workspace probes in canonical obs.n / event.n order.
+  const syncWorkspaceProbesFromServer = useCallback(async (caseId, { baseData = null, token = null } = {}) => {
+    const curCase = snapRef.current.cases[snapRef.current.ci];
+    if (!caseId || !serverOnlineRef.current || !dbRef.current || curCase?.custom || curCase?.embedded) {
+      return { syncedCount: 0, workingData: baseData || snapRef.current.data, refreshed: null };
+    }
+    let st;
+    try {
+      const r = await fetch(resolveAsset(`api/workflow/state?case=${encodeURIComponent(caseId)}&include_probes=1`), { cache: 'no-store' });
+      if (!r.ok) return { syncedCount: 0, workingData: baseData || snapRef.current.data, refreshed: null };
+      st = await r.json();
+    } catch {
+      return { syncedCount: 0, workingData: baseData || snapRef.current.data, refreshed: null };
+    }
+    if (token != null && token !== loadTokenRef.current) {
+      return { syncedCount: 0, workingData: baseData || snapRef.current.data, refreshed: null };
+    }
+    if (st?.workspace_exists) workspaceCasesRef.current.add(caseId);
+    const probes = Array.isArray(st?.probes) ? [...st.probes] : [];
+    probes.sort((a, b) => (Number(a.min_obs_n ?? 1e9) - Number(b.min_obs_n ?? 1e9)));
+
+    let workingData = baseData || snapRef.current.data;
+    let lastRefreshed = null;
+    let syncedCount = 0;
+    const activeBaseKey = baseRunKey(caseId, snapRef.current.exportSha256 || exportSha256Ref.current);
+
+    for (const p of probes) {
+      if (token != null && token !== loadTokenRef.current) break;
+      const delta = p?.delta;
+      const tname = p?.test || delta?.test;
+      const runId = p?.run_id || delta?.run_id || `run-probe-${tname}`;
+      if (!delta || !tname) continue;
+      if (appliedRunIdsRef.current.has(runId) || snapRef.current.generatedTests?.has(tname)) continue;
+      const rec = {
+        runId,
+        runDigest: p.run_digest || delta.run_digest || '',
+        asmSha256: p.asm_sha256 || delta.asm_sha256 || '',
+        name: tname,
+        desc: p.description || delta.description || 'Persisted workspace probe',
+        asm: p.asm || '',
+        qualifiers: p.qualifiers || delta.qualifiers || null,
+        summary: p.summary || null,
+        delta,
+      };
+      const committed = commitDeltaToLiveDb(delta, rec, { baseData: workingData, preserveCanonicalIds: true });
+      if (committed.data) workingData = committed.data;
+      if (committed.refreshed) lastRefreshed = committed.refreshed;
+      if (!committed.deduplicated) syncedCount += 1;
+      if (activeBaseKey && committed.entry) {
+        if (!savedRunsByBaseRef.current.has(activeBaseKey)) {
+          savedRunsByBaseRef.current.set(activeBaseKey, new Map());
+        }
+        savedRunsByBaseRef.current.get(activeBaseKey).set(runId, {
+          ...committed.entry,
+          res: buildRunResultFromRecord(committed.entry, { deduplicated: false }),
+        });
+      }
+    }
+    return { syncedCount, workingData, refreshed: lastRefreshed };
+  }, [commitDeltaToLiveDb]);
+
+  const openCase = useCallback(async (index, { initialObs = null, initialObsId = null, caseList = null, expectedSha = null, preserveHandoff = false, preloaded = null, checkWorkspace = true } = {}) => {
     const list = caseList || snapRef.current.cases;
     const c = list[index];
     if (!c || !modsRef.current) return null;
@@ -959,13 +1040,48 @@ export function useRelateStore() {
 
     let db = null;
     try {
-      const { raw, rawText, exportSha256: digest } = await fetchCaseDataWithDigest(c);
-      if (token !== loadTokenRef.current) return null;
-      baseExportTextRef.current = rawText;
-      setExportSha256(digest);
-      exportSha256Ref.current = digest;
-      if (!c.custom && !c.embedded && isValidFullSha256(digest)) {
-        hostedCaseShaCacheRef.current.set(c.id, digest.toLowerCase());
+      const usePreloaded = Boolean(
+        preloaded
+        && preloaded.caseId === c.id
+        && preloaded.db
+        && !c.custom
+        && !c.embedded
+        && expectedSha == null
+      );
+      let raw;
+      let rawText;
+      let digest;
+      let cnt;
+      let buildLog;
+      let totalBuildMs;
+
+      if (usePreloaded) {
+        raw = preloaded.raw;
+        rawText = preloaded.rawText;
+        digest = preloaded.exportSha256;
+        db = preloaded.db;
+        preloaded.db = null;
+        cnt = preloaded.counts;
+        buildLog = preloaded.buildLog;
+        totalBuildMs = preloaded.buildMs;
+        baseExportTextRef.current = rawText;
+        setExportSha256(digest);
+        exportSha256Ref.current = digest;
+        if (isValidFullSha256(digest)) {
+          hostedCaseShaCacheRef.current.set(c.id, digest.toLowerCase());
+        }
+      } else {
+        const fetched = await fetchCaseDataWithDigest(c);
+        if (token !== loadTokenRef.current) return null;
+        raw = fetched.raw;
+        rawText = fetched.rawText;
+        digest = fetched.exportSha256;
+        baseExportTextRef.current = rawText;
+        setExportSha256(digest);
+        exportSha256Ref.current = digest;
+        if (!c.custom && !c.embedded && isValidFullSha256(digest)) {
+          hostedCaseShaCacheRef.current.set(c.id, digest.toLowerCase());
+        }
       }
 
       // Strict full 64-hex SHA-256 equality check when opening a fingerprinted handoff link: NEVER prefix-match or silently fall back!
@@ -986,20 +1102,24 @@ export function useRelateStore() {
         });
       }
 
-      pushStep(raw.lines.rows.length, 'source lines read');
-      db = new mods.RelateDb();
-      const cnt = { nodes: 1, rels: 0 };
-      const count = (n, label) => {
-        pushStep(n, label);
-        if (label.endsWith('nodes')) cnt.nodes += n;
-        else cnt.rels += n;
-      };
-      const buildLog = [];
-      const logB = (name, cypher, ms, rows) => buildLog.push({ name, cypher, ms, rows });
-      const coreMs = await mods.loadCore(db, raw, count, logB);
-      if (token !== loadTokenRef.current) return null;
-      const restMs = await mods.loadRest(db, raw, count, logB);
-      if (token !== loadTokenRef.current) return null;
+      if (!usePreloaded) {
+        pushStep(raw.lines.rows.length, 'source lines read');
+        db = new mods.RelateDb();
+        cnt = { nodes: 1, rels: 0 };
+        const count = (n, label) => {
+          pushStep(n, label);
+          if (label.endsWith('nodes')) cnt.nodes += n;
+          else cnt.rels += n;
+        };
+        buildLog = [];
+        const logB = (name, cypher, ms, rows) => buildLog.push({ name, cypher, ms, rows });
+        const fastNoYield = (raw.obs?.rows?.length || 0) <= 1500;
+        const coreMs = await mods.loadCore(db, raw, count, logB, { noYield: fastNoYield });
+        if (token !== loadTokenRef.current) return null;
+        const restMs = await mods.loadRest(db, raw, count, logB, { noYield: fastNoYield });
+        if (token !== loadTokenRef.current) return null;
+        totalBuildMs = coreMs + restMs;
+      }
 
       dbRef.current = db;
       db = null; // owned by dbRef now
@@ -1007,13 +1127,25 @@ export function useRelateStore() {
       qlogRef.current = [];
       runRef.current = mods.makeRunner(dbRef.current, logQuery);
       setCounts(cnt);
-      setBuildMs(coreMs + restMs);
+      setBuildMs(totalBuildMs);
       if (caseList) snapRef.current.cases = list;
       snapRef.current.ci = index;
       snapRef.current.exportSha256 = digest;
 
       let workingData = raw;
       let { failRows, fByN, fById } = refreshGraphFromDb(workingData);
+
+      // M7.1: Rehydrate server workspace probes (preserving canonical obs.n / event.n) BEFORE local replay or selection!
+      if (!c.custom && !c.embedded && serverOnlineRef.current && (checkWorkspace || workspaceCasesRef.current.has(c.id))) {
+        const wsSync = await syncWorkspaceProbesFromServer(c.id, { baseData: workingData, token });
+        if (token !== loadTokenRef.current) return null;
+        if (wsSync.workingData) workingData = wsSync.workingData;
+        if (wsSync.refreshed) {
+          failRows = wsSync.refreshed.failRows;
+          fByN = wsSync.refreshed.fByN;
+          fById = wsSync.refreshed.fById;
+        }
+      }
 
       // Replay any saved/deferred custom probe runs belonging strictly to this (caseId, fullBaseSha256)
       const curBaseKey = baseRunKey(c.id, digest);
@@ -1104,6 +1236,7 @@ export function useRelateStore() {
       snapRef.current.ready = true;
       setReady(true);
       setLoader({ visible: false, title: '', steps: [], error: null });
+      loadGeistFontsDeferred();
       return { exportSha256: digest, failRows, fByN, fById };
     } catch (err) {
       if (token !== loadTokenRef.current) return null;
@@ -1117,29 +1250,43 @@ export function useRelateStore() {
     } finally {
       if (db) db.free();
     }
-  }, [commitDeltaToLiveDb, computeInputTrace, logQuery, refreshGraphFromDb, selectObs]);
+  }, [commitDeltaToLiveDb, computeInputTrace, logQuery, refreshGraphFromDb, selectObs, syncWorkspaceProbesFromServer]);
 
-  // Boot WASM + manifest in parallel for fast cold start (E1.4)
+  // Boot WASM + manifest in parallel (consuming window.__rtlBoot preloaded promises/DB when available for E1.4)
   const boot = useCallback(async () => {
-    setLoader({ visible: true, title: 'Starting Relate WASM…', steps: [], error: null });
+    const pre = typeof window !== 'undefined' ? window.__rtlBoot : null;
+    if (!pre?.preloadedDb) {
+      setLoader({ visible: true, title: 'Starting Relate WASM…', steps: [], error: null });
+    }
     try {
-      const [mods, res] = await Promise.all([
+      const [mods, casesBundle] = await Promise.all([
         loadRuntimeModules(),
-        fetch(resolveAsset('cases.json'), { cache: 'no-store' }),
+        pre?.casesData
+          ? pre.casesData
+          : fetch(resolveAsset('cases.json'), { cache: 'no-store' }).then(async r => {
+              if (!r.ok) throw new Error(`Case manifest unavailable (${r.status})`);
+              return {
+                list: await r.json(),
+                noStore: /(?:^|,)\s*no-store\s*(?:,|$)/i.test(r.headers.get('Cache-Control') || ''),
+              };
+            }),
       ]);
       modsRef.current = mods;
-      if (!res.ok) throw new Error(`Case manifest unavailable (${res.status})`);
-      const list = await res.json();
+      const list = casesBundle?.list;
       if (!Array.isArray(list) || !list.length) throw new Error('Case manifest is empty');
       setCases(list);
       snapRef.current.cases = list;
 
-      const probeAgent = /(?:^|,)\s*no-store\s*(?:,|$)/i.test(res.headers.get('Cache-Control') || '');
-      if (probeAgent) {
+      let wsCases = new Set();
+      if (casesBundle?.noStore) {
         try {
-          const st = await fetch(resolveAsset('api/status'), { cache: 'no-store' });
-          if (st.ok) {
-            const info = await st.json();
+          const info = pre?.statusData
+            ? await pre.statusData
+            : await fetch(resolveAsset('api/status'), { cache: 'no-store' }).then(r => (r.ok ? r.json() : null));
+          if (info) {
+            serverOnlineRef.current = true;
+            wsCases = new Set(Array.isArray(info.workspace_cases) ? info.workspace_cases : []);
+            workspaceCasesRef.current = wsCases;
             setAgent({
               on: !!info.agent,
               busy: false,
@@ -1160,7 +1307,6 @@ export function useRelateStore() {
       const wantCase = params.get('case');
       const wantObs = params.get('obs');
       const wantObsId = params.get('obsId');
-      const wantSha = params.get('sha');
       let idx = 0;
       if (wantCase) {
         const found = list.findIndex(x => x.id === wantCase);
@@ -1176,11 +1322,21 @@ export function useRelateStore() {
         }
         idx = found;
       }
+      const targetCase = list[idx];
+      let preloaded = null;
+      if (pre?.preloadedDb && targetCase && !targetCase.custom && !params.has('sha')) {
+        try {
+          const built = await pre.preloadedDb;
+          if (built && built.caseId === targetCase.id) preloaded = built;
+        } catch {}
+      }
       await openCase(idx, {
         initialObs: wantObs != null && wantObs !== '' ? Number(wantObs) : null,
         initialObsId: wantObsId || null,
         expectedSha: params.has('sha') ? params.get('sha') : null,
         caseList: list,
+        preloaded,
+        checkWorkspace: wsCases.has(targetCase?.id),
       });
     } catch (err) {
       setLoader({
@@ -1192,7 +1348,7 @@ export function useRelateStore() {
     }
   }, [openCase]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     boot();
     return () => {
       loadTokenRef.current++;
@@ -1358,7 +1514,28 @@ export function useRelateStore() {
           const asmSha = r.asm_sha256 || delta.asm_sha256 || (asmText ? sha256HexSync(normalizeAsm(asmText)) : '');
           const runId = r.run_id || delta.run_id || `probe-${cleanName}`;
           const runDigest = r.run_digest || delta.run_digest || '';
+          const curCase = snapRef.current.cases[snapRef.current.ci];
+          if (curCase?.id && r.workspace_counts) workspaceCasesRef.current.add(curCase.id);
+
+          // If another tab persisted earlier probes into workspace/<case>.rl before this probe, sync them in canonical order first!
+          const firstDeltaObsN = Array.isArray(delta.obs) && delta.obs.length ? Number(delta.obs[0][0]) : null;
+          const localMaxObsN = getDbSnapshot()?.maxObsN ?? -1;
+          const missingPriorProbes = Boolean(
+            serverOnlineRef.current
+            && curCase?.id
+            && !curCase.custom
+            && !curCase.embedded
+            && (
+              (firstDeltaObsN != null && firstDeltaObsN > localMaxObsN + 1)
+              || (r.workspace_counts?.total_tests != null && Number(r.workspace_counts.total_tests) > (snapRef.current.testSummary?.length || 0) + 1)
+            )
+          );
+          if (missingPriorProbes) {
+            await syncWorkspaceProbesFromServer(curCase.id);
+          }
+
           if (!appliedRunIdsRef.current.has(runId) && !snapRef.current.generatedTests?.has(cleanName)) {
+            const canPreserve = Boolean(r.workspace_counts && firstDeltaObsN != null && firstDeltaObsN > (getDbSnapshot()?.maxObsN ?? -1));
             const committed = commitDeltaToLiveDb(delta, {
               runId,
               runDigest,
@@ -1378,8 +1555,7 @@ export function useRelateStore() {
                 run_digest: runDigest,
               },
               delta,
-            });
-            const curCase = snapRef.current.cases[snapRef.current.ci];
+            }, { preserveCanonicalIds: canPreserve });
             const curKey = baseRunKey(curCase?.id, snapRef.current.exportSha256 || exportSha256Ref.current);
             if (curKey && committed.entry) {
               if (!savedRunsByBaseRef.current.has(curKey)) savedRunsByBaseRef.current.set(curKey, new Map());
@@ -1394,6 +1570,16 @@ export function useRelateStore() {
           if (a.obs_id) targetN = snapRef.current.failById.get(a.obs_id)?.n ?? null;
           if (targetN == null && a.obs != null && snapRef.current.failByN.has(Number(a.obs))) {
             targetN = Number(a.obs);
+          }
+          if (targetN == null && serverOnlineRef.current) {
+            const curCase = snapRef.current.cases[snapRef.current.ci];
+            if (curCase?.id && !curCase.custom && !curCase.embedded) {
+              await syncWorkspaceProbesFromServer(curCase.id);
+              if (a.obs_id) targetN = snapRef.current.failById.get(a.obs_id)?.n ?? null;
+              if (targetN == null && a.obs != null && snapRef.current.failByN.has(Number(a.obs))) {
+                targetN = Number(a.obs);
+              }
+            }
           }
           if (targetN != null) selectObs(targetN);
         } else if (a.type === 'path' && a.events?.length) {
@@ -1420,7 +1606,7 @@ export function useRelateStore() {
     } finally {
       setAgent(a => ({ ...a, busy: false }));
     }
-  }, [commitDeltaToLiveDb, logQuery, runLocalGuidedQuestion, selectObs, showEventPath]);
+  }, [commitDeltaToLiveDb, getDbSnapshot, logQuery, runLocalGuidedQuestion, selectObs, showEventPath, syncWorkspaceProbesFromServer]);
 
   const runCustomQuery = useCallback((cypher) => {
     const q = String(cypher || '').trim();
@@ -1602,8 +1788,16 @@ export function useRelateStore() {
         return { ...normalizedRes, deferredToCase: reqCaseId };
       }
 
+      if (res.workspace_counts) workspaceCasesRef.current.add(reqCaseId);
+      const firstDeltaObsN = Array.isArray(runRecord.delta?.obs) && runRecord.delta.obs.length ? Number(runRecord.delta.obs[0][0]) : null;
+      const curMaxObsN = getDbSnapshot()?.maxObsN ?? -1;
+      if (!_testOpts && serverOnlineRef.current && firstDeltaObsN != null && firstDeltaObsN > curMaxObsN + 1) {
+        await syncWorkspaceProbesFromServer(reqCaseId);
+      }
+
       // Atomic append on active intended case: if this throws (e.g. injected failure), DB rolls back & savedRuns is NOT populated.
-      const committed = commitDeltaToLiveDb(runRecord.delta, runRecord, { testOpts: _testOpts });
+      const canPreserve = Boolean(!_testOpts && res.workspace_counts && firstDeltaObsN != null && firstDeltaObsN > (getDbSnapshot()?.maxObsN ?? -1));
+      const committed = commitDeltaToLiveDb(runRecord.delta, runRecord, { testOpts: _testOpts, preserveCanonicalIds: canPreserve });
       const finalEntry = committed.entry || {
         ...runRecord,
         summary: committed.summary || normalizedSummary,
@@ -1631,7 +1825,7 @@ export function useRelateStore() {
     } finally {
       inFlightRunsRef.current.delete(dedupKey);
     }
-  }, [commitDeltaToLiveDb, getDbSnapshot]);
+  }, [commitDeltaToLiveDb, getDbSnapshot, syncWorkspaceProbesFromServer]);
 
   const importProbeDelta = useCallback((runRecord) => {
     const s = snapRef.current;

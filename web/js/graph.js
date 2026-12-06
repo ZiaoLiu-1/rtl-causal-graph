@@ -168,7 +168,8 @@ function timedExec(db) {
 // every failure and what each failure read); loadRest adds the wave samples and the passing observations'
 // reads, which only the suspect ranking and the wave rows need. Both yield between batches so the page
 // can repaint a progress line.
-export async function loadCore(db, data, onStep = () => {}, log = () => {}) {
+export async function loadCore(db, data, onStep = () => {}, log = () => {}, opts = {}) {
+  const noYield = Boolean(opts?.noYield);
   const exec = timedExec(db);
   const t0 = performance.now();
   let m = exec.mark();
@@ -192,7 +193,7 @@ export async function loadCore(db, data, onStep = () => {}, log = () => {}) {
   for (const [label, table, names] of nodes) {
     const q = `UNWIND $rows AS r CREATE (:${label} ${propMap(names)})`;
     m = exec.mark();
-    for (const rows of batches(table.rows)) { exec(q, { rows }); await tick(); }
+    for (const rows of batches(table.rows)) { exec(q, { rows }); if (!noYield) await tick(); }
     log(`Create ${label} nodes`, q, exec.mark() - m, table.rows.length);
     onStep(table.rows.length, `${label} nodes`);
   }
@@ -210,27 +211,72 @@ export async function loadCore(db, data, onStep = () => {}, log = () => {}) {
   const causedProps = (data.caused.cols && data.caused.cols.length >= 7)
     ? ['hop', 'via_kind', 'via_line', 'is_primary', 'edge_uid']
     : ['hop', 'via_kind', 'via_line'];
-  await relate(exec, log, 'CAUSED_BY', data.caused.rows, EVENTS, EVENTS_B, 'A[r[0]]', 'B[r[1]]', causedProps, onStep);
-  await relate(exec, log, 'AT', data.at.rows, EVENTS, LINES_B, 'A[r[0]]', 'B[r[1] - 1]', [], onStep);
+  await relate(exec, log, 'CAUSED_BY', data.caused.rows, EVENTS, EVENTS_B, 'A[r[0]]', 'B[r[1]]', causedProps, onStep, null, noYield);
+  await relate(exec, log, 'AT', data.at.rows, EVENTS, LINES_B, 'A[r[0]]', 'B[r[1] - 1]', [], onStep, null, noYield);
   await relate(exec, log, 'TOUCHES', data.touch.rows.slice(0, data.touch_fail_rows), OBS, LINES_B, 'A[r[0]]', 'B[r[1] - 1]',
-               TOUCH_PROPS, onStep, 'TOUCHES from failing observations');
+               TOUCH_PROPS, onStep, 'TOUCHES from failing observations', noYield);
   return performance.now() - t0;
 }
 
-export async function loadRest(db, data, onStep = () => {}, log = () => {}) {
+export async function loadRest(db, data, onStep = () => {}, log = () => {}, opts = {}) {
+  const noYield = Boolean(opts?.noYield);
   const exec = timedExec(db);
   const t0 = performance.now();
   const waveCols = validateIdentifierList(data?.wave?.cols, { context: 'wave.cols' });
   const q = `UNWIND $rows AS r CREATE (:WaveSample ${propMap(waveCols, { context: 'wave.cols' })})`;
   let m = exec.mark();
-  for (const rows of batches(data.wave.rows)) { exec(q, { rows }); await tick(); }
+  for (const rows of batches(data.wave.rows)) { exec(q, { rows }); if (!noYield) await tick(); }
   exec('CREATE INDEX wave_test FOR (w:WaveSample) ON (w.test)');
   log('Create WaveSample nodes', q + ';\nCREATE INDEX wave_test FOR (w:WaveSample) ON (w.test)', exec.mark() - m, data.wave.rows.length);
   onStep(data.wave.rows.length, 'WaveSample nodes');
   const passing = data.touch.rows.slice(data.touch_fail_rows);   // older exports keep passing reads as edges
   if (passing.length) await relate(exec, log, 'TOUCHES', passing, OBS, LINES_B, 'A[r[0]]', 'B[r[1] - 1]',
-                                   TOUCH_PROPS, onStep, 'TOUCHES from passing observations');
+                                   TOUCH_PROPS, onStep, 'TOUCHES from passing observations', noYield);
   return performance.now() - t0;
+}
+
+// Validate a server-persisted probe delta while preserving its exact canonical Obs.n and Event.n IDs (M7.1).
+export function validateCanonicalDelta(delta, maxObsN, maxEventN) {
+  if (!delta || typeof delta !== 'object') throw new Error('Invalid testcase delta');
+  const obsRows = Array.isArray(delta.obs) ? delta.obs : [];
+  const evRows = Array.isArray(delta.events) ? delta.events : [];
+  const obsSet = new Set();
+  const evSet = new Set();
+  for (const r of obsRows) {
+    const id = Number(r[0]);
+    if (!Number.isInteger(id) || id <= Number(maxObsN) || obsSet.has(id)) {
+      throw new Error(`CANONICAL_ID_COLLISION: Obs.n=${r[0]} collides with existing maxObsN=${maxObsN}`);
+    }
+    obsSet.add(id);
+  }
+  for (const r of evRows) {
+    const id = Number(r[0]);
+    if (!Number.isInteger(id) || id <= Number(maxEventN) || evSet.has(id)) {
+      throw new Error(`CANONICAL_ID_COLLISION: Event.n=${r[0]} collides with existing maxEventN=${maxEventN}`);
+    }
+    evSet.add(id);
+  }
+  for (const r of delta.root || []) {
+    if (!obsSet.has(Number(r[0])) || !evSet.has(Number(r[1]))) {
+      throw new Error(`INVALID_DELTA_ENDPOINT: Unmapped ROOT_EVENT endpoint (${r[0]} -> ${r[1]}).`);
+    }
+  }
+  for (const r of delta.caused || []) {
+    if (!evSet.has(Number(r[0])) || !evSet.has(Number(r[1]))) {
+      throw new Error(`INVALID_DELTA_ENDPOINT: Unmapped CAUSED_BY endpoint (${r[0]} -> ${r[1]}).`);
+    }
+  }
+  for (const r of delta.at || []) {
+    if (!evSet.has(Number(r[0]))) {
+      throw new Error(`INVALID_DELTA_ENDPOINT: Unmapped AT event endpoint (${r[0]}).`);
+    }
+  }
+  for (const r of delta.touch || []) {
+    if (!obsSet.has(Number(r[0]))) {
+      throw new Error(`INVALID_DELTA_ENDPOINT: Unmapped TOUCHES obs endpoint (${r[0]}).`);
+    }
+  }
+  return delta;
 }
 
 // Re-index a testcase delta (live simulation or offline imported probe) so its Obs.n and Event.n start cleanly
@@ -619,11 +665,11 @@ const EVENTS_B = 'WITH A, A AS B';
 const LINES_B = 'MATCH (y:Line) WITH A, y ORDER BY y.no WITH A, collect(y) AS B';
 const TOUCH_PROPS = ['first_edge', 'hop', 'role', 'sig', 'post_val'];
 
-async function relate(exec, log, type, rows, listA, listB, ea, eb, names, onStep, label) {
+async function relate(exec, log, type, rows, listA, listB, ea, eb, names, onStep, label, noYield = false) {
   const props = names.length ? ' {' + names.map((n, i) => `${n}: r[${i + 2}]`).join(', ') + '}' : '';
   const q = `${listA}\n${listB}\nUNWIND $rows AS r WITH ${ea} AS a, ${eb} AS b, r\nCREATE (a)-[:${type}${props}]->(b)`;
   const m = exec.mark();
-  for (const part of batches(rows)) { exec(q, { rows: part }); await tick(); }
+  for (const part of batches(rows)) { exec(q, { rows: part }); if (!noYield) await tick(); }
   log(`Create ${label || `${type} relationships`}`, q, exec.mark() - m, rows.length);
   onStep(rows.length, label || `${type} relationships`);
 }
