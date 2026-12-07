@@ -45,7 +45,7 @@ run_selftest() {
   echo "[1/3] Verifying Relate WASM queries against bundled PicoRV32 graphs..."
   node tests/test_web_queries.mjs
   echo ""
-  echo "[2/3] Verifying blind MCP snapshot isolation & live Icarus+Yosys runner..."
+  echo "[2/3] Running Python unit tests (python3 -m unittest)..."
   python3 -m unittest discover -s tests -v
   echo ""
   if [ -f tests/witness_gate.py ]; then
@@ -53,7 +53,7 @@ run_selftest() {
     python3 tests/witness_gate.py quick
     echo ""
   else
-    echo "[3/3] Verifying blind MCP store integrity..."
+    echo "[3/3] Checking the MCP snapshot of stores/picorv32-m06.rl..."
     python3 pipeline/mcp_blind.py stores/picorv32-m06.rl --check-only
     echo ""
   fi

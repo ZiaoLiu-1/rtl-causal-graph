@@ -404,41 +404,41 @@
           <a class="btn btn--primary" href="?app=1" data-launch="role">Open Workbench<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
           <a class="btn btn--secondary" href="?app=1&view=rtl" data-launch="rtl">Browse RTL</a>
         </div>
-        <p class="hero__proof">Blind-safe on load: 3 PicoRV32 suites shipped, zero reference diffs or receipts fetched until opt-in.</p>
+        <p class="hero__proof">3 PicoRV32 cases shipped. Reference diffs and counterfactual receipts load only when you open them.</p>
       </div>
-      <div class="hero__art span-6 start-7" data-fx="gradient-mesh" data-fx-seed="42" data-fx-params='{"drift":0}' role="img" aria-label="Neutral RTL Causal Graph triage preview showing horizontal Triage, Debug, and Graph navigation with failing testbench checks and a DV-to-RTL handoff card">
+      <div class="hero__art span-6 start-7" data-fx="gradient-mesh" data-fx-seed="42" data-fx-params='{"drift":0}' role="img" aria-label="Example triage view using values from the shipped PicoRV32 m06 store: failing pin checks and a DV-to-RTL handoff card">
         <div class="ly-piece ly-piece--main rtl-win" aria-hidden="true">
           <div class="rtl-win__bar">
             <span class="rtl-win__dots"><i></i><i></i><i></i></span>
             <span class="rtl-win__nav"><span class="is-on">Triage</span><span>Debug</span><span>Graph</span></span>
-            <span style="margin-left:auto;font:500 11.5px var(--font-mono);color:#637387;">uart_bus_ctrl</span>
+            <span style="margin-left:auto;font:500 11.5px var(--font-mono);color:#637387;">picorv32 · m06</span>
           </div>
           <div class="rtl-win__body">
             <div class="rtl-main">
               <div class="rtl-main__head"><span class="rtl-main__title">DV regression triage</span><span class="rtl-badge">Relate WASM</span></div>
-              <div class="rtl-tabs"><span class="is-on">Failing tests 2</span><span>Passing 3</span><span>Oracle: Golden RTL</span></div>
+              <div class="rtl-tabs"><span class="is-on">Failing tests 2</span><span>Passing 5</span><span>Oracle: golden RTL</span></div>
               <div class="rtl-rows">
-                <div class="rtl-row"><span class="rtl-tag rtl-tag--bad">FAIL</span><div><b>t02_burst_tx · tx_addr E48</b><small>14 / 96 checks · 0x20 vs exp 0x24</small></div><span class="num">470 ns</span><span class="rtl-chip rtl-chip--fail">Mismatch</span></div>
-                <div class="rtl-row"><span class="rtl-tag rtl-tag--bad">FAIL</span><div><b>t04_stall_retry · tx_addr E62</b><small>10 / 84 checks · 0x30 vs exp 0x34</small></div><span class="num">610 ns</span><span class="rtl-chip rtl-chip--fail">Mismatch</span></div>
-                <div class="rtl-row"><span class="rtl-tag">BIN</span><div><b>Shared write · ptr_next L214</b><small>24 / 24 failing checks across 2 programs</small></div><span class="num">Cypher</span><span class="rtl-chip rtl-chip--cause">Grouped</span></div>
-                <div class="rtl-row"><span class="rtl-tag rtl-tag--ok">PASS</span><div><b>t01_reset_idle</b><small>80 / 80 checks matched reference</small></div><span class="num">All edges</span><span class="rtl-chip">Passed</span></div>
-                <div class="rtl-row"><span class="rtl-tag rtl-tag--ok">PASS</span><div><b>t03_parity_odd</b><small>78 / 78 checks matched reference</small></div><span class="num">All edges</span><span class="rtl-chip">Passed</span></div>
-                <div class="rtl-row"><span class="rtl-tag rtl-tag--ok">PASS</span><div><b>t05_fifo_wrap</b><small>74 / 74 checks matched reference</small></div><span class="num">All edges</span><span class="rtl-chip">Passed</span></div>
+                <div class="rtl-row"><span class="rtl-tag rtl-tag--bad">FAIL</span><div><b>p03_branches · mem_addr E122</b><small>35 / 171 checks fail · 0x00000004 vs exp 0x00000014</small></div><span class="num">1210 ns</span><span class="rtl-chip rtl-chip--fail">Mismatch</span></div>
+                <div class="rtl-row"><span class="rtl-tag rtl-tag--bad">FAIL</span><div><b>p07_loop · mem_addr E138</b><small>33 / 150 checks fail · 0x0000002c vs exp 0x0000000c</small></div><span class="num">1370 ns</span><span class="rtl-chip rtl-chip--fail">Mismatch</span></div>
+                <div class="rtl-row"><span class="rtl-tag">BIN</span><div><b>Shared upstream cause site A · mem_addr</b><small>68 failing checks across 2 programs</small></div><span class="num">Cypher</span><span class="rtl-chip rtl-chip--cause">Grouped</span></div>
+                <div class="rtl-row"><span class="rtl-tag rtl-tag--ok">PASS</span><div><b>p01_alu</b><small>118 / 118 checks matched reference</small></div><span class="num">All edges</span><span class="rtl-chip">Passed</span></div>
+                <div class="rtl-row"><span class="rtl-tag rtl-tag--ok">PASS</span><div><b>p02_immediate</b><small>101 / 101 checks matched reference</small></div><span class="num">All edges</span><span class="rtl-chip">Passed</span></div>
+                <div class="rtl-row"><span class="rtl-tag rtl-tag--ok">PASS</span><div><b>p04_memory</b><small>160 / 160 checks matched reference</small></div><span class="num">All edges</span><span class="rtl-chip">Passed</span></div>
               </div>
             </div>
           </div>
         </div>
         <div class="ly-piece ly-piece--note rtl-note" aria-hidden="true" data-ly-steps="700">
-          <div class="rtl-note__row"><span class="rtl-note__title">DV → RTL Handoff</span><span class="rtl-chip" data-step data-step-at="4">Verified</span></div>
-          <div class="rtl-note__line" data-step><i class="warn">!</i><span><b>tx_addr</b> @ E48: 0x20 vs exp 0x24</span></div>
-          <div class="rtl-note__line" data-step><i>✓</i><span>Store SHA, window E45–E49, oracle bound</span></div>
+          <div class="rtl-note__row"><span class="rtl-note__title">DV → RTL Handoff</span></div>
+          <div class="rtl-note__line" data-step><i class="warn">!</i><span><b>mem_addr</b> @ E122: 0x00000004 vs exp 0x00000014</span></div>
+          <div class="rtl-note__line" data-step><i>✓</i><span>Store SHA-256, waveform window and oracle in the packet</span></div>
           <div class="rtl-note__line" data-step><i>✓</i><span>Export link, JSON packet, or Markdown</span></div>
         </div>
       </div>
     </div></div>
   </section>
 
-  <!-- 2. APP-FRAME (1 screen, neutral blind-safe triage list + synchronized RTL source & handoff note) -->
+  <!-- 2. APP-FRAME (1 screen, triage list from the shipped m06 store + synchronized RTL source & handoff note) -->
   <section class="section" id="workspace" style="--h: 1" aria-labelledby="workspace-h">
     <div class="wrap">
       <div class="grid">
@@ -448,35 +448,35 @@
           <a class="link" href="?app=1" data-launch="role">Open live Workbench</a>
         </div>
       </div>
-      <div class="ui app fill" role="img" aria-label="Neutral example workbench showing failing uart_bus_ctrl pin checks beside synchronized Verilog source and a DV-to-RTL evidence handoff note" data-ui-pause-host>
+      <div class="ui app fill" role="img" aria-label="Example workbench using values from the shipped PicoRV32 m06 store: failing mem_addr checks beside the m06 Verilog source and a DV-to-RTL handoff note" data-ui-pause-host>
         <div class="app__pane app__pane--list">
           <div class="ui ui-panel ui-win" data-ui="window" data-open="Fail" data-work="Tracing" data-done="Grouped">
             <div class="ui-win__bar">
               <span class="ui-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-              <span class="ui-win__crumb">uart_bus_ctrl <i>/</i> <b>Triage checks (neutral example)</b></span>
+              <span class="ui-win__crumb">picorv32 <i>/</i> <b>m06 triage checks</b></span>
               <span class="ui-spacer"></span>
               <span class="ui-win__search" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg><span class="ui-win__ph">Filter</span><span class="ui-kbd">/</span></span>
             </div>
             <div class="ui-win__body">
               <nav class="ui-win__side" aria-hidden="true">
-                <span class="ui-win__nav is-on"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M2.5 9h3l1 1.5h3l1-1.5h3"/><path d="M2.5 9 4 3.5h8L13.5 9v3.5h-11z"/></svg>Failing<em>24</em></span>
-                <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg>Passing<em>388</em></span>
+                <span class="ui-win__nav is-on"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M2.5 9h3l1 1.5h3l1-1.5h3"/><path d="M2.5 9 4 3.5h8L13.5 9v3.5h-11z"/></svg>Failing<em>68</em></span>
+                <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg>Passing<em>843</em></span>
                 <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/></svg>By edge</span>
                 <span class="ui-win__label">Programs</span>
-                <span class="ui-win__nav"><span class="ui-win__hash">#</span>t02_burst_tx</span>
-                <span class="ui-win__nav"><span class="ui-win__hash">#</span>t04_stall_retry</span>
+                <span class="ui-win__nav"><span class="ui-win__hash">#</span>p03_branches</span>
+                <span class="ui-win__nav"><span class="ui-win__hash">#</span>p07_loop</span>
               </nav>
               <div class="ui-win__main">
                 <div class="ui-win__cols" aria-hidden="true"><span>Signal</span><span>Observed vs ref</span><span>State</span><span>Edge</span></div>
                 <ul class="ui-win__rows">
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="2">02</span><span class="ui-win__who">tx_addr</span><span class="ui-win__sub">0x00000020 vs 0x00000024</span><span class="ui-win__st is-you" data-st>Fail</span><span class="ui-win__age">48</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="1">02</span><span class="ui-win__who">ptr_next</span><span class="ui-win__sub">L214 · earliest recorded diff</span><span class="ui-win__st is-done" data-st>Grouped</span><span class="ui-win__age">47</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="2">02</span><span class="ui-win__who">tx_addr</span><span class="ui-win__sub">0x00000028 vs 0x0000002c</span><span class="ui-win__st" data-st>Fail</span><span class="ui-win__age">52</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="2">02</span><span class="ui-win__who">tx_addr</span><span class="ui-win__sub">0x00000030 vs 0x00000034</span><span class="ui-win__st" data-st>Fail</span><span class="ui-win__age">56</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="4">04</span><span class="ui-win__who">tx_addr</span><span class="ui-win__sub">0x00000030 vs 0x00000034</span><span class="ui-win__st" data-st>Fail</span><span class="ui-win__age">62</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="4">04</span><span class="ui-win__who">tx_addr</span><span class="ui-win__sub">0x00000038 vs 0x0000003c</span><span class="ui-win__st" data-st>Fail</span><span class="ui-win__age">66</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="3">01</span><span class="ui-win__who">t01_reset</span><span class="ui-win__sub">80 pin checks matched</span><span class="ui-win__st is-done" data-st>Pass</span><span class="ui-win__age">All</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="5">03</span><span class="ui-win__who">t03_parity</span><span class="ui-win__sub">78 pin checks matched</span><span class="ui-win__st is-done" data-st>Pass</span><span class="ui-win__age">All</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="2">03</span><span class="ui-win__who">mem_addr</span><span class="ui-win__sub">0x00000004 vs 0x00000014</span><span class="ui-win__st is-you" data-st>Fail</span><span class="ui-win__age">122</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="1">03</span><span class="ui-win__who">reg_out</span><span class="ui-win__sub">L1806 · inputs matched reference</span><span class="ui-win__st is-done" data-st>Grouped</span><span class="ui-win__age">121</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="2">03</span><span class="ui-win__who">mem_addr</span><span class="ui-win__sub">0x00000008 vs 0x00000018</span><span class="ui-win__st" data-st>Fail</span><span class="ui-win__age">126</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="2">03</span><span class="ui-win__who">mem_addr</span><span class="ui-win__sub">0x0000000c vs 0x0000001c</span><span class="ui-win__st" data-st>Fail</span><span class="ui-win__age">130</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="4">07</span><span class="ui-win__who">mem_addr</span><span class="ui-win__sub">0x0000002c vs 0x0000000c</span><span class="ui-win__st" data-st>Fail</span><span class="ui-win__age">138</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="4">07</span><span class="ui-win__who">mem_addr</span><span class="ui-win__sub">0x00000030 vs 0x00000010</span><span class="ui-win__st" data-st>Fail</span><span class="ui-win__age">142</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="3">01</span><span class="ui-win__who">p01_alu</span><span class="ui-win__sub">118 pin checks matched</span><span class="ui-win__st is-done" data-st>Pass</span><span class="ui-win__age">All</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="5">02</span><span class="ui-win__who">p02_immediate</span><span class="ui-win__sub">101 pin checks matched</span><span class="ui-win__st is-done" data-st>Pass</span><span class="ui-win__age">All</span></li>
                 </ul>
               </div>
             </div>
@@ -486,38 +486,39 @@
           <div class="ui ui-panel ui-diff" data-ui="diff-review">
             <div class="ui-diff__head">
               <svg class="ui-icon ui-diff__fold" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.25 3.5 3.5 3.5-3.5"/></svg>
-              <span class="ui-diff__repo">uart_bus_ctrl</span><i class="ui-diff__slash" aria-hidden="true">/</i>
-              <span class="ui-diff__path"><span class="ui-diff__dir">rtl/</span><b>uart_bus_ctrl.v</b></span>
+              <span class="ui-diff__repo">picorv32</span><i class="ui-diff__slash" aria-hidden="true">/</i>
+              <span class="ui-diff__path"><span class="ui-diff__dir">cases/m06/</span><b>project.v</b></span>
               <span class="ui-spacer"></span>
-              <span class="ui-diff__stat"><b class="is-add"><span class="ui-diff__was">Blind</span><span class="ui-diff__now">Blind</span></b></span>
+              <span class="ui-diff__stat"><b class="is-add"><span class="ui-diff__was">L1806</span><span class="ui-diff__now">L1806</span></b></span>
             </div>
-            <div class="ui-diff__hunk"><span>L210–L222</span> <em class="ui-diff__sig">always @(posedge clk) · ptr_next update</em></div>
+            <div class="ui-diff__hunk"><span>L1800–L1812</span> <em class="ui-diff__sig">cpu_state_exec · reg_out update</em></div>
             <div class="ui-diff__lines">
-              <div class="ui-diff__ln"><i>210</i><i>210</i><span class="ui-diff__code" data-i="0"><span class="k">always</span> @(<span class="k">posedge</span> clk) <span class="k">begin</span></span></div>
-              <div class="ui-diff__ln"><i>211</i><i>211</i><span class="ui-diff__code" data-i="1"><span class="ui-diff__ind">  </span><span class="k">if</span> (!resetn) <span class="k">begin</span></span></div>
-              <div class="ui-diff__ln"><i>212</i><i>212</i><span class="ui-diff__code" data-i="2"><span class="ui-diff__ind">    </span>ptr_next &lt;= <span class="n">32'h0</span>;</span></div>
-              <div class="ui-diff__ln"><i>213</i><i>213</i><span class="ui-diff__code" data-i="1"><span class="ui-diff__ind">  </span><span class="k">end else if</span> (tx_step &amp;&amp; !tx_stall_en) <span class="k">begin</span></span></div>
-              <div class="ui-diff__ln is-target" data-diff-target><i>214</i><i>214</i><span class="ui-diff__code" data-i="2"><span class="ui-diff__ind">    </span>ptr_next &lt;= base_addr + stride_q;</span></div>
+              <div class="ui-diff__ln"><i>1800</i><i>1800</i><span class="ui-diff__code" data-i="3"><span class="ui-diff__ind">      </span>cpu_state &lt;= cpu_state_exec;</span></div>
+              <div class="ui-diff__ln"><i>1801</i><i>1801</i><span class="ui-diff__code" data-i="2"><span class="ui-diff__ind">    </span><span class="k">end</span></span></div>
+              <div class="ui-diff__ln"><i>1802</i><i>1802</i><span class="ui-diff__code" data-i="1"><span class="ui-diff__ind">  </span><span class="k">endcase</span></span></div>
+              <div class="ui-diff__ln"><i>1803</i><i>1803</i><span class="ui-diff__code" data-i="0"><span class="k">end</span></span></div>
+              <div class="ui-diff__ln"><i>1804</i><i>1804</i><span class="ui-diff__code" data-i="0"></span></div>
+              <div class="ui-diff__ln"><i>1805</i><i>1805</i><span class="ui-diff__code" data-i="0">cpu_state_exec: <span class="k">begin</span></span></div>
+              <div class="ui-diff__ln is-target" data-diff-target><i>1806</i><i>1806</i><span class="ui-diff__code" data-i="1"><span class="ui-diff__ind">  </span>reg_out &lt;= reg_pc - decoded_imm;</span></div>
               <div class="ui-diff__thread">
                 <div class="ui-diff__by">
                   <span class="ui-avatar" data-tone="1">DV</span>
                   <span class="ui-diff__name">Handoff packet</span>
-                  <span class="ui-diff__time">Edge 47 → 48</span>
+                  <span class="ui-diff__time">Edge 121 → 122</span>
                   <span class="ui-spacer"></span>
                   <span class="ui-diff__act" data-diff-act>
                     <button class="ui-btn ui-btn--sm ui-diff__apply" type="button" tabindex="-1" data-diff-apply><span class="ui-diff__lbl">Copy packet</span><i class="ui-diff__spin" aria-hidden="true"></i></button>
                     <span class="ui-chip ui-diff__done"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 8.4 2.6 2.6L12 5.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>SHA bound</span>
                   </span>
                 </div>
-                <div class="ui-diff__msg"><code>tx_addr</code> sampled <code>0x20</code> (ref <code>0x24</code>) at 479.999 ns. Earliest recorded diff in cone is <code>ptr_next</code> at E47; operands <code>base_addr</code> and <code>stride_q</code> matched reference.</div>
+                <div class="ui-diff__msg"><code>mem_addr</code> read <code>0x00000004</code> (ref <code>0x00000014</code>) at E122. Trace event 1 is the write to <code>reg_out</code> at E121 (L1806); its inputs <code>reg_pc</code>, <code>decoded_imm</code> and <code>cpu_state</code> matched the reference.</div>
               </div>
-              <div class="ui-diff__ln"><i>215</i><i>215</i><span class="ui-diff__code" data-i="1"><span class="ui-diff__ind">  </span><span class="k">end</span></span></div>
-              <div class="ui-diff__ln"><i>216</i><i>216</i><span class="ui-diff__code" data-i="0"><span class="k">end</span></span></div>
-              <div class="ui-diff__ln"><i>217</i><i>217</i><span class="ui-diff__code" data-i="0"></span></div>
-              <div class="ui-diff__ln"><i>218</i><i>218</i><span class="ui-diff__code" data-i="0"><span class="k">always</span> @(<span class="k">posedge</span> clk) <span class="k">begin</span></span></div>
-              <div class="ui-diff__ln"><i>219</i><i>219</i><span class="ui-diff__code" data-i="1"><span class="ui-diff__ind">  </span><span class="k">if</span> (tx_valid)</span></div>
-              <div class="ui-diff__ln"><i>220</i><i>220</i><span class="ui-diff__code" data-i="2"><span class="ui-diff__ind">    </span>tx_addr &lt;= ptr_next;</span></div>
-              <div class="ui-diff__ln"><i>221</i><i>221</i><span class="ui-diff__code" data-i="0"><span class="k">end</span></span></div>
+              <div class="ui-diff__ln"><i>1807</i><i>1807</i><span class="ui-diff__code" data-i="1"><span class="ui-diff__ind">  </span><span class="k">if</span> ((TWO_CYCLE_ALU || TWO_CYCLE_COMPARE) &amp;&amp; (alu_wait || alu_wait_2)) <span class="k">begin</span></span></div>
+              <div class="ui-diff__ln"><i>1808</i><i>1808</i><span class="ui-diff__code" data-i="2"><span class="ui-diff__ind">    </span>mem_do_rinst &lt;= mem_do_prefetch &amp;&amp; !alu_wait_2;</span></div>
+              <div class="ui-diff__ln"><i>1809</i><i>1809</i><span class="ui-diff__code" data-i="2"><span class="ui-diff__ind">    </span>alu_wait &lt;= alu_wait_2;</span></div>
+              <div class="ui-diff__ln"><i>1810</i><i>1810</i><span class="ui-diff__code" data-i="1"><span class="ui-diff__ind">  </span><span class="k">end</span> <span class="k">else</span></span></div>
+              <div class="ui-diff__ln"><i>1811</i><i>1811</i><span class="ui-diff__code" data-i="1"><span class="ui-diff__ind">  </span><span class="k">if</span> (is_beq_bne_blt_bge_bltu_bgeu) <span class="k">begin</span></span></div>
+              <div class="ui-diff__ln"><i>1812</i><i>1812</i><span class="ui-diff__code" data-i="2"><span class="ui-diff__ind">    </span>latched_rd &lt;= <span class="n">0</span>;</span></div>
             </div>
           </div>
         </div>
@@ -562,7 +563,7 @@
           <ul class="fact-lines">
             <li>28,349 nodes and 79,066 relationships queried client-side in Relate WASM.</li>
             <li>Reference-delta flags reject equal-value upstream lines before false leads appear.</li>
-            <li>Zero mutation notes or planted diffs load during blind graph inspection.</li>
+            <li>Mutation notes and planted diffs load only when you open the reference diff.</li>
           </ul>
           <div><a class="link" href="?app=1&view=graph" data-launch="graph">Open the causal graph</a></div>
         </div>
@@ -598,7 +599,7 @@
       <div class="grid">
         <div class="span-5 stack-4">
           <h2 id="faq-h">Questions</h2>
-          <p class="t-lead">How blind inspection, local Docker builds, and custom Verilog designs work.</p>
+          <p class="t-lead">How the reference opt-in, local Docker builds, and custom Verilog designs work.</p>
           <div><a class="link" href="?app=1&view=overview&tour=1" data-launch="tour">Try 6-step tour</a></div>
         </div>
         <div class="faq span-6 start-7">
@@ -620,7 +621,7 @@
           </div>
           <div class="faq__item">
             <h3>Can external coding agents query the Relate MCP server?</h3>
-            <p>Yes. Run <code>npx rtl-causal-graph mcp stores/picorv32-m06.rl</code> to expose a blind, read-only Relate stdio MCP server with Cypher tool calls.</p>
+            <p>Yes. <code>rtl-graph mcp stores/picorv32-m06.rl</code> starts Relate's read-only stdio MCP server on a snapshot of the store, with Cypher tool calls. The snapshot drops three <code>CaseMeta</code> keys; <code>delta</code> stays queryable.</p>
           </div>
         </div>
       </div>
@@ -632,8 +633,8 @@
     <div class="wrap">
       <div class="grid">
         <div class="span-5 stack-5">
-          <h2 id="cli-h">Docker stack and blind PicoRV32 suites</h2>
-          <p class="t-lead">Run <code>docker compose up</code> or <code>npx rtl-causal-graph docker</code> with zero host EDA setup. Every image verifies WASM parity, Python blind tests, and independent Icarus checks.</p>
+          <h2 id="cli-h">Docker stack and three PicoRV32 cases</h2>
+          <p class="t-lead">Run <code>docker compose up</code> with zero host EDA setup. The container self-test runs the Relate WASM query checks, the Python unit tests and the counterfactual witness gate.</p>
           <ul class="fact-lines">
             <li>Jump target (m06): 2 of 7 programs fail across 68 of 911 recorded pin checks.</li>
             <li>Fetch flag (m22): 7 of 7 programs fail across 53 of 911 recorded pin checks.</li>
@@ -655,14 +656,13 @@
                 <div class="ui-term__screen" data-term-screen>
                   <div class="ui-term__track" data-term-track>
                     <div class="ui-term__ln ui-term__cmd"><span class="ui-term__cwd">~/rtl</span><span class="ui-term__sig">$</span><span class="ui-term__typed" data-term-cmd>docker compose up</span></div>
-                    <div class="ui-term__ln ui-term__meter" data-term-out data-term-meter><span class="ui-term__bar" style="--p:1"><i></i></span><span class="ui-term__count" data-term-count>4 of 4 stages</span></div>
-                    <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">wasm/relate-queries.mjs</span><span class="ui-term__n">3 suites</span><span class="ui-term__t">1.84s</span></div>
-                    <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">tests/blind-and-eda.py</span><span class="ui-term__n">14 tests</span><span class="ui-term__t">15.8s</span></div>
-                    <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">tests/witness_gate.py</span><span class="ui-term__n">6 checks</span><span class="ui-term__t">2.11s</span></div>
-                    <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">mcp/relate-stdio.py</span><span class="ui-term__n">0 leaks</span><span class="ui-term__t">0.42s</span></div>
+                    <div class="ui-term__ln ui-term__meter" data-term-out data-term-meter><span class="ui-term__bar" style="--p:1"><i></i></span><span class="ui-term__count" data-term-count>3 of 3 stages</span></div>
+                    <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">tests/test_web_queries.mjs</span><span class="ui-term__n">14 checks</span><span class="ui-term__t">pass</span></div>
+                    <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">python3 -m unittest</span><span class="ui-term__n">59 tests</span><span class="ui-term__t">pass</span></div>
+                    <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">tests/witness_gate.py</span><span class="ui-term__n">6 checks</span><span class="ui-term__t">pass</span></div>
                     <div class="ui-term__ln ui-term__gap" data-term-out aria-hidden="true"></div>
                     <div class="ui-term__ln ui-term__sum" data-term-out><span class="ui-term__key">EDA stack</span><span class="ui-term__val">iverilog · yosys</span><span class="ui-term__dim">(ready)</span></div>
-                    <div class="ui-term__ln ui-term__sum" data-term-out><span class="ui-term__key">Blind mode</span><span class="ui-term__val">0 eager leaks</span><span class="ui-term__dim">(opt-in)</span></div>
+                    <div class="ui-term__ln ui-term__sum" data-term-out><span class="ui-term__key">Reference diff</span><span class="ui-term__val">loads on opt-in</span><span class="ui-term__dim">(not at startup)</span></div>
                     <div class="ui-term__ln ui-term__done" data-term-out data-term-done><span class="ui-term__ok"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.3 2.4 2.4 4.6-5"/></svg></span><b>Done</b><span class="ui-term__dim">all checks passed</span></div>
                     <div class="ui-term__ln ui-term__cmd" data-term-next><span class="ui-term__cwd">~/rtl</span><span class="ui-term__sig">$</span><span class="ui-term__typed"></span><i class="ui-term__caret" aria-hidden="true"></i></div>
                   </div>
@@ -712,7 +712,7 @@
         <div class="span-2 footer__col">
           <h3>Questions</h3>
           <ul>
-            <li><a href="#faq">Blind isolation</a></li>
+            <li><a href="#faq">Reference opt-in</a></li>
             <li><a href="#faq">Reference delta</a></li>
             <li><a href="#faq">Stdio MCP</a></li>
           </ul>

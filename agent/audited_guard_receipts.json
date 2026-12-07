@@ -8,7 +8,7 @@
   "pre_edge_sample_ps": 1199999,
   "post_edge_sample_ps": 1209999,
   "event_n": 1,
-  "scope_note": "The prior paired-VCD audit verifies only archived write event #1 (reg_out@E121) in internal-reference diagnostic mode. This is outside blind localization scoring.",
+  "scope_note": "The prior paired-VCD audit verifies only archived write event #1 (reg_out@E121) in internal-reference diagnostic mode. It is not a localization score.",
   "event": {"kind":"assign","signal":"reg_out","edge":121,"line":1806,"value":"0x00000004","ref_value":"0x00000014","delta":"different"},
   "source_lines": {"1457":"if (!resetn) begin","1486":"case (cpu_state)","1805":"cpu_state_exec: begin","1806":"reg_out <= reg_pc - decoded_imm;"},
   "supplemental_guard": {"line":1457,"branch":"else","signal":"resetn","value":"0x1","ref_value":"0x1","delta":"same"},

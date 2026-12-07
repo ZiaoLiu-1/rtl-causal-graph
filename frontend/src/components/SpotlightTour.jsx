@@ -97,7 +97,7 @@ export function SpotlightTour({
   const originEv = store.heroTrace?.originEv || null;
   const failTests = store.testSummary.filter(t => t.fail_obs > 0);
 
-  // Strictly blind-honest 6 steps driven ONLY by live Relate query results
+  // 6 steps driven only by live Relate query results
   const steps = [
     {
       id: 'hero',

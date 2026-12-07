@@ -1,6 +1,6 @@
 # Lean all-in-one RTL Causal Graph runtime (Relate by Neo4j + Icarus Verilog + Yosys + Node.js)
 # Built for zero-setup judge & engineer onboarding: runs live EDA + Relate self-tests on boot,
-# then serves the interactive browser debugger and read-only blind MCP server.
+# then serves the interactive browser debugger and read-only MCP server.
 FROM ubuntu:24.04
 
 ARG TARGETARCH

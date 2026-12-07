@@ -641,11 +641,11 @@ export function TriageView({
         {/* Bottom Compact Row: Opt-in Sealed Benchmark Reference Reveal + Intake Contract / CLI */}
         <div className="triage-bottom-grid">
           <section className="ov-panel">
-            <h3 style={{ margin: '0 0 8px', fontSize: 14 }}>Benchmark reference diff (blind gate)</h3>
+            <h3 style={{ margin: '0 0 8px', fontSize: 14 }}>Benchmark reference diff (opt-in)</h3>
             <div className="diff-box">
               {!reveal ? (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', color: 'var(--ink-3)', fontFamily: 'var(--ui)' }}>
-                  <span>Planted reference diff is sealed for blind inspection (zero eager fetches).</span>
+                  <span>The planted reference change is not loaded until you open it.</span>
                   <button type="button" className="btn xs" onClick={() => setReveal(true)}>
                     Show planted change
                   </button>
@@ -673,7 +673,7 @@ export function TriageView({
               )}
               {revealedInAttempt && (
                 <p className="blind-notice">
-                  Reference diff revealed — this session is no longer blind. Switch cases to reset.
+                  Reference diff revealed in this session. Switch cases to reset.
                 </p>
               )}
             </div>

@@ -362,7 +362,7 @@ def check_mcp_stdio():
         m_text = json.dumps(m_resp)
         for secret in ('mutated_lines', 'mutant_note', 'has_ground_truth'):
             assert secret not in m_text, f'Blind MCP leaked {secret}: {m_text}'
-        print(f'PASS mcp_stdio: real Relate stdio MCP ({query_tool}) returned verified m06 L1806@Edge121 witness with 0 blind leaks')
+        print(f'PASS mcp_stdio: real Relate stdio MCP ({query_tool}) returned verified m06 L1806@Edge121 witness with 0 restricted CaseMeta keys')
     finally:
         proc.terminate()
         try:

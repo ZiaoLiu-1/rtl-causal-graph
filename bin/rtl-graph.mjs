@@ -49,7 +49,7 @@ Usage:
       run live verification tests automatically, and open the guided browser UI.
 
   rtl-graph self-test
-      Run Relate WASM, Python pipeline, counterfactual witness, and blind MCP checks.
+      Run Relate WASM query checks, Python unit tests (pipeline and MCP snapshot) and the counterfactual witness gate.
 `);
 }
 
@@ -350,7 +350,7 @@ function cmdMcp(argv) {
   }
 
   if (!which('relate')) {
-    console.error('Install the Relate CLI and add relate to PATH to start the blind MCP server.');
+    console.error('Install the Relate CLI and add relate to PATH to start the read-only MCP server.');
     process.exitCode = 1;
     return;
   }
@@ -359,7 +359,7 @@ function cmdMcp(argv) {
     process.on(signal, () => child.kill(signal));
   }
   child.on('error', err => {
-    console.error(`Could not start the blind MCP server: ${err.message}`);
+    console.error(`Could not start the read-only MCP server: ${err.message}`);
     process.exitCode = 1;
   });
   child.on('exit', code => { process.exitCode = code ?? 1; });
@@ -373,7 +373,7 @@ function cmdSelfTest() {
     ['Relate WASM Cypher checks', process.execPath, [path.join(PKG_ROOT, 'tests', 'test_web_queries.mjs')]],
   ];
   if (pythonBin) {
-    steps.push(['Python pipeline & blind MCP unit tests', pythonBin, ['-m', 'unittest', 'discover', '-s', path.join(PKG_ROOT, 'tests'), '-v']]);
+    steps.push(['Python pipeline & MCP snapshot unit tests', pythonBin, ['-m', 'unittest', 'discover', '-s', path.join(PKG_ROOT, 'tests'), '-v']]);
     const witnessGate = path.join(PKG_ROOT, 'tests', 'witness_gate.py');
     if (fs.existsSync(witnessGate)) {
       steps.push(['Independent Icarus counterfactual & DAG witness gate', pythonBin, [witnessGate, 'quick']]);
