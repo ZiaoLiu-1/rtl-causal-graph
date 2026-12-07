@@ -438,7 +438,7 @@
     </div></div>
   </section>
 
-  <!-- 2. APP-FRAME (1 screen, triage list from the shipped m06 store + synchronized RTL source & handoff note) -->
+  <!-- 2. APP-FRAME (1 screen, triage list from the shipped m06 store + synchronized RTL source & RTL investigation excerpt) -->
   <section class="section" id="workspace" style="--h: 1" aria-labelledby="workspace-h">
     <div class="wrap">
       <div class="grid">
@@ -448,7 +448,7 @@
           <a class="link" href="?app=1" data-launch="role">Open live Workbench</a>
         </div>
       </div>
-      <div class="ui app fill" role="img" aria-label="Example workbench using values from the shipped PicoRV32 m06 store: failing mem_addr checks beside the m06 Verilog source and a DV-to-RTL handoff note" data-ui-pause-host>
+      <div class="ui app fill" role="img" aria-label="Example workbench using values from the shipped PicoRV32 m06 store: failing mem_addr checks beside the m06 Verilog source and an RTL investigation excerpt" data-ui-pause-host>
         <div class="app__pane app__pane--list">
           <div class="ui ui-panel ui-win" data-ui="window" data-open="Fail" data-work="Tracing" data-done="Grouped">
             <div class="ui-win__bar">
@@ -502,8 +502,8 @@
               <div class="ui-diff__ln is-target" data-diff-target><i>1806</i><i>1806</i><span class="ui-diff__code" data-i="1"><span class="ui-diff__ind">  </span>reg_out &lt;= reg_pc - decoded_imm;</span></div>
               <div class="ui-diff__thread">
                 <div class="ui-diff__by">
-                  <span class="ui-avatar" data-tone="1">DV</span>
-                  <span class="ui-diff__name">Handoff packet</span>
+                  <span class="ui-avatar" data-tone="1">RTL</span>
+                  <span class="ui-diff__name">RTL investigation excerpt</span>
                   <span class="ui-diff__time">Edge 121 → 122</span>
                   <span class="ui-spacer"></span>
                   <span class="ui-diff__act" data-diff-act>
@@ -511,7 +511,7 @@
                     <span class="ui-chip ui-diff__done"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 8.4 2.6 2.6L12 5.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>SHA bound</span>
                   </span>
                 </div>
-                <div class="ui-diff__msg"><code>mem_addr</code> read <code>0x00000004</code> (ref <code>0x00000014</code>) at E122. Trace event 1 is the write to <code>reg_out</code> at E121 (L1806); its inputs <code>reg_pc</code>, <code>decoded_imm</code> and <code>cpu_state</code> matched the reference.</div>
+                <div class="ui-diff__msg"><code>mem_addr</code> read <code>0x00000004</code> (ref <code>0x00000014</code>) at E122. The trace endpoint is event #1, the write to <code>reg_out</code> at E121 (L1806); its recorded inputs <code>reg_pc</code>, <code>decoded_imm</code> and <code>cpu_state</code> matched the reference.</div>
               </div>
               <div class="ui-diff__ln"><i>1807</i><i>1807</i><span class="ui-diff__code" data-i="1"><span class="ui-diff__ind">  </span><span class="k">if</span> ((TWO_CYCLE_ALU || TWO_CYCLE_COMPARE) &amp;&amp; (alu_wait || alu_wait_2)) <span class="k">begin</span></span></div>
               <div class="ui-diff__ln"><i>1808</i><i>1808</i><span class="ui-diff__code" data-i="2"><span class="ui-diff__ind">    </span>mem_do_rinst &lt;= mem_do_prefetch &amp;&amp; !alu_wait_2;</span></div>
@@ -613,11 +613,11 @@
           </div>
           <div class="faq__item">
             <h3>What runs in browser WASM versus Docker?</h3>
-            <p>All Relate WASM graph queries, waveforms, source views, and offline investigation imports run in the browser. Simulating new RV32I probes on bundled PicoRV32 fixtures or building stores from prepared traces needs local EDA tools or Docker.</p>
+            <p>All Relate WASM graph queries, waveforms, source views, and offline investigation imports run in the browser. Simulating new RV32I probes on the bundled PicoRV32 fixtures needs Icarus and Yosys, locally or in Docker. Building a store from existing traces needs Python and <code>relate-db</code>, not Icarus or Yosys.</p>
           </div>
           <div class="faq__item">
             <h3>What inputs does custom design intake require?</h3>
-            <p>Open any compatible existing <code>.rl</code> store directly, or build one from a reviewed config, DUT Verilog source, prepared per-test <code>word.json</code> / <code>full.vcd</code> for DUT and reference, and DUT <code>pre.il</code>. <code>docker --repo</code> clones and scans a repo to scaffold config.</p>
+            <p>Open a compatible existing <code>.rl</code> store directly, or build one. From existing artifacts: a reviewed config, the DUT Verilog source, per-test <code>word.json</code> / <code>full.vcd</code> for DUT and reference, and the DUT <code>pre.il</code>; this needs Python and <code>relate-db</code>, not Icarus or Yosys. By live simulation: Icarus and Yosys, both included in the Docker image. To draft a config, run <code>rtl-graph init</code>: with Yosys it proposes the top module, clock, reset and outputs for you to review; without Yosys the draft lists no outputs and you fill them in.</p>
           </div>
           <div class="faq__item">
             <h3>Can external coding agents query the Relate MCP server?</h3>
