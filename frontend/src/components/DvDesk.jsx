@@ -81,11 +81,11 @@ export function DvDesk({
   // Run Relate Cypher duplicate check whenever entering Step 4 (File Bug)
   useEffect(() => {
     if (step !== 'file' || !activeCluster?.obs_ids?.length) return;
-    let cancelled = false;
-    store.checkDuplicateBugs(activeCluster.obs_ids, activeCluster.cluster_id).then(dups => {
-      if (!cancelled) setDuplicates(dups || []);
+    const controller = new AbortController();
+    store.checkDuplicateBugs(activeCluster.obs_ids, activeCluster.cluster_id, controller.signal).then(dups => {
+      if (!controller.signal.aborted) setDuplicates(dups || []);
     });
-    return () => { cancelled = true; };
+    return () => controller.abort();
   }, [step, activeCluster?.cluster_id, store.workflowRevision]);
 
   // Run named Cypher query on Step 5 and poll live server workspace every 3s so RTL verdicts arrive automatically (E2.4, E3.2)

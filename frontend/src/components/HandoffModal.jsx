@@ -29,7 +29,8 @@ export function HandoffModal({
   const [tab, setTab] = useState(mode);
   const [includePath, setIncludePath] = useState(includeInternalPathDefault);
   const [embedBase, setEmbedBase] = useState(false);
-  const [exportRole, setExportRole] = useState(actingRole || 'DV');
+  const [roleOverride, setRoleOverride] = useState(null);
+  const exportRole = roleOverride || actingRole || 'DV';
   const [exportActor, setExportActor] = useState(actingActor || '');
   const [provenanceChoice, setProvenanceChoice] = useState(null);
   const [stimulusInfo, setStimulusInfo] = useState(null);
@@ -85,6 +86,7 @@ export function HandoffModal({
   useLayoutEffect(() => {
     if (!open) {
       wasOpenRef.current = false;
+      setRoleOverride(null);
       return;
     }
     const justOpened = !wasOpenRef.current;
@@ -119,7 +121,6 @@ export function HandoffModal({
     const inferredActor = inferredRole === 'RTL'
       ? (cleanActingActor || latestVerdict?.actor || 'rtl_designer')
       : (cleanActingActor || initialBug?.actor || 'dv_engineer');
-    setExportRole(restrictToDv ? 'DV' : inferredRole);
     setExportActor(inferredActor);
   }, [open, mode, includeInternalPathDefault]);
 
@@ -476,7 +477,7 @@ export function HandoffModal({
               <div className="handoff-form-grid">
                 <label>
                   Acting role
-                  <select value={restrictToDv ? 'DV' : exportRole} disabled={restrictToDv} onChange={e => setExportRole(e.target.value)}>
+                  <select value={restrictToDv ? 'DV' : exportRole} disabled={restrictToDv} onChange={e => setRoleOverride(e.target.value)}>
                     <option value="DV">DV Engineer (DV)</option>
                     <option value="RTL">RTL Designer (RTL)</option>
                   </select>

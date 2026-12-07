@@ -606,25 +606,79 @@ def _compute_dv_clusters_in_db(db, case_id: str = '', source_store: Path | None 
     return clusters
 
 
+def _find_duplicate_bugs_in_db(db, obs_ids) -> list[dict]:
+    requested = set(obs_ids)
+    if not requested:
+        return []
+
+    bugs = _q(db, """
+        MATCH (b:Bug)-[:EVIDENCED_BY]->(o:Obs)
+        WHERE b.status IN ['filed', 'confirmed', 'fixed_unverified']
+        RETURN b.id AS bug_id, b.title AS title, b.status AS status, collect(DISTINCT o.id) AS obs_ids
+    """)
+    if not bugs:
+        return []
+
+    relevant_ids = requested.union(*(bug['obs_ids'] for bug in bugs))
+    roots = {}
+    for row in _q(db, """
+        MATCH (o:Obs)-[:ROOT_EVENT]->(e:Event)
+        WHERE o.id IN $obs_ids
+        RETURN o.id AS obs_id, id(e) AS event
+    """, {'obs_ids': sorted(relevant_ids)}):
+        roots.setdefault(row['obs_id'], []).append(row['event'])
+
+    causes = {}
+    sites_by_event = {}
+    if roots:
+        # Expand each reachable event once per observation set. In particular,
+        # reconvergent paths do not multiply rows or pair paths from two roots.
+        for row in _q(db, """
+            MATCH (effect:Event)-[:CAUSED_BY]->(cause:Event)
+            RETURN id(effect) AS effect, id(cause) AS cause
+        """):
+            causes.setdefault(row['effect'], []).append(row['cause'])
+        for row in _q(db, """
+            MATCH (e:Event {delta: 'different'})-[:AT]->(l:Line)
+            RETURN id(e) AS event, id(l) AS site
+        """):
+            sites_by_event.setdefault(row['event'], []).append(row['site'])
+
+    def reachable_sites(ids):
+        pending = [root for obs_id in ids for root in roots.get(obs_id, ())]
+        visited, sites = set(), set()
+        while pending:
+            event = pending.pop()
+            if event in visited:
+                continue
+            visited.add(event)
+            sites.update(sites_by_event.get(event, ()))
+            pending.extend(causes.get(event, ()))
+        return sites
+
+    requested_sites = reachable_sites(requested)
+    matches = []
+    for bug in bugs:
+        cited = set(bug.pop('obs_ids'))
+        direct_overlap = sorted(requested & cited)
+        shared_sites = len(requested_sites & reachable_sites(cited)) if requested_sites else 0
+        if direct_overlap or shared_sites:
+            matches.append({**bug, 'shared_sites': shared_sites, 'overlap_count': len(direct_overlap),
+                            'overlap_obs_ids': direct_overlap})
+    return sorted(matches, key=lambda row: (-row['shared_sites'], row['bug_id']))
+
+
 def find_duplicate_bugs(case_id: str, source_store: Path, obs_ids: list[str]) -> list[dict]:
-    """Read-only Cypher check for open bugs sharing an upstream cause site with obs_ids (zero RTL leak, zero copy-on-write)."""
+    """Find open bugs citing the same observation or a shared divergent RTL line."""
     clean_ids = [str(x).strip() for x in (obs_ids or []) if str(x).strip()]
     if not clean_ids:
         return []
     ws = workspace_store_path(case_id, source_store)
     if not ws.is_file():
         return []
-    relate = _require_relate()
-    db = relate.connect(str(ws), read_only=True)
+    db = _require_relate().connect(str(ws), read_only=True)
     try:
-        return _q(db, """
-            MATCH (o1:Obs)-[:ROOT_EVENT]->(:Event)-[:CAUSED_BY]->*(e1:Event)-[:AT]->(l:Line)
-            WHERE o1.id IN $obs_ids AND e1.delta = 'different'
-            MATCH (b:Bug)-[:EVIDENCED_BY]->(o2:Obs)-[:ROOT_EVENT]->(:Event)-[:CAUSED_BY]->*(e2:Event)-[:AT]->(l)
-            WHERE b.status IN ['filed', 'confirmed', 'fixed_unverified'] AND e2.delta = 'different'
-            RETURN DISTINCT b.id AS bug_id, b.title AS title, b.status AS status, count(DISTINCT l) AS shared_sites
-            ORDER BY shared_sites DESC, b.id ASC
-        """, {'obs_ids': clean_ids})
+        return _find_duplicate_bugs_in_db(db, clean_ids)
     finally:
         db.close()
 
@@ -1097,7 +1151,7 @@ def get_workflow_state(case_id: str, source_store: Path, include_probes: bool = 
 
 
 def create_bug(case_id: str, source_store: Path, payload: dict) -> dict:
-    """Create a workflow (:Bug) linked to evidence (:Obs) and (:Revision), with Cypher duplicate check."""
+    """Create a workflow (:Bug) linked to evidence (:Obs) and (:Revision), with the same duplicate check as the read endpoint."""
     relate = _require_relate()
     obs_ids = [str(x).strip() for x in (payload.get('obs_ids') or []) if str(x).strip()]
     if not obs_ids and payload.get('obs_id'):
@@ -1124,15 +1178,7 @@ def create_bug(case_id: str, source_store: Path, payload: dict) -> dict:
             raise ValueError(f'Unknown evidence obs_id(s): {missing}')
         primary_program = str(found_obs[0].get('test') or '') if found_obs else ''
 
-        # Cypher duplicate detection: open bugs whose evidenced Obs share a causal write site (:Line)
-        dups = _q(db, """
-            MATCH (o1:Obs)-[:ROOT_EVENT]->(:Event)-[:CAUSED_BY]->*(e1:Event)-[:AT]->(l:Line)
-            WHERE o1.id IN $obs_ids AND e1.delta = 'different'
-            MATCH (b:Bug)-[:EVIDENCED_BY]->(o2:Obs)-[:ROOT_EVENT]->(:Event)-[:CAUSED_BY]->*(e2:Event)-[:AT]->(l)
-            WHERE b.status IN ['filed', 'confirmed', 'fixed_unverified'] AND e2.delta = 'different'
-            RETURN DISTINCT b.id AS bug_id, b.title AS title, b.status AS status, count(DISTINCT l) AS shared_sites
-            ORDER BY shared_sites DESC, b.id ASC
-        """, {'obs_ids': obs_ids})
+        dups = _find_duplicate_bugs_in_db(db, obs_ids)
 
         rev = _ensure_revision_in_db(db, case_id, source_store)
         _ensure_baseline_run_in_db(db, case_id, rev)

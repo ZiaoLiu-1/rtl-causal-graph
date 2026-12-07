@@ -496,12 +496,12 @@ def _read_selftest_status():
     return None
 
 
-def _workflow_call(fn, case_id, *args):
+def _workflow_call(fn, case_id, *args, read_only=False):
     base = case_store(case_id)
     if base is None or not base.exists():
         raise ValueError(f'Unknown case or missing base store for {case_id!r}')
     res = fn(case_id, base, *args)
-    if fn is not workspace_store.get_workflow_state:
+    if not read_only:
         _invalidate_graph_cache(case_id)
     return res
 
@@ -820,8 +820,7 @@ class Handler(SimpleHTTPRequestHandler):
             try:
                 res = _worker.submit(
                     _workflow_call,
-                    lambda cid, src: workspace_store.get_workflow_state(cid, src, include_probes=include_probes),
-                    case_id,
+                    workspace_store.get_workflow_state, case_id, include_probes, read_only=True,
                 ).result()
                 return self.send_json(200, _dv_workflow_state(res) if dv_view else res)
             except ValueError as e:
@@ -836,11 +835,11 @@ class Handler(SimpleHTTPRequestHandler):
             try:
                 dups = _worker.submit(
                     _workflow_call,
-                    lambda cid, src: workspace_store.find_duplicate_bugs(cid, src, obs_ids),
-                    case_id,
+                    workspace_store.find_duplicate_bugs, case_id, obs_ids, read_only=True,
                 ).result()
                 return self.send_json(200, {'case_id': case_id, 'possible_duplicates': [
-                    {key: row[key] for key in ('bug_id', 'title', 'status')} for row in dups
+                    {key: row[key] for key in ('bug_id', 'title', 'status', 'overlap_count', 'overlap_obs_ids')}
+                    for row in dups
                 ]})
             except ValueError as e:
                 return self.send_json(400, {'error': str(e)})

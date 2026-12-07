@@ -1234,7 +1234,7 @@ export function useRelateStore(initialWorkflowRole = 'DV') {
     }
   }, [applyWorkflowStateToWasm, computeLocalDvClusters]);
 
-  const checkDuplicateBugs = useCallback(async (obsIds, clusterId = '') => {
+  const checkDuplicateBugs = useCallback(async (obsIds, clusterId = '', signal) => {
     const mods = modsRef.current;
     const merged = new Map();
     if (clusterId && runRef.current && mods?.Q?.workflowDuplicateByCluster) {
@@ -1249,7 +1249,7 @@ export function useRelateStore(initialWorkflowRole = 'DV') {
     if (serverOnlineRef.current && curCase?.id && Array.isArray(obsIds) && obsIds.length) {
       try {
         const qs = `case=${encodeURIComponent(curCase.id)}&obs_ids=${encodeURIComponent(obsIds.join(','))}`;
-        const r = await fetch(resolveAsset(`api/workflow/duplicates?${qs}`), { cache: 'no-store' });
+        const r = await fetch(resolveAsset(`api/workflow/duplicates?${qs}`), { cache: 'no-store', signal });
         if (r.ok) {
           const data = await r.json();
           for (const d of data.possible_duplicates || []) {

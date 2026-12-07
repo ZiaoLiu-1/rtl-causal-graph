@@ -4,6 +4,8 @@ import shutil
 import sys
 import tempfile
 import unittest
+from contextlib import closing
+from time import perf_counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -33,6 +35,81 @@ class TestWorkspaceStore(unittest.TestCase):
         shutil.rmtree(self._tmp, ignore_errors=True)
         # Invariant F2 / E3.3: shipped store NEVER modified!
         self.assertEqual(_sha256(self.src_m01), self.src_sha_before)
+
+    def test_m06_cluster_duplicates_preserve_exact_overlap(self):
+        case = 'picorv32-m06'
+        source = ROOT / 'stores' / f'{case}.rl'
+        state = workspace_store.get_workflow_state(case, source)
+        obs_ids = next(row['obs_ids'] for row in state['dv_clusters'] if row['fail_count'] == 68)
+        self.assertEqual(len(set(obs_ids)), 68)
+        first, second = obs_ids[:2]
+
+        def file(ids, title):
+            return workspace_store.create_bug(case, source, {
+                'actor': 'dv_tester', 'role': 'DV', 'title': title, 'obs_ids': ids,
+            })
+
+        self.assertEqual(file(obs_ids, 'Entire cluster')['bug']['id'], 'BUG-1')
+        workspace = workspace_store.workspace_store_path(case, source)
+        workspace_sha = _sha256(workspace)
+        start = perf_counter()
+        exact = workspace_store.find_duplicate_bugs(case, source, obs_ids)
+        elapsed = perf_counter() - start
+        self.assertLess(elapsed, 5, f'68-observation duplicate check took {elapsed:.3f}s')
+        self.assertEqual(_sha256(workspace), workspace_sha)
+        self.assertEqual([(d['bug_id'], d['overlap_count'], d['overlap_obs_ids']) for d in exact],
+                         [('BUG-1', 68, sorted(obs_ids))])
+        self.assertGreater(exact[0]['shared_sites'], 0)
+        subset = workspace_store.find_duplicate_bugs(case, source, [first, second, first])
+        self.assertEqual([(d['bug_id'], d['overlap_count'], d['overlap_obs_ids']) for d in subset],
+                         [('BUG-1', 2, sorted([first, second]))])
+
+        filed = file([first], 'Same site, different observation from the next lookup')
+        self.assertEqual(filed['bug']['id'], 'BUG-2')
+        self.assertEqual(filed['possible_duplicates'][0]['overlap_obs_ids'], [first])
+        site_only = workspace_store.find_duplicate_bugs(case, source, [second])
+        by_id = {row['bug_id']: row for row in site_only}
+        self.assertEqual(by_id['BUG-1']['overlap_obs_ids'], [second])
+        self.assertEqual(by_id['BUG-2']['overlap_count'], 0)
+        self.assertEqual(by_id['BUG-2']['overlap_obs_ids'], [])
+        self.assertGreater(by_id['BUG-2']['shared_sites'], 0)
+
+        with closing(workspace_store._require_relate().connect(str(workspace), read_only=True)) as db:
+            no_site = workspace_store._q(db, """
+                MATCH (o:Obs {fail: false}) RETURN o.id AS id ORDER BY o.n LIMIT 1
+            """)[0]['id']
+        self.assertEqual(workspace_store.find_duplicate_bugs(case, source, [no_site]), [])
+        self.assertEqual(file([no_site], 'Disjoint observation')['possible_duplicates'], [])
+        direct_only = workspace_store.find_duplicate_bugs(case, source, [no_site])
+        self.assertEqual([(d['bug_id'], d['shared_sites'], d['overlap_obs_ids']) for d in direct_only],
+                         [('BUG-3', 0, [no_site])])
+        self.assertEqual({d['bug_id'] for d in workspace_store.find_duplicate_bugs(case, source, [second])},
+                         {'BUG-1', 'BUG-2'})
+        print(f'm06 duplicate check: {elapsed:.3f}s, 68 exact observations, '
+              f'{exact[0]["shared_sites"]} shared lines', flush=True)
+
+    def test_duplicate_shared_site_matches_previous_cypher(self):
+        case = 'picorv32-m01'
+        ids = ['p03_branches:trap:172', 'p03_branches:mem_addr:174']
+        workspace_store.create_bug(case, self.src_m01, {
+            'actor': 'dv_tester', 'role': 'DV', 'title': 'Archive mismatch', 'obs_ids': ids,
+        })
+        workspace = workspace_store.workspace_store_path(case, self.src_m01)
+        keys = ('bug_id', 'title', 'status', 'shared_sites')
+        with closing(workspace_store._require_relate().connect(str(workspace), read_only=True)) as db:
+            for selected in (ids, ['p03_branches:mem_valid:174']):
+                old = workspace_store._q(db, """
+                    MATCH (o1:Obs)-[:ROOT_EVENT]->(:Event)-[:CAUSED_BY]->*(e1:Event)-[:AT]->(l:Line)
+                    WHERE o1.id IN $obs_ids AND e1.delta = 'different'
+                    MATCH (b:Bug)-[:EVIDENCED_BY]->(o2:Obs)-[:ROOT_EVENT]->(:Event)-[:CAUSED_BY]->*(e2:Event)-[:AT]->(l)
+                    WHERE b.status IN ['filed', 'confirmed', 'fixed_unverified'] AND e2.delta = 'different'
+                    RETURN DISTINCT b.id AS bug_id, b.title AS title, b.status AS status,
+                                    count(DISTINCT l) AS shared_sites
+                    ORDER BY shared_sites DESC, b.id ASC
+                """, {'obs_ids': selected})
+                self.assertTrue(old)
+                actual = workspace_store._find_duplicate_bugs_in_db(db, selected)
+                self.assertEqual([{key: row[key] for key in keys} for row in actual], old)
 
     def test_workflow_lifecycle_preserves_evidence_digest_and_shipped_store(self):
         pre = workspace_store.get_workflow_state('picorv32-m01', self.src_m01)
