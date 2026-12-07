@@ -508,7 +508,7 @@ class Slicer:
             if parent is not None and parent != key: G['edges'].add((parent, key, dep))
             return key
         expanded_nodes = {}  # previously recorded bit instances, keyed like self.expanded
-        event_budgets = {}    # grouped root holds and matching memory writes
+        event_budgets = {}    # exact bit groups of register events and matching memory writes
         def expand_event(key, hops, nid):
             if hops <= event_budgets.get(key, -1):
                 return False
@@ -572,38 +572,37 @@ class Slicer:
                     for i in idx:
                         k, dec, own = self.last_assignment(cn, i, k0, root, branch_seen, hops)
                         if k < 0: continue                     # never assigned: initial value
-                        instance = (cn, i, k)
-                        if (not root and self.compress == 'instance'
-                                and self.expanded.get(instance, -1) >= hops):
-                            if record:
-                                prior = expanded_nodes[instance]
-                                if parent != prior:
-                                    G['edges'].add((parent, prior, via))
-                            continue
                         sub.setdefault((k, dec, own), []).append(i)
                     for (k, dec, own), ii in sub.items():
+                        if not root and self.compress == 'instance':
+                            needed = set(ii)
+                            remaining = []
+                            for i in ii:
+                                prior = expanded_nodes.get((cn, i, k))
+                                if (prior is None or event_budgets[prior] < hops
+                                        or not needed.issuperset(prior[1])):
+                                    remaining.append(i)
+                                elif record and parent != prior:
+                                    G['edges'].add((parent, prior, via))
+                            ii = remaining
+                            if not ii:
+                                continue
                         tw = D.edges[k] - 1
                         key = (cn, tuple(ii), tw)
                         nid = node(key, parent, via, kind='hold' if own else 'assign', cell=cn, reg=reg, bits=ii,
                                    k=k, hops=hops)
-                        if own:
+                        if own or self.compress == 'instance':
                             if not expand_event(key, hops, nid):
                                 continue
                         elif key in seen:
-                            if self.compress != 'instance' or all(
-                                self.expanded.get((cn, i, k), -1) >= hops for i in ii
-                            ):
-                                continue
-                            if G is not None:
-                                G['nodes'][nid]['hops'] = hops
+                            continue
                         seen.add(key)
                         if not own:
                             for i in ii:
                                 prev_bs = branch_seen.get((cn, i, dec))
                                 branch_seen[(cn, i, dec)] = (max(k, prev_bs[0]), max(hops, prev_bs[1])) if prev_bs else (k, hops)
                                 self.expanded[cn, i, k] = max(hops, self.expanded.get((cn, i, k), -1))
-                                if record:
-                                    expanded_nodes[cn, i, k] = nid
+                                expanded_nodes[cn, i, k] = key
                             al = self.assign_line(reg, dec)
                             if al:
                                 touch(nid, al, 'assign')
