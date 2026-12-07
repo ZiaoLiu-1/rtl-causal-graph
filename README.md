@@ -128,7 +128,7 @@ HTTP 422
 HTTP 200
 ```
 
-A rejected citation writes nothing. The accepted verdict stores the claim receipt in the workspace store: the claim and evidence rows from Step 3's proposal, its source `scripted_model` with the model label, and the status, reason and query ID. The verdict response does not contain the token. The server accepts a scripted source only with a matching token: a proposal without its token, with a different token or with a changed claim is refused with `CLAIM_SOURCE_UNVERIFIED`. A claim sent without `input_source`, such as one typed by hand, is recorded as `manual_input`.
+A rejected citation writes nothing. The accepted verdict stores the claim receipt in the workspace store: the claim and evidence rows from Step 3's proposal, its source `scripted_model` with the model label, and the status, reason and query ID. The verdict response does not contain the token. The server accepts a scripted source only with a matching token: a proposal without its token, with a different token or with a changed claim is refused with `CLAIM_SOURCE_UNVERIFIED`. The evidence check runs before the source check: a changed claim that the evidence still supports is refused with `CLAIM_SOURCE_UNVERIFIED`, while a changed DUT value fails the evidence check first and returns `VALUE_MISMATCH`. A claim sent without `input_source`, such as one typed by hand, is recorded as `manual_input`.
 
 ### Step 6. DV reads the result back
 
@@ -243,14 +243,14 @@ The browser imports a compact export into a fresh **in-memory Relate WASM graph*
 
 | Capability | Local CLI / server |
 |---|---|
-| Overview, waveform, causal graph, guided trace and Cypher console | In-tab WASM |
+| Triage, waveform, causal graph, guided trace and Cypher console | In-tab WASM |
 | Load a custom native store | `rtl-graph open <store.rl>` exports it for the browser |
 | Copy the focused file and line | Yes, with a VS Code link for verified local source |
 | Run RV32I probes and append results | Supported bundled cases with Icarus Verilog and Yosys |
 | Open-ended agent and AI-drafted probes | Optional, server-side `OPENAI_API_KEY` (see AI model: what judges need) |
 | Native MCP access | `rtl-graph mcp <store.rl>` with the Relate CLI |
 
-Select **Graph** for the selected observation's cone: recorded dependencies within two `CAUSED_BY` relationships of its failed pin (`*0..2`). Suite-wide views use other traversals. Arrows point from driver to consumer. The slicer's separate budget allows two **control** hops plus intervening data dependencies. The waveform and datapath can follow these longer paths.
+Select **Graph**, then **Event graph**, for the selected observation's cone (Graph opens on **Suite convergence**): recorded dependencies within two `CAUSED_BY` relationships of its failed pin (`*0..2`). Suite-wide views use other traversals. Arrows point from driver to consumer. The slicer's separate budget allows two **control** hops plus intervening data dependencies. The waveform and datapath can follow these longer paths.
 
 ## Local install without Docker
 
@@ -258,7 +258,7 @@ Use Python 3.11 or newer with `relate-db` from `requirements.txt`, and Node.js 2
 
 There are three ways to get a store or a config:
 
-- **Build from existing artifacts.** `rtl-graph build` with a reviewed config, the DUT Verilog, per-test Yosys replay artifacts (`word.json`, `pre.il`, `full.vcd`) and reference expectations needs Python and `relate-db`, not Icarus or Yosys. With only `python3`, `node` and `which` on PATH, the m06 example in CLI built 911 observations and 26,970 events.
+- **Build from existing artifacts.** `rtl-graph build` with a reviewed config, the DUT Verilog, per-test Yosys replay artifacts (`word.json`, `pre.il`, `full.vcd`) and reference expectations, plus a `mutants.json` file in the folder passed to `--cases` (a JSON array of planted-change records; write `[]` for a design with none, otherwise the build stops with `FileNotFoundError`) needs Python and `relate-db`, not Icarus or Yosys. With only `python3`, `node` and `which` on PATH, the m06 example in CLI built 911 observations and 26,970 events.
 - **Live simulation.** **+ Test** probes and the testcase runner need `iverilog`, `vvp` and `yosys`. Without them `/api/status` reports `runner: false`.
 - **Yosys-assisted discovery.** `rtl-graph init` uses Yosys to propose the top module, clock, reset and outputs for review. Without Yosys it writes a draft with no outputs for you to fill in.
 
@@ -289,7 +289,7 @@ On Linux the files in `out/` are owned by root. With the local install, use the 
 | Element | Meaning |
 |---|---|
 | `(:Obs {n, id, test, out, start_edge, actual, expected, fail})` | One output pin value checked against golden; `fail = true` on mismatch |
-| `(:Event {n, obs, kind, signal, edge, time_ns, value, pre_value, ref_value, delta, bit_mask})` | One event on a failure's causal DAG. `kind` is `assign` (register write), `mem_write`, `hold` (the register kept its own bit, see `pipeline/slicer.py`; 36 in m01) or `pin_mismatch` (the failing pin, the root). `delta` compares with the reference run: `different`, `same`, `unknown` (an X value prevents the comparison) or `no_ref` (no reference value; in the shipped stores, the memory writes) |
+| `(:Event {n, obs, kind, signal, edge, time_ns, value, pre_value, ref_value, delta, bit_mask})` | One event on a failure's causal DAG. `kind` is `assign` (register write), `mem_write`, `hold` (the register kept its own bit, see `pipeline/slicer.py`; 36 in m01) or `pin_mismatch` (the failing pin, the root). `delta` compares the whole recorded word with the reference run at the same edge (`bit_mask` is stored separately and not applied): `different`, `same`, `unknown` (an X value prevents the comparison) or `no_ref` (no reference value; in the shipped stores, the memory writes) |
 | `(:Line {no, text})` | One line of the Verilog source. The browser adds `passing_reads`, computed from passing `TOUCHES`; native stores have no such property |
 | `(Obs)-[:ROOT_EVENT]->(Event)` | Connects each failing check to its wrong pin event |
 | `(Event)-[:CAUSED_BY {via_kind, via_line, is_primary, edge_uid}]->(Event)` | Observation-scoped multi-parent causal DAG edges from effect to earlier cause (`data` or `control` at `via_line`), preserving reconvergent diamond paths. Cause and effect can share a clock edge: m01 has 36 same-edge pairs, such as a `mem_valid` pin mismatch caused by a `hold` |
