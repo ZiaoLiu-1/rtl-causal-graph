@@ -12,8 +12,7 @@ import { buildOracleMetadata } from '../engine/handoff.js';
 const CLI_CARDS = [
   { label: 'One-command Docker (EDA + Relate + self-test)', cmd: 'docker compose up' },
   { label: 'Open a compatible existing .rl store', cmd: 'python3 agent/server.py --store stores/picorv32-m01.rl' },
-  { label: 'Clone and scan a Verilog repo to draft config', cmd: 'npx rtl-causal-graph docker --repo https://github.com/<org>/<repo>' },
-  { label: 'Read-only Relate stdio MCP server', cmd: 'npx rtl-causal-graph mcp stores/picorv32-m01.rl' },
+  { label: 'Read-only Relate stdio MCP server (run inside the checkout)', cmd: 'npx rtl-causal-graph mcp stores/picorv32-m01.rl' },
 ];
 
 function StimulusInspectModal({ open, onClose, data, loading, error, onForkProbe, canRun }) {
@@ -685,7 +684,7 @@ export function TriageView({
               <TerminalSquare size={14} style={{ color: 'var(--ink-3)' }} />
             </div>
             <p className="ov-panel-sub" style={{ margin: '0 0 10px' }}>
-              Open any compatible <code>.rl</code> store directly, or build from a reviewed config, DUT Verilog, prepared per-test <code>word.json</code> / <code>full.vcd</code> for DUT and reference, and DUT <code>pre.il</code>.
+              Open a compatible existing <code>.rl</code> store directly, or build one from a reviewed config, the DUT Verilog source, per-test <code>word.json</code> / <code>full.vcd</code> for DUT and reference, and the DUT <code>pre.il</code>. Building from these needs Python and <code>relate-db</code>, not Icarus or Yosys.
             </p>
             <div className="cli-mini-list">
               {CLI_CARDS.map(card => (
