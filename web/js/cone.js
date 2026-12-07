@@ -50,7 +50,7 @@ function disclosureLabel(group, events, expanded) {
     (row.guard != null ? ' @ L' + row.guard : '') + ' · ' + (a === b ? 'Edge ' + a : 'Edges ' + a + '–' + b);
 }
 
-export function renderCone(host, rows, { pathIds, focus, expanded, caption, onSelect, onExpand, canSelect }) {
+export function renderCone(host, rows, { pathIds, focus, expanded, caption, onSelect, onExpand, canSelect, rovingFocus = false }) {
   const oldScroll = host.querySelector('.cone-scroll');
   const pathKey = [...pathIds].join(',');
   const scrollLeft = oldScroll?.scrollLeft;
@@ -111,7 +111,7 @@ export function renderCone(host, rows, { pathIds, focus, expanded, caption, onSe
   const scroller = document.createElement('div');
   scroller.className = 'cone-scroll';
   scroller.dataset.path = pathKey;
-  const canvas = svg('svg', { width: columns.length * pitch, height: y, role: 'group', 'aria-label': caption });
+  const canvas = svg('svg', { width: columns.length * pitch, height: y, role: 'group', ...(rovingFocus ? { tabindex: 0 } : {}), 'aria-label': caption });
   const defs = svg('defs', {});
   for (const kind of ['control', 'data']) {
     const marker = svg('marker', { id: 'cone-tip-' + kind, markerWidth: 7, markerHeight: 7,
@@ -154,7 +154,8 @@ export function renderCone(host, rows, { pathIds, focus, expanded, caption, onSe
     const interactive = canSelect(r.event);
     const node = svg('g', { class: 'cone-node' + (r.event_kind === 'pin_mismatch' ? ' pin' : '') +
       (focus === r.event ? ' focus' : ''), 'data-event': r.event, 'aria-label': title,
-      role: interactive ? 'button' : 'group', ...(interactive ? { tabindex: 0 } : {}) });
+      role: interactive ? (rovingFocus ? 'graphics-symbol' : 'button') : 'group',
+      ...(interactive && !rovingFocus ? { tabindex: 0 } : {}) });
     node.append(svg('title', {}, title), svg('rect', { x, y, width, height: cardH, rx: 5 }));
     const textLimit = Math.floor((width - 18) / 7);
     const short = s => String(s).length > textLimit ? String(s).slice(0, textLimit - 1) + '…' : s;
@@ -172,10 +173,23 @@ export function renderCone(host, rows, { pathIds, focus, expanded, caption, onSe
     canvas.append(node);
   }
 
+  if (rovingFocus) {
+    canvas.addEventListener('keydown', e => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      const selectable = nodes.filter(r => canSelect(r.event));
+      if (!selectable.length) return;
+      e.preventDefault();
+      const curIdx = Math.max(0, selectable.findIndex(r => r.event === focus));
+      const next = selectable[(curIdx + (e.key === 'ArrowRight' ? 1 : -1) + selectable.length) % selectable.length];
+      if (next) onSelect(next.event);
+    });
+  }
+
   if (disclosures.length) {
     const strip = document.createElement('div');
     strip.className = 'cone-disclosures';
-    for (const g of disclosures) {
+    const list = rovingFocus ? disclosures.slice(0, 1) : disclosures;
+    for (const g of list) {
       const btn = document.createElement('button');
       btn.type = 'button'; btn.className = 'btn xs'; btn.dataset.group = g.key;
       btn.textContent = disclosureLabel(g, events, expanded.has(g.key));

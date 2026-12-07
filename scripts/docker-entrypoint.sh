@@ -70,7 +70,7 @@ run_selftest_background() {
   fi
 
   # Delay & nice background self-tests so initial browser load gets uncontended CPU (Claude Day-1 guardrail #5).
-  write_status "running" "queued (starts after UI ready)" "" ""
+  # Initial "running" status was already written atomically via POSIX printf before spawning this subshell.
   sleep "${RTL_GRAPH_SELFTEST_DELAY:-12}"
 
   write_status "running" "1/3 Relate WASM queries" "" ""

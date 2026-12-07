@@ -478,11 +478,24 @@ _local_resources_cache = None
 
 
 def local_case_resources():
-    """Match the exported Line table to the on-disk RTL used by the bundled simulator."""
+    """Match the exported Line table to the on-disk RTL used by the bundled simulator.
+
+    Fast path: when web/cases.json declares dut_rtl_sha256 matching on-disk project.v and the
+    matching export archive exists, skip decompressing ~30 MB of gzipped JSON on first /api/status.
+    Falls back to full line-by-line verification for custom overlays or modified RTL files.
+    """
     global _local_resources_cache
     if _custom_overlay is None and _local_resources_cache is not None:
         return _local_resources_cache
     base = ROOT / 'examples' / 'picorv32'
+    manifest_shas = {}
+    if _custom_overlay is None:
+        try:
+            for item in json.loads((ROOT / 'web' / 'cases.json').read_text()):
+                if isinstance(item, dict) and item.get('id') and item.get('dut_rtl_sha256'):
+                    manifest_shas[str(item['id'])] = str(item['dut_rtl_sha256']).strip().lower()
+        except (OSError, ValueError):
+            manifest_shas = {}
     sources = {}
     for short in ('m06', 'm22', 'm01'):
         case_id = f'picorv32-{short}'
@@ -492,9 +505,16 @@ def local_case_resources():
                 continue
             data_dir = _custom_overlay['data_dir']
         src = base / 'cases' / short / 'project.v'
+        gz_path = data_dir / f'{case_id}.json.gz'
         try:
+            if not src.is_file() or not gz_path.is_file():
+                continue
+            want_sha = manifest_shas.get(case_id)
+            if want_sha and (_sha256_file(src) or '').lower() == want_sha:
+                sources[case_id] = str(src.resolve())
+                continue
             lines = src.read_text().split('\n')  # Same indexing as build_graph, including the trailing empty line.
-            with gzip.open(data_dir / f'{case_id}.json.gz', 'rt') as f:
+            with gzip.open(gz_path, 'rt') as f:
                 recorded = json.load(f)['lines']['rows']
             # The export blanks out inactive preprocessor branches and strips trailing whitespace.
             if len(lines) == len(recorded) and all(

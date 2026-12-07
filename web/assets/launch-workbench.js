@@ -8,13 +8,36 @@ let rootEl = null;
 let savedTheme = null;
 
 const LANDING_SELECTORS = '.nav, #top, .closing, .actionbar, .nav__sheet, [data-landing-only]';
+const detachedLandingNodes = [];
 
 function setLandingDomHidden(hidden) {
-  document.querySelectorAll(LANDING_SELECTORS).forEach(el => {
-    el.hidden = hidden;
-    if (hidden) el.style.setProperty('display', 'none', 'important');
-    else el.style.removeProperty('display');
-  });
+  if (hidden) {
+    // E2.1: Physically detach landing DOM (including illustrative Hero mock cards) while workspace is mounted
+    // so full-document DOM scans on DV Desk never encounter hidden Hero artwork, while Home re-attaches cleanly.
+    const nodes = Array.from(document.querySelectorAll(LANDING_SELECTORS));
+    const topNodes = nodes.filter(el => !nodes.some(other => other !== el && other.contains(el)));
+    for (const el of topNodes) {
+      if (!el.parentNode) continue;
+      const placeholder = document.createComment('rtl-landing-detached');
+      el.parentNode.insertBefore(placeholder, el);
+      el.remove();
+      detachedLandingNodes.push({ el, placeholder });
+    }
+  } else {
+    while (detachedLandingNodes.length) {
+      const { el, placeholder } = detachedLandingNodes.pop();
+      el.hidden = false;
+      el.style.removeProperty('display');
+      if (placeholder.parentNode) {
+        placeholder.parentNode.insertBefore(el, placeholder);
+        placeholder.remove();
+      }
+    }
+    document.querySelectorAll(LANDING_SELECTORS).forEach(el => {
+      el.hidden = false;
+      el.style.removeProperty('display');
+    });
+  }
 }
 
 function setLandingSheetsDisabled(disabled) {
@@ -67,6 +90,7 @@ function hasWorkspaceDeepLink(params) {
     || params.has('obsId')
     || params.has('handoff')
     || params.has('case')
+    || window.location.hash === '#workspace'
   );
 }
 
@@ -96,7 +120,7 @@ function returnToLanding({ push = true } = {}) {
   if (rootEl) rootEl.style.display = 'none';
   if (push) {
     const url = new URL(window.location.href);
-    ['app', 'role', 'step', 'cluster', 'bug', 'view', 'tour', 'case', 'obs', 'obsId', 'sha', 'focus', 'path', 'ruled', 'win', 'mode', 'ctx', 'handoff', 'line'].forEach(k => url.searchParams.delete(k));
+    ['app', 'role', 'step', 'sub', 'diagram', 'cluster', 'bug', 'view', 'tour', 'case', 'obs', 'obsId', 'sha', 'focus', 'path', 'ruled', 'win', 'mode', 'ctx', 'handoff', 'line'].forEach(k => url.searchParams.delete(k));
     history.pushState({ surface: 'landing' }, '', url.pathname + url.search);
   }
   window.scrollTo({ top: 0, behavior: 'instant' });

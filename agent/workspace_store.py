@@ -337,7 +337,29 @@ def reset_workspace_store(case_id: str, source_store: Path) -> bool:
     return removed
 
 
-def dut_rtl_info(case_id: str, source_store: Path) -> dict:
+def replay_command_for_program(case_id: str, source_store: Path, program: str | None = None) -> str:
+    """Return an executable, directory-aware replay command for a case/program (E2.2)."""
+    short = case_id.split('-', 1)[1] if str(case_id).startswith('picorv32-') else str(case_id)
+    case_dir = ROOT / 'examples' / 'picorv32' / 'cases' / short
+    safe_prog = re.sub(r'[^A-Za-z0-9_.-]+', '', str(program or '').strip())
+    if safe_prog and case_dir.is_dir():
+        prog_dir = case_dir / safe_prog
+        if (prog_dir / 'run.ys').is_file() and (prog_dir / 'pins.fst').is_file():
+            return f'cd examples/picorv32/cases/{short}/{safe_prog} && yosys -q -s run.ys'
+        if (case_dir / 'project.v').is_file():
+            return f'python3 pipeline/run_testcase.py --case {case_id} --name {safe_prog} --asm-file {safe_prog}.s'
+    if case_dir.is_dir():
+        for cand in ('p03_branches', 'p01_alu', 'p07_loop'):
+            pdir = case_dir / cand
+            if (pdir / 'run.ys').is_file() and (pdir / 'pins.fst').is_file():
+                return f'cd examples/picorv32/cases/{short}/{cand} && yosys -q -s run.ys'
+        for pdir in sorted(case_dir.iterdir()):
+            if pdir.is_dir() and (pdir / 'run.ys').is_file() and (pdir / 'pins.fst').is_file():
+                return f'cd examples/picorv32/cases/{short}/{pdir.name} && yosys -q -s run.ys'
+    return f'python3 agent/server.py --store {source_store}'
+
+
+def dut_rtl_info(case_id: str, source_store: Path, program: str | None = None) -> dict:
     short = case_id.split('-', 1)[1] if str(case_id).startswith('picorv32-') else case_id
     dut = ROOT / 'examples' / 'picorv32' / 'cases' / short / 'project.v'
     if dut.is_file():
@@ -350,14 +372,14 @@ def dut_rtl_info(case_id: str, source_store: Path) -> dict:
             'label': f'{case_id} DUT revision',
             'oracle': 'Differential golden RTL (open-loop Yosys pin replay for archived programs)',
             'sample_phase': 'pre-posedge (edge_ns + 9.999 ns)',
-            'replay_command': f'yosys -s examples/picorv32/cases/{short}/run.ys',
+            'replay_command': replay_command_for_program(case_id, source_store, program),
         }
     src_sha = _sha256_file(Path(source_store).resolve()) or ''
     return {
         'id': f"rev-{case_id}-{(src_sha or 'unknown')[:12]}",
         'case_id': case_id,
         'rtl_path': None,
-        'rtl_sha': src_sha,
+        'rtl_sha': '',
         'label': f'{case_id} store',
         'oracle': 'Custom .rl store evidence',
         'sample_phase': 'recorded sample phase',
@@ -423,7 +445,7 @@ def _ensure_baseline_run_in_db(db, case_id: str, rev: dict) -> dict:
     return {'id': run_id}
 
 
-def _compute_dv_clusters_in_db(db) -> list[dict]:
+def _compute_dv_clusters_in_db(db, case_id: str = '', source_store: Path | None = None) -> list[dict]:
     """Group failing Obs by shared upstream divergence site using Relate Cypher, returning strictly DV-safe fields (E2.1, E4.4)."""
     rows = _q(db, """
         MATCH (o:Obs {fail: true})-[:ROOT_EVENT]->(:Event)-[:CAUSED_BY]->*(e:Event {kind: 'assign'})-[:AT]->(l:Line)
@@ -459,6 +481,7 @@ def _compute_dv_clusters_in_db(db) -> list[dict]:
             ORDER BY o.start_edge ASC, o.n ASC LIMIT 1
         """, {'ids': obs_ids})
         rep = first_row[0] if first_row else {'id': obs_ids[0], 'edge': r.get('first_edge') or 0}
+        rep_prog = str(rep.get('test') or (programs[0] if programs else ''))
         clusters.append({
             'cluster_id': f'cluster-{code}',
             'label': f'Shared upstream cause site {code}',
@@ -472,6 +495,7 @@ def _compute_dv_clusters_in_db(db) -> list[dict]:
             'sample_out': rep.get('out') or (pins[0] if pins else ''),
             'sample_actual': rep.get('actual'),
             'sample_expected': rep.get('expected'),
+            'replay_command': replay_command_for_program(case_id, source_store, rep_prog) if (case_id and source_store) else '',
         })
         if len(clusters) >= 8:
             break
@@ -503,6 +527,7 @@ def _compute_dv_clusters_in_db(db) -> list[dict]:
                 'sample_out': str(r['pin']),
                 'sample_actual': None,
                 'sample_expected': None,
+                'replay_command': replay_command_for_program(case_id, source_store, str(r['prog'])) if (case_id and source_store) else '',
             })
     return clusters
 
@@ -946,7 +971,7 @@ def get_workflow_state(case_id: str, source_store: Path, include_probes: bool = 
         """)
         ev_digest = compute_evidence_digest(db)
         counts = _workspace_counts(db)
-        dv_clusters = _compute_dv_clusters_in_db(db)
+        dv_clusters = _compute_dv_clusters_in_db(db, case_id, source_store)
         default_archived_run = {
             'id': f'run-archived-{case_id}',
             'kind': 'archived_suite',
@@ -1003,11 +1028,16 @@ def create_bug(case_id: str, source_store: Path, payload: dict) -> dict:
     ws_path = ensure_workspace_store(case_id, source_store)
     db = relate.connect(str(ws_path))
     try:
-        found_obs = _q(db, 'MATCH (o:Obs) WHERE o.id IN $ids RETURN o.id AS id, o.n AS n', {'ids': obs_ids})
+        found_obs = _q(
+            db,
+            'MATCH (o:Obs) WHERE o.id IN $ids RETURN o.id AS id, o.n AS n, o.test AS test, o.start_edge AS edge ORDER BY o.start_edge ASC, o.n ASC',
+            {'ids': obs_ids},
+        )
         found_set = {r['id'] for r in found_obs}
         missing = [oid for oid in obs_ids if oid not in found_set]
         if missing:
             raise ValueError(f'Unknown evidence obs_id(s): {missing}')
+        primary_program = str(found_obs[0].get('test') or '') if found_obs else ''
 
         # Cypher duplicate detection: open bugs whose evidenced Obs share a causal write site (:Line)
         dups = _q(db, """
@@ -1021,7 +1051,7 @@ def create_bug(case_id: str, source_store: Path, payload: dict) -> dict:
 
         rev = _ensure_revision_in_db(db, case_id, source_store)
         _ensure_baseline_run_in_db(db, case_id, rev)
-        dut_meta = dut_rtl_info(case_id, source_store)
+        dut_meta = dut_rtl_info(case_id, source_store, primary_program)
         existing_cnt = int(_q(db, 'MATCH (b:Bug) RETURN count(b) AS c')[0]['c'])
         bug_id = str(payload.get('id') or f'BUG-{existing_cnt + 1}').strip()
         while _q(db, 'MATCH (b:Bug {id: $id}) RETURN b.id AS id', {'id': bug_id}):
@@ -1037,7 +1067,12 @@ def create_bug(case_id: str, source_store: Path, payload: dict) -> dict:
         hypothesis = str(payload.get('hypothesis') or '').strip()[:1000]
         oracle = str(payload.get('oracle') or dut_meta.get('oracle') or '').strip()[:300]
         sample_phase = str(payload.get('sample_phase') or dut_meta.get('sample_phase') or '').strip()[:160]
-        replay_command = str(payload.get('replay_command') or dut_meta.get('replay_command') or '').strip()[:400]
+        raw_replay = str(payload.get('replay_command') or '').strip()
+        # E2.2: Always ensure an executable directory-aware replay command for the filed program (reject legacy case-root path).
+        if not raw_replay or re.match(r'^yosys\s+-s\s+examples/picorv32/cases/[^/]+/run\.ys$', raw_replay):
+            replay_command = str(dut_meta.get('replay_command') or '').strip()[:400]
+        else:
+            replay_command = raw_replay[:400]
         owner_role = str(payload.get('owner_role') or 'RTL').strip()
 
         _q(db, """
@@ -1369,7 +1404,7 @@ def seed_demo_bug(case_id: str, source_store: Path) -> dict:
         'hypothesis': f"All {c0['fail_count']} mismatches in this cluster group to {c0['label']}.",
         'oracle': dut.get('oracle') or '',
         'sample_phase': dut.get('sample_phase') or '',
-        'replay_command': dut.get('replay_command') or '',
+        'replay_command': c0.get('replay_command') or dut.get('replay_command') or '',
         'actor': 'dv_demo',
         'role': 'DV',
     })

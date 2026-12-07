@@ -43,7 +43,7 @@ function badge(parent, x, y, label) {
 }
 
 export function renderDiagram(host, model, {
-  onPick, onPickControl, showCtx = false, preserveScrollLeft = null, animate = false,
+  onPick, onPickControl, showCtx = false, preserveScrollLeft = null, animate = false, rovingFocus = false,
 } = {}) {
   host.textContent = '';
   // columns share the visible width (within limits); a long trail scrolls, and opens at its right end
@@ -77,6 +77,7 @@ export function renderDiagram(host, model, {
   const row = document.createElement('div'); row.className = 'dg-row'; host.appendChild(row);
   const names = el('svg', { width: LEFT, height, viewBox: `0 0 ${LEFT} ${height}`, class: 'dg-names', 'aria-hidden': 'true' }, row);
   const svg = el('svg', { width: width - LEFT, height, viewBox: `${LEFT} 0 ${width - LEFT} ${height}`, role: 'group',
+    ...(rovingFocus ? { tabindex: 0 } : {}),
     'aria-label': model.aria || 'Timing diagram of the cause trail' }, row);
   const defs = el('defs', {}, svg);
   const hatch = el('pattern', { id: 'hatch', width: 6, height: 6, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' }, defs);
@@ -122,8 +123,14 @@ export function renderDiagram(host, model, {
       const preStart = X - HALF, postEnd = joinNext ? cx.get(next.edge) : X + HALF;
       const held = f.pre != null && f.pre === f.post;
       const ids = f.ids || [f.n];
-      const g = el('g', { class: 'dg-frag' + (f.focus ? ' focus' : '') + (f.pin ? ' pin' : ''), 'data-n': f.n,
-        'data-ids': ids.join(' '), tabindex: 0, role: 'button', 'aria-label': f.title }, fragLayer);
+      const g = el('g', {
+        class: 'dg-frag' + (f.focus ? ' focus' : '') + (f.pin ? ' pin' : ''),
+        'data-n': f.n,
+        'data-ids': ids.join(' '),
+        role: rovingFocus ? 'graphics-symbol' : 'button',
+        ...(rovingFocus ? {} : { tabindex: 0 }),
+        'aria-label': f.title,
+      }, fragLayer);
       el('title', {}, g).textContent = f.title;
 
       const x0 = held ? (joinPrev ? X - 4 : preStart) : X + 5;
@@ -205,7 +212,9 @@ export function renderDiagram(host, model, {
     }
     const ctrl = a.kind === 'control';
     const target = ctrl ? el('g', {
-      class: 'dg-control', role: 'button', tabindex: 0,
+      class: 'dg-control',
+      role: rovingFocus ? 'graphics-symbol' : 'button',
+      ...(rovingFocus ? {} : { tabindex: 0 }),
       'data-from': a.from, 'data-to': a.to, 'data-guard': a.guard,
       'aria-label': 'Inspect control guard: ' + a.title,
     }, arrowLayer) : arrowLayer;
@@ -247,7 +256,16 @@ export function renderDiagram(host, model, {
   }
   svg.addEventListener('click', ev => pick(ev.target));
   svg.addEventListener('keydown', ev => {
-    if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.closest('[role="button"]')) {
+    if (rovingFocus && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) {
+      const frags = Array.from(svg.querySelectorAll('.dg-frag'));
+      if (!frags.length) return;
+      ev.preventDefault();
+      const curIdx = Math.max(0, frags.findIndex(el => el.classList.contains('focus')));
+      const nextIdx = (curIdx + (ev.key === 'ArrowRight' ? 1 : -1) + frags.length) % frags.length;
+      pick(frags[nextIdx]);
+      return;
+    }
+    if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.closest('[role="button"], .dg-frag, .dg-control')) {
       ev.preventDefault();
       pick(ev.target);
     }

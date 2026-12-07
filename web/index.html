@@ -357,17 +357,17 @@
         <a class="nav__link" href="#workspace">Product <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
         <div class="nav__menu">
           <div class="wrap grid">
-            <a class="menu-card span-4" href="#workspace" data-launch="debug">
+            <a class="menu-card span-4" href="?app=1&view=debug" data-launch="debug">
               <div class="panel"><img class="frame__img" src="assets/img/nav-debugger.webp" alt="Synchronized waveform, causal datapath, and Verilog source pane" width="800" height="600" loading="lazy" decoding="async"></div>
               <span class="t-card">Causal debugger</span>
               <span class="t-small muted">Step backward from any failing output pin</span>
             </a>
-            <a class="menu-card span-4" href="#how" data-launch="graph">
+            <a class="menu-card span-4" href="?app=1&view=graph" data-launch="graph">
               <div class="panel"><img class="frame__img" src="assets/img/nav-graph.webp" alt="Relate suite convergence graph connecting tests, pins, signals, and lines" width="800" height="600" loading="lazy" decoding="async"></div>
               <span class="t-card">Suite graph</span>
               <span class="t-small muted">Dagre, ELK, and custom layouts in browser WASM</span>
             </a>
-            <a class="menu-card span-4" href="#cli" data-launch="rtl">
+            <a class="menu-card span-4" href="?app=1&view=rtl" data-launch="rtl">
               <div class="panel"><img class="frame__img" src="assets/img/nav-rtl.webp" alt="Complete 3,050-line PicoRV32 Verilog source organized by hardware block" width="800" height="600" loading="lazy" decoding="async"></div>
               <span class="t-card">Verilog source</span>
               <span class="t-small muted">Inspect all 3,050 lines with live Cypher coverage</span>
@@ -381,7 +381,7 @@
       <div class="nav__item"><a class="nav__link" href="#cli">Docker</a></div>
     </nav>
     <div class="nav__actions">
-      <a class="btn btn--primary" href="#workspace" data-launch="role">Open Workbench</a>
+      <a class="btn btn--primary" href="?app=1" data-launch="role">Open Workbench</a>
     </div>
     <button class="nav__toggle" type="button" aria-expanded="false" aria-label="Menu">
       <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 13h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
@@ -397,8 +397,8 @@
         <h1 id="hero-h">RTL causal debugger for Verilog silicon</h1>
         <p class="hero__lead">Triage failing testbenches in browser Relate WASM, trace cross-cycle register writes, and hand off verifiable evidence to RTL owners.</p>
         <div class="btn-row">
-          <a class="btn btn--primary" href="#workspace" data-launch="role">Open Workbench<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
-          <a class="btn btn--secondary" href="#workspace" data-launch="rtl">Browse RTL</a>
+          <a class="btn btn--primary" href="?app=1" data-launch="role">Open Workbench<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+          <a class="btn btn--secondary" href="?app=1&view=rtl" data-launch="rtl">Browse RTL</a>
         </div>
         <p class="hero__proof">Blind-safe on load: 3 PicoRV32 suites shipped, zero reference diffs or receipts fetched until opt-in.</p>
       </div>
@@ -441,7 +441,7 @@
         <h2 id="workspace-h" class="span-5">One shared evidence link from DV triage to RTL debug</h2>
         <div class="span-6 start-7 stack-4">
           <p class="t-body">DV engineers isolate a representative failing test, inspect the oracle policy, and send a fingerprinted handoff packet. RTL owners reopen the exact signal, cycle window, and Verilog line without guesswork.</p>
-          <a class="link" href="#how" data-launch="triage">Open live Triage workspace</a>
+          <a class="link" href="?app=1" data-launch="role">Open live Workbench</a>
         </div>
       </div>
       <div class="ui app fill" role="img" aria-label="Neutral example workbench showing failing uart_bus_ctrl pin checks beside synchronized Verilog source and a DV-to-RTL evidence handoff note" data-ui-pause-host>
@@ -560,7 +560,7 @@
             <li>Reference-delta flags reject equal-value upstream lines before false leads appear.</li>
             <li>Zero mutation notes or planted diffs load during blind graph inspection.</li>
           </ul>
-          <div><a class="link" href="#workspace" data-launch="graph">Open the causal graph</a></div>
+          <div><a class="link" href="?app=1&view=graph" data-launch="graph">Open the causal graph</a></div>
         </div>
         <div class="frame frame--split frame--lit span-6 start-7">
           <div class="dg" data-diagram data-dg-still>
@@ -595,7 +595,7 @@
         <div class="span-5 stack-4">
           <h2 id="faq-h">Questions</h2>
           <p class="t-lead">How blind inspection, local Docker builds, and custom Verilog designs work.</p>
-          <div><a class="link" href="#how" data-launch="tour">Try 6-step tour</a></div>
+          <div><a class="link" href="?app=1&view=overview&tour=1" data-launch="tour">Try 6-step tour</a></div>
         </div>
         <div class="faq span-6 start-7">
           <div class="faq__item">
@@ -635,7 +635,7 @@
             <li>Fetch flag (m22): 7 of 7 programs fail across 53 of 911 recorded pin checks.</li>
             <li>Branch decode (m01): 1 of 7 programs fails across 37 of 886 recorded pin checks.</li>
           </ul>
-          <div><a class="link" href="#workspace" data-launch="rtl">Browse all 3,050 Verilog lines</a></div>
+          <div><a class="link" href="?app=1&view=rtl" data-launch="rtl">Browse all 3,050 Verilog lines</a></div>
         </div>
         <div class="frame frame--split frame--lit span-6 start-7">
           <div class="stage">
@@ -678,7 +678,7 @@
     <div class="closing__cta close--word">
       <div class="section-head section-head--split">
         <h2 id="close-h">Triage a failing suite and hand off verifiable proof</h2>
-        <a class="btn btn--primary" href="#workspace" data-launch="triage">Open Triage<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+        <a class="btn btn--primary" href="?app=1" data-launch="role">Open Workbench<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
       </div>
       <p class="close__word" aria-hidden="true">RTL Causal Graph</p>
     </div>
@@ -691,17 +691,17 @@
         <div class="span-2 footer__col">
           <h3>Product</h3>
           <ul>
-            <li><a href="#workspace" data-launch="triage">DV Triage</a></li>
-            <li><a href="#workspace" data-launch="debug">RTL Debug</a></li>
-            <li><a href="#workspace" data-launch="graph">Suite graph</a></li>
-            <li><a href="#workspace" data-launch="rtl">Browse RTL</a></li>
+            <li><a href="?app=1&role=dv" data-launch="dv">DV Desk</a></li>
+            <li><a href="?app=1&role=rtl" data-launch="rtl-desk">RTL Desk</a></li>
+            <li><a href="?app=1&view=graph" data-launch="graph">Suite graph</a></li>
+            <li><a href="?app=1&view=rtl" data-launch="rtl">Browse RTL</a></li>
           </ul>
         </div>
         <div class="span-2 footer__col">
           <h3>Workflow</h3>
           <ul>
             <li><a href="#how">Three stages</a></li>
-            <li><a href="#how" data-launch="tour">6-step tour</a></li>
+            <li><a href="?app=1&view=overview&tour=1" data-launch="tour">6-step tour</a></li>
             <li><a href="#mechanism">Relate graph</a></li>
           </ul>
         </div>

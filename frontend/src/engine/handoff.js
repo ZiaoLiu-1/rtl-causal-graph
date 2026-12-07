@@ -249,6 +249,9 @@ export function buildInvestigationPacket({
   namedQueries = [],
   investigatorNotes = null,
   embedBaseExport = false,
+  actingRole = null,
+  actingActor = null,
+  workflowProvenance = null,
 }) {
   const activeCase = store.activeCase;
   if (!activeCase) throw new Error('No active case loaded.');
@@ -392,6 +395,9 @@ export function buildInvestigationPacket({
   const isCustomOrigin = Boolean(activeCase.custom || store.agent?.customStore);
   const embeddedActive = Boolean(embedBaseExport && rawBaseText);
 
+  const resolvedRole = String(actingRole || notes.role || 'DV').trim().toUpperCase();
+  const resolvedActor = String(actingActor || notes.actor || '').trim() || null;
+
   const packet = {
     schema_version: HANDOFF_SCHEMA_VERSION,
     query_contract_version: HANDOFF_QUERY_CONTRACT_VERSION,
@@ -403,6 +409,7 @@ export function buildInvestigationPacket({
       top: store.meta?.top || 'top',
       export_sha256: store.exportSha256 || '',
       export_sha256_short: (store.exportSha256 || '').slice(0, 12),
+      dut_rtl_sha256: activeCase.dut_rtl_sha256 || oracle.dut_rtl_sha256 || null,
       base_origin: isCustomOrigin ? 'custom_store' : 'archived_bundled',
       base_export_transport: embeddedActive ? 'embedded_utf8_raw_json' : 'hosted_reference',
       is_custom_store: isCustomOrigin,
@@ -474,8 +481,10 @@ export function buildInvestigationPacket({
       summary: probeRecord.summary,
       delta: probeRecord.delta,
     } : null,
+    workflow_provenance: workflowProvenance || null,
     investigator_notes: {
-      role: 'DV',
+      role: resolvedRole,
+      actor: resolvedActor,
       scope_key: scopeKey,
       disposition: notes.disposition || 'needs_rtl_review',
       checks_performed: Array.isArray(notes.checksPerformed) ? notes.checksPerformed : [],
@@ -621,6 +630,16 @@ export function formatHandoffMarkdown(packet, shareUrl = null) {
   lines.push('');
   lines.push('## 2. Investigator Notes & Hypotheses (Editable — Separate from Recorded Facts)');
   lines.push('');
+  lines.push(`- **Acting Investigator**: \`${n.actor || 'unspecified'}\` (\`${n.role || 'DV'}\`)`);
+  if (packet.workflow_provenance?.filed_by) {
+    const fb = packet.workflow_provenance.filed_by;
+    lines.push(`- **Bug Filed By**: \`${fb.actor}\` (\`${fb.role}\`) on \`${packet.workflow_provenance.bug_id}\` (\`${packet.workflow_provenance.status}\`)`);
+  }
+  if (packet.workflow_provenance?.verdicts?.length) {
+    for (const v of packet.workflow_provenance.verdicts) {
+      lines.push(`- **Recorded Verdict (\`${v.id}\`)**: \`${v.kind}\` by \`${v.actor}\` (\`${v.role}\`) — ${v.summary}`);
+    }
+  }
   lines.push(`- **Disposition**: \`${n.disposition || 'needs_rtl_review'}\``);
   if (n.question_for_rtl) lines.push(`- **Question for Next Owner**: ${n.question_for_rtl}`);
   if (n.hypothesis) lines.push(`- **Working Hypothesis (Unverified)**: ${n.hypothesis}`);

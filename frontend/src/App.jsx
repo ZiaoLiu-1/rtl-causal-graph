@@ -162,7 +162,10 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
   const store = useRelateStore();
   const [desk, setDesk] = useState(() => initialDeskFromUrl(initialView));
   const [dvStep, setDvStep] = useState(() => initialStepFromUrl('dv'));
+  const [dvBoardView, setDvBoardView] = useState(() => (new URLSearchParams(location.search).get('sub') === 'report' ? 'report' : 'board'));
   const [rtlStep, setRtlStep] = useState(() => initialStepFromUrl('rtl'));
+  const [rtlDiagramMode, setRtlDiagramMode] = useState(() => (new URLSearchParams(location.search).get('diagram') === 'cone' ? 'cone' : 'wave'));
+  const [actingRole, setActingRole] = useState(() => (initialDeskFromUrl(initialView) === 'rtl' ? 'RTL' : 'DV'));
   const [selectedClusterId, setSelectedClusterId] = useState(() => new URLSearchParams(location.search).get('cluster') || '');
   const [selectedBugId, setSelectedBugId] = useState(() => new URLSearchParams(location.search).get('bug') || '');
   const [dvActor, setDvActorState] = useState(() => readStoredActor('rtl-actor-dv', 'dv_engineer'));
@@ -203,9 +206,11 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
   const handleSelectRole = useCallback(nextRole => {
     setQueriesOpen(false);
     if (nextRole === 'dv') {
+      setActingRole('DV');
       setDesk('dv');
       setDvStep('run');
     } else if (nextRole === 'rtl') {
+      setActingRole('RTL');
       setDesk('rtl');
       setRtlStep('inbox');
       store.refreshWorkflowState({ force: true });
@@ -217,9 +222,11 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
   const handleSwitchDesk = useCallback(nextRole => {
     setQueriesOpen(false);
     if (nextRole === 'dv') {
+      setActingRole('DV');
       setDesk('dv');
       store.refreshWorkflowState({ force: true });
     } else if (nextRole === 'rtl') {
+      setActingRole('RTL');
       setDesk('rtl');
       setRtlStep('inbox');
       store.refreshWorkflowState({ force: true });
@@ -239,6 +246,7 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
     registerNavigator(({ view: nextView, role: nextRole, startTour: nextTour } = {}) => {
       setQueriesOpen(false);
       if (nextRole === 'dv' || nextRole === 'rtl') {
+        setActingRole(nextRole === 'rtl' ? 'RTL' : 'DV');
         setDesk(nextRole);
         if (nextRole === 'rtl') store.refreshWorkflowState({ force: true });
       } else if (nextView === 'role') {
@@ -463,6 +471,8 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
     if (desk === 'role') {
       p.delete('role');
       p.delete('step');
+      p.delete('sub');
+      p.delete('diagram');
       p.delete('cluster');
       p.delete('bug');
       p.delete('view');
@@ -471,6 +481,9 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
     } else if (desk === 'dv') {
       p.set('role', 'dv');
       p.set('step', dvStep);
+      if (dvStep === 'board' && dvBoardView === 'report') p.set('sub', 'report');
+      else p.delete('sub');
+      p.delete('diagram');
       if (selectedClusterId) p.set('cluster', selectedClusterId);
       else p.delete('cluster');
       p.delete('bug');
@@ -480,6 +493,9 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
     } else if (desk === 'rtl') {
       p.set('role', 'rtl');
       p.set('step', rtlStep);
+      p.delete('sub');
+      if (rtlStep === 'trace' && rtlDiagramMode === 'cone') p.set('diagram', 'cone');
+      else p.delete('diagram');
       if (selectedBugId) p.set('bug', selectedBugId);
       else p.delete('bug');
       p.delete('cluster');
@@ -490,6 +506,8 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
     } else {
       p.delete('role');
       p.delete('step');
+      p.delete('sub');
+      p.delete('diagram');
       p.delete('cluster');
       p.delete('bug');
       if (view !== 'overview') p.set('view', view);
@@ -506,7 +524,7 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
     }
     history.replaceState(null, '', `?${p.toString()}`);
   }, [
-    store.activeCase?.id, store.ready, desk, dvStep, rtlStep, selectedClusterId, selectedBugId,
+    store.activeCase?.id, store.ready, desk, dvStep, dvBoardView, rtlStep, rtlDiagramMode, selectedClusterId, selectedBugId,
     view, store.sel, store.waveWindow?.start, store.waveWindow?.end, store.handoffError,
   ]);
 
@@ -1291,6 +1309,8 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
                 store={store}
                 step={dvStep}
                 onSetStep={setDvStep}
+                boardView={dvBoardView}
+                onSetBoardView={setDvBoardView}
                 selectedClusterId={selectedClusterId}
                 onSelectClusterId={setSelectedClusterId}
                 actor={dvActor}
@@ -1307,6 +1327,8 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
                 store={store}
                 step={rtlStep}
                 onSetStep={setRtlStep}
+                timingMode={rtlDiagramMode}
+                onSetTimingMode={setRtlDiagramMode}
                 selectedBugId={selectedBugId}
                 onSelectBugId={setSelectedBugId}
                 actor={rtlActor}
@@ -1469,6 +1491,8 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
           displayMode={timingMode}
           showEdgeContext={showCtx}
           onImportedPacket={handleImportPacket}
+          actingRole={desk === 'rtl' ? 'RTL' : desk === 'dv' ? 'DV' : actingRole}
+          actingActor={(desk === 'rtl' || (desk === 'classic' && actingRole === 'RTL')) ? rtlActor : dvActor}
         />
 
         <SpotlightTour

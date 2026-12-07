@@ -275,6 +275,7 @@ class TestWorkspaceStore(unittest.TestCase):
         bug = seeded['bug']
         self.assertEqual(bug['role'], 'DV')
         self.assertEqual(set(bug['obs_ids']), set(clusters[0]['obs_ids']))
+        self.assertIn('cd examples/picorv32/cases/m01/p03_branches && yosys -q -s run.ys', bug['replay_command'])
         dups = workspace_store.find_duplicate_bugs('picorv32-m01', self.src_m01, [clusters[0]['obs_ids'][0]])
         self.assertTrue(any(d['bug_id'] == bug['id'] for d in dups))
 

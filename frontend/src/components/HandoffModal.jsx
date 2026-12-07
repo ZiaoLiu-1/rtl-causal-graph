@@ -16,10 +16,14 @@ export function HandoffModal({
   displayMode = 'wave',
   showEdgeContext = false,
   onImportedPacket = null,
+  actingRole = 'DV',
+  actingActor = '',
 }) {
   const [tab, setTab] = useState(mode);
   const [includePath, setIncludePath] = useState(includeInternalPathDefault);
   const [embedBase, setEmbedBase] = useState(false);
+  const [exportRole, setExportRole] = useState(actingRole || 'DV');
+  const [exportActor, setExportActor] = useState(actingActor || '');
   const [stimulusInfo, setStimulusInfo] = useState(null);
   const [stimulusStatus, setStimulusStatus] = useState('idle'); // idle | loading | ready | unavailable
   const [stimulusLoadedKey, setStimulusLoadedKey] = useState(null);
@@ -38,6 +42,43 @@ export function HandoffModal({
   const notes = store.getHandoffNotes(scopeKey);
   const setNotes = (updater) => store.setHandoffNotesForScope(scopeKey, updater);
 
+  // Resolve workflow provenance (filing DV author + RTL verdicts/fixes) for this observation so E2.3 preserves both identities!
+  const workflowProvenance = useMemo(() => {
+    const ws = store.workflowState;
+    if (!ws?.bugs?.length) return null;
+    const matchedBug = (obs && ws.bugs.find(b => Array.isArray(b.obs_ids) && b.obs_ids.includes(obs.id)))
+      || ws.bugs[0];
+    if (!matchedBug) return null;
+    const verdicts = (ws.verdicts || [])
+      .filter(v => v.bug_id === matchedBug.id)
+      .map(v => ({
+        id: v.id,
+        kind: v.kind,
+        actor: v.actor,
+        role: v.role,
+        summary: v.summary,
+        created_at: v.created_at,
+      }));
+    const fixes = (ws.fixes || [])
+      .filter(fx => fx.bug_id === matchedBug.id)
+      .map(fx => ({
+        id: fx.id,
+        actor: fx.actor,
+        role: fx.role,
+        rtl_sha: fx.rtl_sha,
+        description: fx.description,
+        created_at: fx.created_at,
+      }));
+    return {
+      bug_id: matchedBug.id,
+      status: matchedBug.status,
+      title: matchedBug.title,
+      filed_by: { actor: matchedBug.actor, role: matchedBug.role },
+      verdicts,
+      fixes,
+    };
+  }, [store.workflowState, obs]);
+
   // Reset modal transient state ONLY when the modal opens or switches initial mode (NEVER wipe import errors when clearSelection clears obs/pathSource!)
   useEffect(() => {
     if (!open) return;
@@ -46,7 +87,16 @@ export function HandoffModal({
     setEmbedBase(Boolean(store.activeCase?.custom));
     setImportStatus({ kind: '', text: '' });
     setQueryChecks([]);
-  }, [open, mode, includeInternalPathDefault]);
+    const latestVerdict = workflowProvenance?.verdicts?.length
+      ? workflowProvenance.verdicts[workflowProvenance.verdicts.length - 1]
+      : null;
+    const inferredRole = (actingRole === 'RTL' || latestVerdict?.role === 'RTL') ? 'RTL' : (actingRole || 'DV');
+    const inferredActor = inferredRole === 'RTL'
+      ? (latestVerdict?.actor || actingActor || 'rtl_designer')
+      : (actingActor || workflowProvenance?.filed_by?.actor || 'dv_engineer');
+    setExportRole(inferredRole);
+    setExportActor(inferredActor);
+  }, [open, mode, includeInternalPathDefault, actingRole, actingActor, workflowProvenance]);
 
   const wantStimulusKey = (
     open
@@ -158,11 +208,14 @@ export function HandoffModal({
         provenanceStatus: provInfo,
         investigatorNotes: notes,
         embedBaseExport: embedBase,
+        actingRole: exportRole,
+        actingActor: exportActor,
+        workflowProvenance,
       });
     } catch {
       return null;
     }
-  }, [open, tab, store, obs, includePath, displayMode, showEdgeContext, stimulusInfo, stimulusLoadedKey, wantStimulusKey, effectiveStimulusStatus, provInfo, notes, embedBase]);
+  }, [open, tab, store, obs, includePath, displayMode, showEdgeContext, stimulusInfo, stimulusLoadedKey, wantStimulusKey, effectiveStimulusStatus, provInfo, notes, embedBase, exportRole, exportActor, workflowProvenance]);
 
   const shareUrl = useMemo(() => (packet ? buildHandoffUrl(packet) : ''), [packet]);
   const markdown = useMemo(() => (packet ? formatHandoffMarkdown(packet, shareUrl) : ''), [packet, shareUrl]);
@@ -389,6 +442,25 @@ export function HandoffModal({
               <div className="handoff-sec-head">
                 <strong>2. Investigator Notes &amp; Judgments (Editable — Separate from Recorded Facts)</strong>
                 <span className="pill-amber">Unverified investigator input</span>
+              </div>
+
+              <div className="handoff-form-grid">
+                <label>
+                  Acting role
+                  <select value={exportRole} onChange={e => setExportRole(e.target.value)}>
+                    <option value="DV">DV Engineer (DV)</option>
+                    <option value="RTL">RTL Designer (RTL)</option>
+                  </select>
+                </label>
+                <label>
+                  Acting actor (recorded in export)
+                  <input
+                    type="text"
+                    value={exportActor}
+                    onChange={e => setExportActor(e.target.value)}
+                    placeholder={exportRole === 'RTL' ? 'rtl_designer' : 'dv_engineer'}
+                  />
+                </label>
               </div>
 
               <div className="handoff-form-grid">

@@ -20,6 +20,8 @@ export function DvDesk({
   store,
   step,
   onSetStep,
+  boardView = 'board',
+  onSetBoardView,
   selectedClusterId,
   onSelectClusterId,
   actor,
@@ -48,8 +50,7 @@ export function DvDesk({
   const [filingError, setFilingError] = useState('');
   const [filedNotice, setFiledNotice] = useState(null);
 
-  // Step 5 board/report selector
-  const [boardView, setBoardView] = useState('board'); // board | report
+  // Step 5 board/report refresh busy state
   const [refreshBusy, setRefreshBusy] = useState(false);
 
   const stepIdx = Math.max(0, DV_STEPS.findIndex(s => s.id === step));
@@ -163,9 +164,9 @@ export function DvDesk({
         cluster_label: activeCluster.label,
         question: String(bugQuestion || '').trim(),
         hypothesis: `Clustered ${activeCluster.fail_count} failing checks under ${activeCluster.label}.`,
-        oracle: dutMeta.oracle || 'Differential golden RTL (open-loop Yosys pin replay for archived programs)',
-        sample_phase: dutMeta.sample_phase || 'pre-posedge',
-        replay_command: dutMeta.replay_command || '',
+        oracle: dutMeta.oracle || activeCase?.oracle || 'Differential golden RTL (open-loop Yosys pin replay for archived programs)',
+        sample_phase: dutMeta.sample_phase || activeCase?.sample_phase || 'pre-posedge',
+        replay_command: activeCluster.replay_command || dutMeta.replay_command || '',
         actor: cleanActor,
         role: 'DV',
       });
@@ -174,7 +175,7 @@ export function DvDesk({
         obsCount: res.bug?.obs_ids?.length || activeCluster.obs_ids.length,
         duplicates: res.possible_duplicates || [],
       });
-      setBoardView('board');
+      onSetBoardView?.('board');
       onSetStep('board');
     } catch (err) {
       setFilingError(String(err?.message || err));
@@ -283,11 +284,11 @@ export function DvDesk({
             <div className="desk-meta-strip">
               <div className="desk-meta-item">
                 <span className="desk-meta-k">DUT Revision</span>
-                <code className="mono">{dutRev?.id || 'rev-local'}</code>
+                <code className="mono">{dutRev?.id || 'rev-unavailable'}</code>
               </div>
               <div className="desk-meta-item">
                 <span className="desk-meta-k">RTL SHA-256</span>
-                <code className="mono">{String(dutRev?.rtl_sha || store.exportSha256 || '').slice(0, 16)}</code>
+                <code className="mono">{dutRev?.rtl_sha ? String(dutRev.rtl_sha).slice(0, 16) : 'Unavailable (custom static store)'}</code>
               </div>
               <div className="desk-meta-item">
                 <span className="desk-meta-k">Oracle</span>
@@ -511,7 +512,7 @@ export function DvDesk({
               </div>
               <div className="desk-meta-item">
                 <span className="desk-meta-k">Revision</span>
-                <code className="mono">{String(dutRev?.rtl_sha || store.exportSha256 || '').slice(0, 12)}</code>
+                <code className="mono">{dutRev?.rtl_sha ? String(dutRev.rtl_sha).slice(0, 12) : 'Unavailable'}</code>
               </div>
             </div>
 
@@ -590,7 +591,7 @@ export function DvDesk({
                 value={boardView}
                 onChange={e => {
                   const next = e.target.value;
-                  setBoardView(next);
+                  onSetBoardView?.(next);
                   store.queryWorkflowView(next === 'report' ? 'report' : 'board');
                 }}
               >

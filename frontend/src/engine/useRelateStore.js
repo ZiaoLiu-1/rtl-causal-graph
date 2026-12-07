@@ -976,6 +976,9 @@ export function useRelateStore() {
         const code = idx < letters.length ? letters[idx] : String(idx + 1);
         const sortedObs = obsIds.map(id => fById.get(id)).filter(Boolean).sort((a, b) => a.edge - b.edge || a.n - b.n);
         const rep = sortedObs[0] || null;
+        const shortId = String(snapRef.current.cases[snapRef.current.ci]?.id || '').replace(/^picorv32-/, '');
+        const isBundled = Boolean(snapRef.current.cases[snapRef.current.ci] && !snapRef.current.cases[snapRef.current.ci].custom);
+        const repProg = rep?.test || (r.programs || [])[0] || '';
         out.push({
           cluster_id: `cluster-${code}`,
           label: `Shared upstream cause site ${code}`,
@@ -989,6 +992,7 @@ export function useRelateStore() {
           sample_out: rep?.out || (r.pins || [])[0] || '',
           sample_actual: rep?.actual ?? null,
           sample_expected: rep?.expected ?? null,
+          replay_command: isBundled && repProg ? `cd examples/picorv32/cases/${shortId}/${repProg} && yosys -q -s run.ys` : '',
         });
         if (out.length >= 8) break;
       }
@@ -1004,6 +1008,8 @@ export function useRelateStore() {
           const code = idx < letters.length ? letters[idx] : String(idx + 1);
           const sortedObs = [...grp].sort((a, b) => a.edge - b.edge || a.n - b.n);
           const rep = sortedObs[0];
+          const shortId = String(snapRef.current.cases[snapRef.current.ci]?.id || '').replace(/^picorv32-/, '');
+          const isBundled = Boolean(snapRef.current.cases[snapRef.current.ci] && !snapRef.current.cases[snapRef.current.ci].custom);
           out.push({
             cluster_id: `cluster-${code}`,
             label: `Output mismatch group ${code}`,
@@ -1017,6 +1023,7 @@ export function useRelateStore() {
             sample_out: rep.out,
             sample_actual: rep.actual,
             sample_expected: rep.expected,
+            replay_command: isBundled && rep.test ? `cd examples/picorv32/cases/${shortId}/${rep.test} && yosys -q -s run.ys` : '',
           });
         });
       }
@@ -1116,16 +1123,22 @@ export function useRelateStore() {
     const startToken = loadTokenRef.current;
     if (!cid || !dbRef.current) return null;
     if (!serverOnlineRef.current || curCase?.embedded) {
-      const digest = snapRef.current.exportSha256 || exportSha256Ref.current || '';
+      // E4.1: Use actual DUT RTL SHA-256 from cases.json when known; NEVER mislabel export JSON digest as RTL SHA!
+      const dutSha = curCase?.dut_rtl_sha256 || '';
+      const localClusters = computeLocalDvClusters();
+      const firstProg = localClusters[0]?.programs?.[0] || snapRef.current.fails?.[0]?.test || '';
+      const shortId = String(cid).replace(/^picorv32-/, '');
       const localRev = {
-        id: `rev-${cid}-${(digest || 'local').slice(0, 12)}`,
+        id: dutSha ? `rev-${cid}-${dutSha.slice(0, 12)}` : `rev-${cid}-unavailable`,
         case_id: cid,
-        rtl_sha: digest,
+        rtl_sha: dutSha,
         rtl_path: '',
-        label: `${curCase?.name || cid} (local store)`,
-        oracle: 'Differential golden RTL (archived export)',
-        sample_phase: 'pre-posedge',
-        replay_command: `python3 agent/server.py`,
+        label: `${cid} DUT revision`,
+        oracle: curCase?.custom ? 'Custom .rl store evidence' : 'Differential golden RTL (open-loop Yosys pin replay for archived programs)',
+        sample_phase: curCase?.custom ? 'recorded sample phase' : 'pre-posedge (edge_ns + 9.999 ns)',
+        replay_command: (!curCase?.custom && firstProg)
+          ? `cd examples/picorv32/cases/${shortId}/${firstProg} && yosys -q -s run.ys`
+          : 'python3 agent/server.py',
         created_at: '',
       };
       const localState = {
@@ -1138,10 +1151,10 @@ export function useRelateStore() {
           fail_obs: snapRef.current.meta?.fail_obs || 0,
           pass_obs: snapRef.current.meta?.pass_obs || 0,
           passed: (snapRef.current.meta?.fail_obs || 0) === 0,
-          asm_sha256: '', rtl_sha: digest, actor: 'dv_regression', role: 'DV',
+          asm_sha256: '', rtl_sha: dutSha, actor: 'dv_regression', role: 'DV',
           created_at: '', revision_id: localRev.id, fix_id: null, bug_id: null,
         },
-        dv_clusters: computeLocalDvClusters(),
+        dv_clusters: localClusters,
         revisions: [], bugs: [], verdicts: [], counterfactuals: [], fixes: [], runs: [],
       };
       applyWorkflowStateToWasm(localState, { logViews: !silent, force });
@@ -1556,15 +1569,22 @@ export function useRelateStore() {
         applyWorkflowStateToWasm(hydratedWsState, { logViews: true, force: true });
       } else {
         // Synthesize immediate local Revision + DV clusters synchronously (0ms network wait for E1.4), then refresh live server workflow state right after ready!
+        // E4.1: Always use actual DUT RTL SHA-256 (never neutral export JSON digest!).
+        const dutSha = c.dut_rtl_sha256 || '';
+        const localClusters = computeLocalDvClusters();
+        const firstProg = localClusters[0]?.programs?.[0] || failRows?.[0]?.test || '';
+        const shortId = String(c.id).replace(/^picorv32-/, '');
         const localRev = {
-          id: `rev-${c.id}-${(digest || 'local').slice(0, 12)}`,
+          id: dutSha ? `rev-${c.id}-${dutSha.slice(0, 12)}` : `rev-${c.id}-unavailable`,
           case_id: c.id,
-          rtl_sha: digest,
+          rtl_sha: dutSha,
           rtl_path: '',
-          label: `${c.name} DUT`,
-          oracle: 'Differential golden RTL (open-loop Yosys pin replay for archived programs)',
-          sample_phase: 'pre-posedge (edge_ns + 9.999 ns)',
-          replay_command: `yosys -s examples/picorv32/cases/${c.id.replace(/^picorv32-/, '')}/run.ys`,
+          label: `${c.id} DUT revision`,
+          oracle: c.custom ? 'Custom .rl store evidence' : 'Differential golden RTL (open-loop Yosys pin replay for archived programs)',
+          sample_phase: c.custom ? 'recorded sample phase' : 'pre-posedge (edge_ns + 9.999 ns)',
+          replay_command: (!c.custom && firstProg)
+            ? `cd examples/picorv32/cases/${shortId}/${firstProg} && yosys -q -s run.ys`
+            : 'python3 agent/server.py',
           created_at: '',
         };
         applyWorkflowStateToWasm({
@@ -1574,10 +1594,10 @@ export function useRelateStore() {
           default_archived_run: {
             id: `run-archived-${c.id}`, kind: 'archived_suite', test: 'archived_suite',
             total_obs: raw?.case?.total_obs || 0, fail_obs: raw?.case?.fail_obs || 0, pass_obs: raw?.case?.pass_obs || 0,
-            passed: (raw?.case?.fail_obs || 0) === 0, asm_sha256: '', rtl_sha: digest,
+            passed: (raw?.case?.fail_obs || 0) === 0, asm_sha256: '', rtl_sha: dutSha,
             actor: 'dv_regression', role: 'DV', created_at: '', revision_id: localRev.id, fix_id: null, bug_id: null,
           },
-          dv_clusters: computeLocalDvClusters(),
+          dv_clusters: localClusters,
           revisions: [], bugs: [], verdicts: [], counterfactuals: [], fixes: [], runs: [],
         }, { logViews: true, force: true });
       }

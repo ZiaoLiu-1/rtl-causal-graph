@@ -44,6 +44,8 @@ export function RtlDesk({
   store,
   step,
   onSetStep,
+  timingMode = 'wave',
+  onSetTimingMode,
   selectedBugId,
   onSelectBugId,
   actor,
@@ -56,7 +58,6 @@ export function RtlDesk({
     workflowInboxRows, workflowReportRows, workflowState, agent,
   } = store;
 
-  const [timingMode, setTimingMode] = useState('wave'); // wave | cone
   const [coneExpanded, setConeExpanded] = useState(() => new Set());
   const [refreshBusy, setRefreshBusy] = useState(false);
   const [seedBusy, setSeedBusy] = useState(false);
@@ -203,6 +204,7 @@ export function RtlDesk({
         onPick: (n, ids) => setFocus(ids.length > 1 ? ids[(ids.indexOf(focus) + 1) % ids.length] : n),
         onPickControl: setFocus,
         showCtx: false,
+        rovingFocus: true,
       });
     } else if (timingMode === 'cone' && coneRef.current) {
       const rows = store.runQuery('Event cone (2 steps)', mods.Q.causalCone, { n: f.n });
@@ -219,6 +221,7 @@ export function RtlDesk({
           return next;
         }),
         canSelect: n => byN.has(n),
+        rovingFocus: true,
       });
     }
   }, [step, timingMode, path, f, wave, focus, coneExpanded, store.ci]);
@@ -558,7 +561,7 @@ export function RtlDesk({
                 id="rtl-timing-select"
                 className="desk-select narrow"
                 value={timingMode}
-                onChange={e => setTimingMode(e.target.value)}
+                onChange={e => onSetTimingMode?.(e.target.value)}
               >
                 <option value="wave">Causal waveform</option>
                 <option value="cone">2-hop cone</option>
@@ -598,7 +601,7 @@ export function RtlDesk({
                   <span className="mono">project.v</span>
                   {focusEv?.line != null && <span className="mono">Focused: L{focusEv.line}</span>}
                 </div>
-                <div ref={codeRef} id="code" className="code-scroll" tabIndex={0}>
+                <div ref={codeRef} id="code" className="code-scroll">
                   {visibleLines.map(l => (
                     <CompactSourceRow
                       key={l.no}
