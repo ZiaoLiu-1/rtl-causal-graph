@@ -140,6 +140,15 @@ class Slicer:
                     return i
         return sv.index('1') if '1' in sv else None
 
+    def pmux_candidates(self, conn, t):
+        """Candidate ports for an unresolved lowered select, or None for known selects."""
+        selects = [self.D.bit(bit, t) for bit in conn['S']]
+        if all(side in ('0', '1') for side in selects):
+            return None
+        return ([None] if '1' not in selects else []) + [
+            i for i, side in enumerate(selects) if side != '0'
+        ]
+
     def const_values(self, b):
         """values a case-select bit compares against ($eq with a constant, possibly OR-ed)."""
         if b in self.vals_cache: return self.vals_cache[b]
@@ -336,7 +345,7 @@ class Slicer:
                     line = self.R.find_assign(reg, *rg, skip, strict=root, blocking=reg in case.blocking)
                     if root and line is None:
                         line = self.R.find_assign(reg, *rg, skip, strict=True, blocking=True)
-            elif inner is not None:                          # assignment outside any if/case: near the expression
+            elif inner is not None and inner[1] != 'unknown':  # assignment outside any if/case
                 r = self.rng.get(inner[0])
                 if r: line = self.R.find_assign(reg, max(1, r[0] - 3), r[0])
             self.al_cache[key] = line
@@ -444,6 +453,9 @@ class Slicer:
                 else: path.append(case)
                 b = conn['B' if s == '1' else 'A'][i]
             elif ty == '$pmux':
+                if self.pmux_candidates(conn, t) is not None:
+                    inner = (cn, 'unknown')
+                    break
                 k, case, _ = self.taken(cn, t); inner = (cn, k); W = self.width(c)
                 if self.sw_of.get(cn) is None: expr = True
                 else: path.append(case)
@@ -470,9 +482,9 @@ class Slicer:
             dec, own = self.walk(cn, dbit, self.D.edges[k] - 1, i)
             if not own:
                 if self.compress == 'instance' and (cn, i, k) in self.expanded:
-                    if hops > self.expanded[cn, i, k]:
-                        return k, dec, own
-                    return -1, None, True
+                    # The caller can attach the edge to the existing event
+                    # even when its dependencies need no further expansion.
+                    return k, dec, own
                 prev = branch_seen.get((cn, i, dec))
                 if prev is None or k > prev[0] or hops > prev[1]:
                     return k, dec, own
@@ -495,6 +507,7 @@ class Slicer:
             if key not in G['nodes']: G['nodes'][key] = dict(lines=[], **info)
             if parent is not None and parent != key: G['edges'].add((parent, key, dep))
             return key
+        expanded_nodes = {}  # previously recorded bit instances, keyed like self.expanded
         event_budgets = {}    # grouped root holds and matching memory writes
         def expand_event(key, hops, nid):
             if hops <= event_budgets.get(key, -1):
@@ -522,7 +535,7 @@ class Slicer:
                 self.truncated = True; break
             budget -= 1
             bits, t, hops, root, parent, via = stack.pop()
-            groups = {}
+            groups, inputs = {}, {}
             for b in bits:
                 for proc, reg, offset in self.comb_outputs.get(b, ()):
                     line, aliases = self.comb_line(proc, reg, offset, t)
@@ -530,8 +543,15 @@ class Slicer:
                         touch(parent, alias_line, 'assign')
                     if line is not None:
                         touch(parent, line, 'assign')
+                if record and b in D.inputs:
+                    signal, offset = D.inputs[b]
+                    inputs.setdefault(signal, set()).add(offset)
                 if isinstance(b, str) or b in D.inputs or b not in D.driver: continue
                 groups.setdefault(D.driver[b][:2], []).append(b)
+            for signal, offsets in inputs.items():
+                offsets = tuple(sorted(offsets))
+                node(('input', signal, offsets, t), parent, via, kind='input',
+                     signal=signal, bits=list(offsets), t=t)
             for (cn, port), gb in groups.items():
                 c = D.cells[cn]; ty = c['type']; conn = c['connections']
                 idx = sorted(set(D.driver[b][2] for b in gb))
@@ -552,6 +572,14 @@ class Slicer:
                     for i in idx:
                         k, dec, own = self.last_assignment(cn, i, k0, root, branch_seen, hops)
                         if k < 0: continue                     # never assigned: initial value
+                        instance = (cn, i, k)
+                        if (not root and self.compress == 'instance'
+                                and self.expanded.get(instance, -1) >= hops):
+                            if record:
+                                prior = expanded_nodes[instance]
+                                if parent != prior:
+                                    G['edges'].add((parent, prior, via))
+                            continue
                         sub.setdefault((k, dec, own), []).append(i)
                     for (k, dec, own), ii in sub.items():
                         tw = D.edges[k] - 1
@@ -574,6 +602,8 @@ class Slicer:
                                 prev_bs = branch_seen.get((cn, i, dec))
                                 branch_seen[(cn, i, dec)] = (max(k, prev_bs[0]), max(hops, prev_bs[1])) if prev_bs else (k, hops)
                                 self.expanded[cn, i, k] = max(hops, self.expanded.get((cn, i, k), -1))
+                                if record:
+                                    expanded_nodes[cn, i, k] = nid
                             al = self.assign_line(reg, dec)
                             if al:
                                 touch(nid, al, 'assign')
@@ -591,7 +621,9 @@ class Slicer:
                 if mk in seen: continue
                 seen.add(mk)
                 if ty in ('$mux', '$pmux'):
-                    s, case, certain = self.taken(cn, t)
+                    candidates = self.pmux_candidates(conn, t) if ty == '$pmux' else None
+                    s, case, certain = self.taken(cn, t) if candidates is None else ('unknown', None, False)
+                    ambiguous = candidates is not None or (ty == '$mux' and s not in ('0', '1'))
                     sw = self.sw_of.get(cn)
                     if sw is not None and sw.src:              # the if / case statement that decided
                         ln = sw.src[0]
@@ -599,19 +631,22 @@ class Slicer:
                             c1 = next(x for x in sw.cases if not x.is_default)
                             ln = c1.src[0] if c1.src else ln
                         touch(nid, ln, 'decision')
-                        if certain:
+                        if certain and not ambiguous:
                             it = self.label_line(case)
                             if it: touch(nid, it[0], 'label')
                     elif r:
                         touch(nid, r[0], 'select')
-                    if G is not None: G['nodes'][nid].update(side=s, switch=sw)
+                    if G is not None:
+                        G['nodes'][nid].update(side=s, switch=sw)
+                        if ambiguous:
+                            G['nodes'][nid]['ambiguous_select'] = True
                     if self.aliases:
                         refs = [sw.sig] if sw is not None and hops > 0 else []
                         for line in self.referenced_aliases(refs):
                             touch(nid, line, 'assign')
                         ports = ['S'] if hops > 0 else []
                         takes_b = (s == '1') if ty == '$mux' else (s is not None)
-                        ports.append('B' if takes_b else 'A')
+                        ports.extend(['A', 'B'] if ambiguous else ['B' if takes_b else 'A'])
                         for port in ports:
                             for line in self.alias_ports.get((cn, port), ()):
                                 touch(nid, line, 'assign')
@@ -620,7 +655,6 @@ class Slicer:
                         if s in ('0', '1'):
                             stack.append(([conn['B' if s == '1' else 'A'][i] for i in idx], t, hops, root, nid, 'data'))
                         else:
-                            if G is not None: G['nodes'][nid]['ambiguous_select'] = True
                             amb = []
                             for i in idx:
                                 ba, bb = conn['A'][i], conn['B'][i]
@@ -630,12 +664,19 @@ class Slicer:
                             stack.append((amb, t, hops, root, nid, 'data'))
                     else:
                         W = self.width(c)
-                        if hops > 0: stack.append(([conn['S'][s]] if s is not None else list(conn['S']), t, hops - 1, root, nid, 'control'))
-                        stack.append(([conn['A'][i] for i in idx] if s is None else [conn['B'][s * W + i] for i in idx], t, hops, root, nid, 'data'))
+                        if hops > 0:
+                            selectors = conn['S'] if ambiguous or s is None else [conn['S'][s]]
+                            stack.append((list(selectors), t, hops - 1, root, nid, 'control'))
+                        for side in candidates if candidates is not None else [s]:
+                            arm = [conn['A'][i] if side is None else conn['B'][side * W + i] for i in idx]
+                            stack.append((arm, t, hops, root, nid, 'data'))
                 elif ty in ('$memrd', '$memrd_v2'):
                     if r: touch(nid, r[0], 'read')
                     if hops > 0: stack.append((list(conn['ADDR']), t, hops - 1, root, nid, 'control'))
                     addr = D.word(conn['ADDR'], t)
+                    if not isinstance(addr, int):
+                        if record: G['nodes'][nid]['address_unresolved'] = True
+                        continue  # matching two unknown bit strings does not establish a location
                     ports = self.memwr.get(c['parameters'].get('MEMID'), [])
                     done = False
                     for e in reversed(D.edges[:bisect.bisect_right(D.edges, t)]):
