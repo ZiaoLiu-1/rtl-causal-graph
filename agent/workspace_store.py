@@ -663,8 +663,13 @@ def _find_duplicate_bugs_in_db(db, obs_ids) -> list[dict]:
         direct_overlap = sorted(requested & cited)
         shared_sites = len(requested_sites & reachable_sites(cited)) if requested_sites else 0
         if direct_overlap or shared_sites:
+            match_kinds = []
+            if direct_overlap:
+                match_kinds.append('same_observations')
+            if shared_sites:
+                match_kinds.append('shared_upstream_site')
             matches.append({**bug, 'shared_sites': shared_sites, 'overlap_count': len(direct_overlap),
-                            'overlap_obs_ids': direct_overlap})
+                            'overlap_obs_ids': direct_overlap, 'match_kinds': match_kinds})
     return sorted(matches, key=lambda row: (-row['shared_sites'], row['bug_id']))
 
 

@@ -33,6 +33,28 @@ const EXPECTED = {
 
 
 {
+  const db = new RelateDb();
+  db.execute(`
+    CREATE (cited:Obs {n: 1, id: 'cited'}), (related:Obs {n: 2, id: 'related'}),
+           (:Obs {n: 3, id: 'passing'}), (other:Obs {n: 4, id: 'other'}),
+           (one:Line {no: 1}), (two:Line {no: 2}),
+           (:Event {obs: 1, delta: 'different'})-[:AT]->(one),
+           (:Event {obs: 2, delta: 'different'})-[:AT]->(one),
+           (:Event {obs: 4, delta: 'different'})-[:AT]->(two),
+           (:Bug {id: 'BUG-1', status: 'filed', title: 'Cited failure'})-[:EVIDENCED_BY]->(cited),
+           (:Bug {id: 'BUG-2', status: 'filed', title: 'Other failure'})-[:EVIDENCED_BY]->(other)
+  `);
+  const run = makeRunner(db);
+  const matches = obs_ids => run('Local duplicate kinds', Q.workflowDuplicateByObservations, { obs_ids });
+  assert.deepEqual(matches(['related']), [
+    { bug_id: 'BUG-1', title: 'Cited failure', status: 'filed', match_kinds: ['shared_upstream_site'] },
+  ]);
+  assert.deepEqual(matches(['passing']), []);
+  db.free();
+}
+
+
+{
   const path = [10, 11];
   const rows = new Map([
     [10, { n: 10, kind: 'pin_mismatch', line: 2, uncertainty: ['unknown_select@L2'], input_ports: ['sel'] }],
@@ -764,6 +786,7 @@ for (const c of cases) {
     const dups = run('Workflow: Duplicate Bug Check', Q.workflowDuplicateByCluster, { cluster_id: 'cluster-A' });
     assert.equal(dups.length, 1);
     assert.equal(dups[0].bug_id, 'BUG-1');
+    assert.deepEqual(dups[0].match_kinds, ['shared_upstream_site']);
     console.log('PASS E3.2 & E3.3: WASM workflow mirror and DV/Workflow Cypher views verified without mutating evidence');
   }
 

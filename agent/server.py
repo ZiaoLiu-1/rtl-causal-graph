@@ -838,7 +838,7 @@ class Handler(SimpleHTTPRequestHandler):
                     workspace_store.find_duplicate_bugs, case_id, obs_ids, read_only=True,
                 ).result()
                 return self.send_json(200, {'case_id': case_id, 'possible_duplicates': [
-                    {key: row[key] for key in ('bug_id', 'title', 'status', 'overlap_count', 'overlap_obs_ids')}
+                    {key: row[key] for key in ('bug_id', 'title', 'status', 'overlap_count', 'overlap_obs_ids', 'match_kinds')}
                     for row in dups
                 ]})
             except ValueError as e:

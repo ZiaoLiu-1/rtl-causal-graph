@@ -88,6 +88,40 @@ class TestWorkspaceStore(unittest.TestCase):
         print(f'm06 duplicate check: {elapsed:.3f}s, 68 exact observations, '
               f'{exact[0]["shared_sites"]} shared lines', flush=True)
 
+    def test_m06_duplicate_match_kinds(self):
+        case = 'picorv32-m06'
+        source = ROOT / 'stores' / f'{case}.rl'
+        state = workspace_store.get_workflow_state(case, source)
+        cluster = next(row['obs_ids'] for row in state['dv_clusters'] if row['fail_count'] == 68)
+
+        def file(ids):
+            return workspace_store.create_bug(case, source, {
+                'actor': 'dv_tester', 'role': 'DV', 'title': 'Duplicate kind', 'obs_ids': ids,
+            })
+
+        cluster_bug = file(cluster)['bug']['id']
+        single_bug = file(cluster[:1])['bug']['id']
+        workspace = workspace_store.workspace_store_path(case, source)
+        with closing(workspace_store._require_relate().connect(str(workspace), read_only=True)) as db:
+            passing = workspace_store._q(db, """
+                MATCH (o:Obs {fail: false}) RETURN o.id AS id ORDER BY o.n LIMIT 1
+            """)[0]['id']
+        passing_bug = file([passing])['bug']['id']
+
+        for ids, bug_id, kinds, overlap in (
+            (cluster, cluster_bug, ['same_observations', 'shared_upstream_site'], 68),
+            ([passing], passing_bug, ['same_observations'], 1),
+            (cluster[1:2], single_bug, ['shared_upstream_site'], 0),
+        ):
+            for operation, rows in (
+                ('lookup', workspace_store.find_duplicate_bugs(case, source, ids)),
+                ('file', file(ids)['possible_duplicates']),
+            ):
+                with self.subTest(kinds=kinds, operation=operation):
+                    match = next(row for row in rows if row['bug_id'] == bug_id)
+                    self.assertEqual(match['overlap_count'], overlap)
+                    self.assertEqual(match.get('match_kinds'), kinds)
+
     def test_duplicate_shared_site_matches_previous_cypher(self):
         case = 'picorv32-m01'
         ids = ['p03_branches:trap:172', 'p03_branches:mem_addr:174']

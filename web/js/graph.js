@@ -1288,9 +1288,24 @@ ORDER BY fail_edge ASC LIMIT 12`,
            collect(DISTINCT run.total_obs) AS verify_total_counts
     ORDER BY created_at DESC, bug_id DESC`,
 
+  // Event.obs identifies the observation whose reachable events were exported or appended.
+  workflowDuplicateByObservations: `MATCH (o:Obs)
+    WHERE o.id IN $obs_ids
+    MATCH (e:Event {obs: o.n, delta: 'different'})-[:AT]->(l:Line)
+    WITH collect(DISTINCT l.no) AS sites
+    MATCH (b:Bug)-[:EVIDENCED_BY]->(cited:Obs)
+    WHERE b.status IN ['filed', 'confirmed', 'fixed_unverified']
+    MATCH (w:Event {obs: cited.n, delta: 'different'})-[:AT]->(site:Line)
+    WHERE site.no IN sites
+    RETURN DISTINCT b.id AS bug_id, b.title AS title, b.status AS status,
+                    ['shared_upstream_site'] AS match_kinds
+    ORDER BY b.id ASC`,
+
   workflowDuplicateByCluster: `MATCH (b:Bug)
     WHERE b.cluster_id = $cluster_id AND b.status IN ['filed', 'confirmed', 'fixed_unverified']
-    RETURN b.id AS bug_id, b.title AS title, b.status AS status
+      AND b.cluster_label STARTS WITH 'Shared upstream cause site '
+    RETURN b.id AS bug_id, b.title AS title, b.status AS status,
+           ['shared_upstream_site'] AS match_kinds
     ORDER BY b.id ASC`,
 };
 

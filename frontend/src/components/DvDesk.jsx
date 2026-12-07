@@ -16,6 +16,22 @@ blt  x1, x2, 8
 addi x3, x0, 1
 ebreak`;
 
+function DuplicateMatches({ matches }) {
+  return <>
+    <strong>Possible duplicates from read-only Relate graph queries:</strong>{' '}
+    {matches.map(d => {
+      const reasons = [];
+      if (d.match_kinds?.includes('same_observations')) {
+        reasons.push(`cites ${fmt(d.overlap_count)} of the same observations`);
+      }
+      if (d.match_kinds?.includes('shared_upstream_site')) {
+        reasons.push('shares a divergent upstream write site');
+      }
+      return `${d.bug_id} [${d.status}] "${d.title}" — ${reasons.join('; ')}.`;
+    }).join(' ')}
+  </>;
+}
+
 export function DvDesk({
   store,
   step,
@@ -78,11 +94,11 @@ export function DvDesk({
     );
   }, [activeCluster?.cluster_id, activeCase?.id]);
 
-  // Run Relate Cypher duplicate check whenever entering Step 4 (File Bug)
+  // Run Relate graph duplicate check whenever entering Step 4 (File Bug)
   useEffect(() => {
     if (step !== 'file' || !activeCluster?.obs_ids?.length) return;
     const controller = new AbortController();
-    store.checkDuplicateBugs(activeCluster.obs_ids, activeCluster.cluster_id, controller.signal).then(dups => {
+    store.checkDuplicateBugs(activeCluster.obs_ids, controller.signal).then(dups => {
       if (!controller.signal.aborted) setDuplicates(dups || []);
     });
     return () => controller.abort();
@@ -494,8 +510,7 @@ export function DvDesk({
               <div className="desk-notice warn" id="dv-duplicate-warning" role="alert">
                 <AlertTriangle size={15} aria-hidden="true" />
                 <span>
-                  <strong>Possible duplicate detected by Relate Cypher:</strong>{' '}
-                  {duplicates.map(d => `${d.bug_id} (${d.status}: "${d.title}")`).join('; ')}.
+                  <DuplicateMatches matches={duplicates} />{' '}
                   You can still file a separate bug if this represents a distinct failure symptom.
                 </span>
               </div>
@@ -577,7 +592,7 @@ export function DvDesk({
                 <span>
                   Filed <strong>{filedNotice.bugId}</strong> linked to {fmt(filedNotice.obsCount)} cluster observations.
                   {filedNotice.duplicates?.length > 0 && (
-                    <> Possible duplicate noted: {filedNotice.duplicates.map(d => d.bug_id).join(', ')}.</>
+                    <>{' '}<DuplicateMatches matches={filedNotice.duplicates} /></>
                   )}
                 </span>
               </div>

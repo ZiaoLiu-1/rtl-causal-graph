@@ -1234,26 +1234,30 @@ export function useRelateStore(initialWorkflowRole = 'DV') {
     }
   }, [applyWorkflowStateToWasm, computeLocalDvClusters]);
 
-  const checkDuplicateBugs = useCallback(async (obsIds, clusterId = '', signal) => {
+  const checkDuplicateBugs = useCallback(async (obsIds, signal) => {
+    if (!Array.isArray(obsIds) || !obsIds.length) return [];
     const mods = modsRef.current;
     const merged = new Map();
-    if (clusterId && runRef.current && mods?.Q?.workflowDuplicateByCluster) {
+    if (runRef.current && mods?.Q?.workflowDuplicateByObservations) {
       try {
-        const localRows = runRef.current('Workflow: Duplicate Bug Check', mods.Q.workflowDuplicateByCluster, { cluster_id: clusterId });
+        const localRows = runRef.current('Workflow: Duplicate Bug Check', mods.Q.workflowDuplicateByObservations, { obs_ids: obsIds });
         for (const r of localRows || []) {
-          if (r.bug_id) merged.set(r.bug_id, { bug_id: r.bug_id, title: r.title, status: r.status, shared_sites: 1 });
+          if (r.bug_id) merged.set(r.bug_id, r);
         }
       } catch {}
     }
     const curCase = snapRef.current.cases[snapRef.current.ci];
-    if (serverOnlineRef.current && curCase?.id && Array.isArray(obsIds) && obsIds.length) {
+    if (serverOnlineRef.current && curCase?.id) {
       try {
         const qs = `case=${encodeURIComponent(curCase.id)}&obs_ids=${encodeURIComponent(obsIds.join(','))}`;
         const r = await fetch(resolveAsset(`api/workflow/duplicates?${qs}`), { cache: 'no-store', signal });
         if (r.ok) {
           const data = await r.json();
           for (const d of data.possible_duplicates || []) {
-            if (d.bug_id) merged.set(d.bug_id, d);
+            if (!d.bug_id) continue;
+            const localKinds = merged.get(d.bug_id)?.match_kinds || [];
+            const match_kinds = [...new Set([...localKinds, ...(d.match_kinds || [])])].sort();
+            merged.set(d.bug_id, { ...d, match_kinds });
           }
         }
       } catch {}
