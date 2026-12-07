@@ -293,7 +293,7 @@ On Linux the files in `out/` are owned by root. With the local install, use the 
 | `(:Line {no, text})` | One line of the Verilog source. The browser adds `passing_reads`, computed from passing `TOUCHES`; native stores have no such property |
 | `(Obs)-[:ROOT_EVENT]->(Event)` | Connects each failing check to its wrong pin event |
 | `(Event)-[:CAUSED_BY {via_kind, via_line, is_primary, edge_uid}]->(Event)` | Observation-scoped multi-parent causal DAG edges from effect to earlier cause (`data` or `control` at `via_line`), preserving reconvergent diamond paths. Cause and effect can share a clock edge: m01 has 36 same-edge pairs, such as a `mem_valid` pin mismatch caused by a `hold` |
-| `(Event)-[:AT]->(Line)` | The RTL statement behind the event: the line that wrote it, or for a `pin_mismatch` the line that drives the pin (L575 in m06, L585 in m22) |
+| `(Event)-[:AT]->(Line)` | The RTL statement behind the event: the line that wrote it, or for a `pin_mismatch` the line that drives the pin (L575 in m06, L585 in m22). Not every event has an AT link: in m01 the 37 pin mismatches, the 36 holds and 198 of 1,494 assignments have none |
 | `(Obs)-[:TOUCHES {role, sig, post_val}]->(Line)` | Lines in the dynamic slice; failing vs passing reads compute Ochiai hints |
 | `(:WaveSample {test, edge, ...})` | Watched registers and outputs of failing tests at each edge that has a complete following clock interval; the final clock boundary has no sample |
 | `(:CaseMeta)` | Case metadata: tests, outputs, watched signals and counts; the MCP snapshot keeps only the public fields |
