@@ -18,12 +18,14 @@ export function HandoffModal({
   onImportedPacket = null,
   actingRole = 'DV',
   actingActor = '',
+  selectedBugId = '',
 }) {
   const [tab, setTab] = useState(mode);
   const [includePath, setIncludePath] = useState(includeInternalPathDefault);
   const [embedBase, setEmbedBase] = useState(false);
   const [exportRole, setExportRole] = useState(actingRole || 'DV');
   const [exportActor, setExportActor] = useState(actingActor || '');
+  const [exportBugId, setExportBugId] = useState('');
   const [stimulusInfo, setStimulusInfo] = useState(null);
   const [stimulusStatus, setStimulusStatus] = useState('idle'); // idle | loading | ready | unavailable
   const [stimulusLoadedKey, setStimulusLoadedKey] = useState(null);
@@ -42,11 +44,18 @@ export function HandoffModal({
   const notes = store.getHandoffNotes(scopeKey);
   const setNotes = (updater) => store.setHandoffNotesForScope(scopeKey, updater);
 
-  // Resolve workflow provenance strictly for the observation being exported (NEVER fall back to an unrelated Bug!).
+  // E2.3: Find all bugs whose EVIDENCED_BY set contains obs.id; bind strictly to selectedBugId when verified,
+  // or allow explicit choice when multiple bugs cite this observation (defaulting to none if ambiguous!).
+  const matchingBugs = useMemo(() => {
+    const ws = store.workflowState;
+    if (!ws?.bugs?.length || !obs?.id) return [];
+    return ws.bugs.filter(b => Array.isArray(b.obs_ids) && b.obs_ids.includes(obs.id));
+  }, [store.workflowState, obs?.id]);
+
   const workflowProvenance = useMemo(() => {
     const ws = store.workflowState;
-    if (!ws?.bugs?.length || !obs?.id) return null;
-    const matchedBug = ws.bugs.find(b => Array.isArray(b.obs_ids) && b.obs_ids.includes(obs.id)) || null;
+    if (!matchingBugs.length || !exportBugId) return null;
+    const matchedBug = matchingBugs.find(b => b.id === exportBugId) || null;
     if (!matchedBug) return null;
     const verdicts = (ws.verdicts || [])
       .filter(v => v.bug_id === matchedBug.id)
@@ -76,7 +85,7 @@ export function HandoffModal({
       verdicts,
       fixes,
     };
-  }, [store.workflowState, obs]);
+  }, [store.workflowState, matchingBugs, exportBugId]);
 
   // Reset modal transient state ONLY when the modal opens or switches initial mode (NEVER wipe import errors when clearSelection clears obs/pathSource!)
   useEffect(() => {
@@ -86,18 +95,29 @@ export function HandoffModal({
     setEmbedBase(Boolean(store.activeCase?.custom));
     setImportStatus({ kind: '', text: '' });
     setQueryChecks([]);
-    // E2.3: Always credit the current acting investigator FIRST (never overwrite NoraRTL with an older verdict's TomasRTL!).
-    const latestVerdict = workflowProvenance?.verdicts?.length
-      ? workflowProvenance.verdicts[workflowProvenance.verdicts.length - 1]
-      : null;
+    // E2.3: Bind strictly to selectedBugId when it evidences this obs; single match binds automatically;
+    // multiple bugs with no selectedBugId default to observation-only (none) so wrong bug provenance is never attached.
+    let initialBugId = '';
+    if (selectedBugId && matchingBugs.some(b => b.id === selectedBugId)) {
+      initialBugId = selectedBugId;
+    } else if (matchingBugs.length === 1) {
+      initialBugId = matchingBugs[0].id;
+    }
+    setExportBugId(initialBugId);
+    const initialBug = initialBugId ? matchingBugs.find(b => b.id === initialBugId) : null;
+    const ws = store.workflowState;
+    const initialVerdicts = initialBug
+      ? (ws?.verdicts || []).filter(v => v.bug_id === initialBug.id)
+      : [];
+    const latestVerdict = initialVerdicts.length ? initialVerdicts[initialVerdicts.length - 1] : null;
     const inferredRole = actingRole === 'RTL' ? 'RTL' : (actingRole === 'DV' ? 'DV' : (latestVerdict?.role === 'RTL' ? 'RTL' : 'DV'));
     const cleanActingActor = String(actingActor || '').trim();
     const inferredActor = inferredRole === 'RTL'
       ? (cleanActingActor || latestVerdict?.actor || 'rtl_designer')
-      : (cleanActingActor || workflowProvenance?.filed_by?.actor || 'dv_engineer');
+      : (cleanActingActor || initialBug?.actor || 'dv_engineer');
     setExportRole(inferredRole);
     setExportActor(inferredActor);
-  }, [open, mode, includeInternalPathDefault, actingRole, actingActor, workflowProvenance]);
+  }, [open, mode, includeInternalPathDefault, actingRole, actingActor, selectedBugId, matchingBugs, store.workflowState]);
 
   const wantStimulusKey = (
     open
@@ -463,6 +483,20 @@ export function HandoffModal({
                   />
                 </label>
               </div>
+
+              {matchingBugs.length > 1 && (
+                <label style={{ display: 'grid', gap: 4, fontSize: 12, fontWeight: 500 }}>
+                  Linked workflow bug provenance ({matchingBugs.length} bugs cite this observation)
+                  <select id="handoff-bug-select" value={exportBugId} onChange={e => setExportBugId(e.target.value)}>
+                    <option value="">None (export observation evidence only)</option>
+                    {matchingBugs.map(b => (
+                      <option key={b.id} value={b.id}>
+                        {b.id} [{b.status}] — filed by {b.actor} ({b.role}): {b.title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
 
               <div className="handoff-form-grid">
                 <label>

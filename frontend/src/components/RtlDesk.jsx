@@ -213,7 +213,11 @@ export function RtlDesk({
         focus,
         expanded: coneExpanded,
         caption: `Relate CAUSED_BY cone (<= 2 steps) from ${f.out} @ Edge ${f.edge}`,
-        onSelect: n => { if (byN.has(n)) showEventPath(n); },
+        onSelect: n => {
+          if (!byN.has(n)) return;
+          if (path.some(e => e.n === n)) setFocus(n);
+          else showEventPath(n);
+        },
         onExpand: key => setConeExpanded(prev => {
           const next = new Set(prev);
           if (next.has(key)) next.delete(key);
@@ -486,7 +490,9 @@ export function RtlDesk({
                         <span>{activeBug.sample_phase || 'pre-posedge'}</span>
                       </div>
                       <div className="desk-meta-item">
-                        <span className="desk-meta-k">Replay Command</span>
+                        <span className="desk-meta-k">
+                          {String(activeBug.replay_command || '').includes('--store') ? 'Reopen Evidence' : 'Replay Command'}
+                        </span>
                         <code className="mono">{activeBug.replay_command || '—'}</code>
                       </div>
                       <div className="desk-meta-item">

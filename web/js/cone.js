@@ -7,7 +7,7 @@ function svg(tag, attrs, text) {
   return el;
 }
 
-export function coneModel(rows, pathIds, expanded) {
+export function coneModel(rows, pathIds, expanded, { maxInitialNodes = 15, singleDisclosure = false } = {}) {
   const events = new Map(), links = new Map();
   for (const r of rows.slice(0, 128)) {
     if (!events.has(r.event)) events.set(r.event, r);
@@ -26,18 +26,41 @@ export function coneModel(rows, pathIds, expanded) {
   const groups = [...candidates.values()].sort((a, b) =>
     (a.row.depth ?? 0) - (b.row.depth ?? 0) || a.ids.size - b.ids.size || a.row.event - b.row.event);
   // Select whole sibling sets so a large fan-in becomes one disclosure.
+  const effectiveCap = singleDisclosure
+    ? (events.size <= 4 ? 4 : Math.min(3, maxInitialNodes))
+    : maxInitialNodes;
   for (const group of groups) {
     if (!visible.has(group.row.effect)) continue;
     const missing = [...group.ids].filter(id => !visible.has(id));
-    if (visible.size + missing.length <= 15) missing.forEach(id => visible.add(id));
+    if (visible.size + missing.length <= effectiveCap) missing.forEach(id => visible.add(id));
   }
   const disclosures = [];
-  for (const group of groups) {
-    if (!visible.has(group.row.effect)) continue;
-    const hidden = [...group.ids].filter(id => !visible.has(id));
-    if (!hidden.length) continue;
-    disclosures.push({ ...group, hidden });
-    if (expanded.has(group.key)) hidden.forEach(id => visible.add(id));
+  if (singleDisclosure) {
+    const allHidden = new Set();
+    let sampleRow = null;
+    for (const group of groups) {
+      if (!visible.has(group.row.effect)) continue;
+      for (const id of group.ids) {
+        if (!visible.has(id)) {
+          allHidden.add(id);
+          if (!sampleRow) sampleRow = group.row;
+        }
+      }
+    }
+    if (allHidden.size > 0 && sampleRow) {
+      const hidden = [...allHidden];
+      const key = '__all__';
+      disclosures.push({ key, row: sampleRow, ids: allHidden, hidden });
+      if (expanded.has(key)) hidden.forEach(id => visible.add(id));
+    }
+  } else {
+    for (const group of groups) {
+      if (!visible.has(group.row.effect)) continue;
+      const hidden = [...group.ids].filter(id => !visible.has(id));
+      if (!hidden.length) continue;
+      disclosures.push({ ...group, hidden });
+      if (expanded.has(group.key)) hidden.forEach(id => visible.add(id));
+    }
   }
   return { events, visible, disclosures, links: [...links.values()].filter(r => visible.has(r.event) && visible.has(r.effect)) };
 }
@@ -46,6 +69,9 @@ function disclosureLabel(group, events, expanded) {
   const { row, hidden } = group;
   const edges = hidden.map(id => events.get(id).edge);
   const a = Math.min(...edges), b = Math.max(...edges);
+  if (group.key === '__all__') {
+    return (expanded ? '−' : '+') + hidden.length + ' additional causes · ' + (a === b ? 'Edge ' + a : 'Edges ' + a + '–' + b);
+  }
   return (expanded ? '−' : '+') + hidden.length + ' ' + (row.kind === 'control' ? 'ctrl' : row.kind) +
     (row.guard != null ? ' @ L' + row.guard : '') + ' · ' + (a === b ? 'Edge ' + a : 'Edges ' + a + '–' + b);
 }
@@ -56,10 +82,10 @@ export function renderCone(host, rows, { pathIds, focus, expanded, caption, onSe
   const scrollLeft = oldScroll?.scrollLeft;
   const scrollTop = oldScroll?.dataset.path === pathKey ? oldScroll.scrollTop : 0;
   const previous = host.contains(document.activeElement) ? document.activeElement.dataset : null;
-  const canvasHadFocus = Boolean(
+  const scrollerHadFocus = Boolean(
     rovingFocus
     && host.contains(document.activeElement)
-    && String(document.activeElement?.tagName || '').toLowerCase() === 'svg'
+    && (document.activeElement?.classList?.contains('cone-scroll') || String(document.activeElement?.tagName || '').toLowerCase() === 'svg')
   );
   host.replaceChildren();
   const heading = document.createElement('div');
@@ -76,7 +102,12 @@ export function renderCone(host, rows, { pathIds, focus, expanded, caption, onSe
     return;
   }
 
-  const { events, visible, links, disclosures } = coneModel(rows, pathIds, expanded);
+  const { events, visible, links, disclosures } = coneModel(
+    rows,
+    pathIds,
+    expanded,
+    rovingFocus ? { maxInitialNodes: 4, singleDisclosure: true } : {}
+  );
   const nodes = [...visible].map(id => events.get(id));
   const columns = [...new Set(nodes.map(r => r.edge))].sort((a, b) => a - b);
   // Keep each signal in a lane. Stack distinct events sharing its edge within the lane.
@@ -87,7 +118,12 @@ export function renderCone(host, rows, { pathIds, focus, expanded, caption, onSe
     if (!cells.has(r.edge)) cells.set(r.edge, []);
     cells.get(r.edge).push(r);
   }
-  const width = 148, pitch = width + 40, padX = 14, cardH = 49;
+  const availW = rovingFocus ? (host.clientWidth || 0) : 0;
+  const compactFit = Boolean(rovingFocus && availW >= 360 && columns.length > 0 && columns.length <= 4 && (columns.length * 188 > availW - 8));
+  const padX = compactFit ? 8 : 14;
+  const pitch = compactFit ? Math.max(128, Math.floor((availW - padX * 2) / columns.length)) : 188;
+  const width = compactFit ? Math.max(106, pitch - 22) : 148;
+  const cardH = 49;
   const positions = new Map();
   let y = 9;
   // The first occurrence of each path signal sets its lane, from root to driver.
@@ -116,7 +152,12 @@ export function renderCone(host, rows, { pathIds, focus, expanded, caption, onSe
   const scroller = document.createElement('div');
   scroller.className = 'cone-scroll';
   scroller.dataset.path = pathKey;
-  const canvas = svg('svg', { width: columns.length * pitch, height: y, role: 'group', ...(rovingFocus ? { tabindex: 0 } : {}), 'aria-label': caption });
+  if (rovingFocus) {
+    scroller.setAttribute('tabindex', '0');
+    scroller.setAttribute('role', 'group');
+    scroller.setAttribute('aria-label', caption || 'Causal cone');
+  }
+  const canvas = svg('svg', { width: columns.length * pitch, height: y, role: 'presentation', ...(rovingFocus ? {} : { role: 'group', 'aria-label': caption }) });
   const defs = svg('defs', {});
   for (const kind of ['control', 'data']) {
     const marker = svg('marker', { id: 'cone-tip-' + kind, markerWidth: 7, markerHeight: 7,
@@ -179,7 +220,7 @@ export function renderCone(host, rows, { pathIds, focus, expanded, caption, onSe
   }
 
   if (rovingFocus) {
-    canvas.addEventListener('keydown', e => {
+    scroller.addEventListener('keydown', e => {
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
       const selectable = nodes.filter(r => canSelect(r.event)).sort((a, b) => a.event - b.event);
       if (!selectable.length) return;
@@ -210,7 +251,7 @@ export function renderCone(host, rows, { pathIds, focus, expanded, caption, onSe
   const selected = positions.get(nodes.find(r => r.event_kind === 'pin_mismatch')?.event) || positions.get(focus);
   scroller.scrollLeft = scrollLeft ?? (selected ? selected.x - (scroller.clientWidth - width) / 2 : 0);
   scroller.scrollTop = scrollTop;
-  if (canvasHadFocus) canvas.focus({ preventScroll: true });
+  if (scrollerHadFocus) scroller.focus({ preventScroll: true });
   else if (previous?.event != null) canvas.querySelector('[data-event="' + CSS.escape(previous.event) + '"]')?.focus({ preventScroll: true });
   else if (previous?.group != null) host.querySelector('[data-group="' + CSS.escape(previous.group) + '"]')?.focus({ preventScroll: true });
 }

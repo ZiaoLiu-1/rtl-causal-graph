@@ -58,8 +58,8 @@ function readStoredActor(key, fallback) {
   }
 }
 
-function initialEventFromUrl() {
-  const raw = new URLSearchParams(location.search).get('ev');
+function initialNumParamFromUrl(name) {
+  const raw = new URLSearchParams(location.search).get(name);
   if (raw == null || raw === '') return null;
   const n = Number(raw);
   return Number.isFinite(n) ? n : null;
@@ -194,7 +194,8 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
   const [showCtx, setShowCtx] = useState(false);
   const urlHydratedRef = useRef(false);
   const hydratedHandoffRef = useRef({ active: false, caseId: null, obsId: null });
-  const pendingRtlEventRef = useRef(initialEventFromUrl());
+  const pendingRtlBranchRef = useRef(initialNumParamFromUrl('branch'));
+  const pendingRtlEventRef = useRef(initialNumParamFromUrl('ev'));
 
   const setDvActor = useCallback(val => {
     setDvActorState(val);
@@ -451,17 +452,23 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
     });
   }, [store.ready]);
 
-  // E1.5: Restore focused causal event (?ev=<eventN>) on hard reload in RTL Desk Trace without triggering handoff banner.
+  // E1.5: Restore selected causal route (?branch=<tailEventN>) and focused event (?ev=<focusEventN>) on hard reload in RTL Trace.
   useEffect(() => {
+    const wantBranch = pendingRtlBranchRef.current;
     const wantEv = pendingRtlEventRef.current;
-    if (wantEv == null || !store.ready || desk !== 'rtl' || rtlStep !== 'trace' || store.sel == null) return;
+    if ((wantBranch == null && wantEv == null) || !store.ready || desk !== 'rtl' || rtlStep !== 'trace' || store.sel == null) return;
     if (!store.byN || store.byN.size === 0) return;
+    pendingRtlBranchRef.current = null;
     pendingRtlEventRef.current = null;
-    if (!store.byN.has(wantEv)) return;
-    if (Array.isArray(store.path) && store.path.some(e => e.n === wantEv)) {
-      store.setFocus(wantEv);
-    } else {
-      store.showEventPath(wantEv);
+    if (wantBranch != null && store.byN.has(wantBranch)) {
+      const targetFocus = (wantEv != null && store.byN.has(wantEv)) ? wantEv : wantBranch;
+      store.showEventPath(wantBranch, targetFocus);
+    } else if (wantEv != null && store.byN.has(wantEv)) {
+      if (Array.isArray(store.path) && store.path.some(e => e.n === wantEv)) {
+        store.setFocus(wantEv);
+      } else {
+        store.showEventPath(wantEv);
+      }
     }
   }, [store.ready, desk, rtlStep, store.sel, store.byN, store.path, store.setFocus, store.showEventPath]);
 
@@ -490,11 +497,16 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
     p.set('app', '1');
     p.set('case', curCaseId);
 
+    const tailEventN = (Array.isArray(store.path) && store.path.length)
+      ? store.path[store.path.length - 1]?.n ?? null
+      : null;
+
     if (desk === 'role') {
       p.delete('role');
       p.delete('step');
       p.delete('sub');
       p.delete('diagram');
+      p.delete('branch');
       p.delete('ev');
       p.delete('cluster');
       p.delete('bug');
@@ -507,6 +519,7 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
       if (dvStep === 'board' && dvBoardView === 'report') p.set('sub', 'report');
       else p.delete('sub');
       p.delete('diagram');
+      p.delete('branch');
       p.delete('ev');
       if (selectedClusterId) p.set('cluster', selectedClusterId);
       else p.delete('cluster');
@@ -527,14 +540,19 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
       if (rtlStep !== 'inbox' && curObs && !store.handoffError) {
         p.set('obsId', curObs.id);
         if (rtlStep === 'trace') {
+          if (pendingRtlBranchRef.current != null) p.set('branch', String(pendingRtlBranchRef.current));
+          else if (tailEventN != null) p.set('branch', String(tailEventN));
+          else p.delete('branch');
           if (pendingRtlEventRef.current != null) p.set('ev', String(pendingRtlEventRef.current));
           else if (store.focus != null) p.set('ev', String(store.focus));
           else p.delete('ev');
         } else {
+          p.delete('branch');
           p.delete('ev');
         }
       } else {
         p.delete('obsId');
+        p.delete('branch');
         p.delete('ev');
       }
       p.delete('win');
@@ -543,6 +561,7 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
       p.delete('step');
       p.delete('sub');
       p.delete('diagram');
+      p.delete('branch');
       p.delete('ev');
       p.delete('cluster');
       p.delete('bug');
@@ -561,7 +580,7 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
     history.replaceState(null, '', `?${p.toString()}`);
   }, [
     store.activeCase?.id, store.ready, desk, dvStep, dvBoardView, rtlStep, rtlDiagramMode, selectedClusterId, selectedBugId,
-    view, store.sel, store.focus, store.waveWindow?.start, store.waveWindow?.end, store.handoffError,
+    view, store.sel, store.focus, store.path, store.waveWindow?.start, store.waveWindow?.end, store.handoffError,
   ]);
 
   // Honor startTour prop or ?tour=1 / ?tour=coach once WASM store is ready
@@ -1265,6 +1284,7 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
           ci={store.ci}
           onSelectCase={idx => {
             hydratedHandoffRef.current = { active: false, caseId: null, obsId: null };
+            pendingRtlBranchRef.current = null;
             pendingRtlEventRef.current = null;
             setSelectedClusterId('');
             setSelectedBugId('');
@@ -1272,6 +1292,7 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
             for (const k of HANDOFF_ONLY_PARAMS) p.delete(k);
             p.delete('obs');
             p.delete('obsId');
+            p.delete('branch');
             p.delete('ev');
             p.delete('win');
             p.delete('cluster');
@@ -1531,6 +1552,7 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
           onImportedPacket={handleImportPacket}
           actingRole={desk === 'rtl' ? 'RTL' : desk === 'dv' ? 'DV' : actingRole}
           actingActor={(desk === 'rtl' || (desk === 'classic' && actingRole === 'RTL')) ? rtlActor : dvActor}
+          selectedBugId={selectedBugId}
         />
 
         <SpotlightTour

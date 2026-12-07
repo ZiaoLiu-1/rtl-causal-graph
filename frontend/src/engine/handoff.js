@@ -383,8 +383,11 @@ export function buildInvestigationPacket({
     && stimulusStatus === 'ready'
     && prov.reproductionStatus === 'incomplete_local_files'
   );
+  const probeAsmInputPath = probeRecord
+    ? (store.agent?.local ? `workspace/probes/${activeCase.id}/${probeRecord.name}.s` : `${probeRecord.name}.s`)
+    : null;
   const replayCmd = probeRecord
-    ? `python3 pipeline/run_testcase.py --case ${activeCase.id} --name ${probeRecord.name} --asm-file ${store.agent?.local ? `workspace/probes/${activeCase.id}/${probeRecord.name}.s` : `${probeRecord.name}.s`}`
+    ? `python3 pipeline/run_testcase.py --case ${activeCase.id} --name ${probeRecord.name} --asm-file ${probeAsmInputPath}`
     : (localReplayIncomplete
         ? null
         : (stimulusInfo?.stimulus?.replay_command || (!activeCase.custom && obs
@@ -433,7 +436,7 @@ export function buildInvestigationPacket({
           },
       replay_command: replayCmd,
       required_inputs: probeRecord
-        ? ['examples/picorv32/src/picorv32.v', `examples/picorv32/cases/${shortCase}/project.v`, 'examples/picorv32/tb/picorv32_tb.v', 'configs/picorv32.json', `${probeRecord.name}.s`]
+        ? ['examples/picorv32/src/picorv32.v', `examples/picorv32/cases/${shortCase}/project.v`, 'examples/picorv32/tb/picorv32_tb.v', 'configs/picorv32.json', probeAsmInputPath]
         : (!activeCase.custom && obs
             ? ['examples/picorv32/src/picorv32.v', `examples/picorv32/cases/${shortCase}/project.v`, `examples/picorv32/cases/${shortCase}/${obs.test}/pins.fst`, `examples/picorv32/cases/${shortCase}/${obs.test}/run.ys`]
             : ['Compatible neutral web export JSON or source .rl store matching export_sha256']),

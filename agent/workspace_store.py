@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import tempfile
 from datetime import datetime, timezone
@@ -386,7 +387,7 @@ def replay_command_for_program(case_id: str, source_store: Path, program: str | 
     """Return an executable, artifact-bound replay command for a case/program (E2.2, E4.1)."""
     src = Path(source_store).resolve()
     if not _is_shipped_bundled_store(case_id, src):
-        return f'python3 agent/server.py --store {src}'
+        return f'python3 agent/server.py --store {shlex.quote(str(src))}'
     short = case_id.split('-', 1)[1]
     case_dir = ROOT / 'examples' / 'picorv32' / 'cases' / short
     safe_prog = re.sub(r'[^A-Za-z0-9_.-]+', '', str(program or '').strip())
@@ -405,7 +406,7 @@ def replay_command_for_program(case_id: str, source_store: Path, program: str | 
         for pdir in sorted(case_dir.iterdir()):
             if pdir.is_dir() and (pdir / 'run.ys').is_file() and (pdir / 'pins.fst').is_file():
                 return f'cd examples/picorv32/cases/{short}/{pdir.name} && yosys -q -s run.ys'
-    return f'python3 agent/server.py --store {src}'
+    return f'python3 agent/server.py --store {shlex.quote(str(src))}'
 
 
 def dut_rtl_info(case_id: str, source_store: Path, program: str | None = None, is_probe: bool = False, probe_asm: str | None = None) -> dict:
@@ -445,7 +446,7 @@ def dut_rtl_info(case_id: str, source_store: Path, program: str | None = None, i
         'label': f'{case_id} custom store (DUT RTL SHA unavailable)',
         'oracle': 'Custom .rl store evidence (oracle unspecified)',
         'sample_phase': 'recorded sample phase (custom store)',
-        'replay_command': f'python3 agent/server.py --store {src}',
+        'replay_command': f'python3 agent/server.py --store {shlex.quote(str(src))}',
         'is_custom': True,
     }
 
@@ -630,7 +631,7 @@ def find_duplicate_bugs(case_id: str, source_store: Path, obs_ids: list[str]) ->
 
 def _ensure_revision_in_db(db, case_id: str, source_store: Path) -> dict:
     info = dut_rtl_info(case_id, source_store)
-    rev_id = f"rev-{case_id}-{(info['rtl_sha'] or 'unknown')[:12]}"
+    rev_id = info['id']
     existing = _q(db, 'MATCH (r:Revision {id: $id}) RETURN r.id AS id, r.case_id AS case_id, r.rtl_sha AS rtl_sha, r.label AS label, r.created_at AS created_at', {'id': rev_id})
     if existing:
         return existing[0]

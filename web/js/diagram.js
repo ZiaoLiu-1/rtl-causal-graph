@@ -75,11 +75,17 @@ export function renderDiagram(host, model, {
   const ctx = showCtx ? model.ctx : [];
   const ctxH = ctx.length ? 18 + ctx.length * CTX_H : 0;
   const height = AXIS_H + rowsH + ctxH + 8;
-  const row = document.createElement('div'); row.className = 'dg-row'; host.appendChild(row);
+  const row = document.createElement('div'); row.className = 'dg-row';
+  if (rovingFocus) {
+    row.setAttribute('tabindex', '0');
+    row.setAttribute('role', 'group');
+    row.setAttribute('aria-label', model.aria || 'Timing diagram of the cause trail');
+  }
+  host.appendChild(row);
   const names = el('svg', { width: LEFT, height, viewBox: `0 0 ${LEFT} ${height}`, class: 'dg-names', 'aria-hidden': 'true' }, row);
-  const svg = el('svg', { width: width - LEFT, height, viewBox: `${LEFT} 0 ${width - LEFT} ${height}`, role: 'group',
-    ...(rovingFocus ? { tabindex: 0 } : {}),
-    'aria-label': model.aria || 'Timing diagram of the cause trail' }, row);
+  const svg = el('svg', { width: width - LEFT, height, viewBox: `${LEFT} 0 ${width - LEFT} ${height}`,
+    role: rovingFocus ? 'presentation' : 'group',
+    ...(rovingFocus ? {} : { 'aria-label': model.aria || 'Timing diagram of the cause trail' }) }, row);
   const defs = el('defs', {}, svg);
   const hatch = el('pattern', { id: 'hatch', width: 6, height: 6, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' }, defs);
   el('line', { x1: 0, y1: 0, x2: 0, y2: 6, class: 'dg-hatch' }, hatch);
@@ -250,7 +256,7 @@ export function renderDiagram(host, model, {
   else if (row.scrollWidth > row.clientWidth) row.scrollLeft = row.scrollWidth;
 
   if (hadFocus) {
-    svg.focus({ preventScroll: true });
+    (rovingFocus ? row : svg).focus({ preventScroll: true });
   }
 
   // ---- interaction
@@ -263,7 +269,8 @@ export function renderDiagram(host, model, {
     }
   }
   svg.addEventListener('click', ev => pick(ev.target));
-  svg.addEventListener('keydown', ev => {
+  const keyHost = rovingFocus ? row : svg;
+  keyHost.addEventListener('keydown', ev => {
     if (rovingFocus && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) {
       const frags = Array.from(svg.querySelectorAll('.dg-frag'));
       if (!frags.length) return;
