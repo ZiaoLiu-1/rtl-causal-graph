@@ -167,7 +167,7 @@ function buildVerifiedJudgmentRecord(j, obsN, hit) {
 }
 
 export function App({ initialView = null, startTour = false, onBackHome = null, registerNavigator = null } = {}) {
-  const store = useRelateStore();
+  const store = useRelateStore(initialDeskFromUrl(initialView) === 'rtl' ? 'RTL' : 'DV');
   const [verdictModelClaim, setVerdictModelClaim] = useState(null);
   const [desk, setDesk] = useState(() => initialDeskFromUrl(initialView));
   const [dvStep, setDvStep] = useState(() => initialStepFromUrl('dv'));
@@ -220,11 +220,12 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
       setActingRole('DV');
       setDesk('dv');
       setDvStep('run');
+      store.refreshWorkflowState({ role: 'DV' });
     } else if (nextRole === 'rtl') {
       setActingRole('RTL');
       setDesk('rtl');
       setRtlStep('inbox');
-      store.refreshWorkflowState({ force: true });
+      store.refreshWorkflowState({ role: 'RTL' });
     } else {
       setDesk('role');
     }
@@ -235,19 +236,22 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
     if (nextRole === 'dv') {
       setActingRole('DV');
       setDesk('dv');
-      store.refreshWorkflowState({ force: true });
+      store.refreshWorkflowState({ role: 'DV' });
     } else if (nextRole === 'rtl') {
       setActingRole('RTL');
       setDesk('rtl');
       setRtlStep('inbox');
-      store.refreshWorkflowState({ force: true });
+      store.refreshWorkflowState({ role: 'RTL' });
     } else {
       setDesk('role');
     }
   }, [store]);
 
   const closeTestModal = useCallback(() => setTestModalOpen(false), []);
-  const closeHandoffModal = useCallback(() => setHandoffModal(prev => ({ ...prev, open: false })), []);
+  const closeHandoffModal = () => {
+    setHandoffModal(prev => ({ ...prev, open: false }));
+    store.refreshWorkflowState({ role: desk === 'rtl' ? 'RTL' : desk === 'dv' ? 'DV' : actingRole, silent: true });
+  };
   const closeQueries = useCallback(() => setQueriesOpen(false), []);
   const closeTour = useCallback(() => setTourOpen(false), []);
 
@@ -259,7 +263,7 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
       if (nextRole === 'dv' || nextRole === 'rtl') {
         setActingRole(nextRole === 'rtl' ? 'RTL' : 'DV');
         setDesk(nextRole);
-        if (nextRole === 'rtl') store.refreshWorkflowState({ force: true });
+        store.refreshWorkflowState({ role: nextRole === 'rtl' ? 'RTL' : 'DV' });
       } else if (nextView === 'role') {
         setDesk('role');
       } else if (nextView) {
@@ -439,7 +443,7 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
       caseId: store.activeCase?.id || null,
       obsId: curObs?.id || null,
     };
-    store.setActiveHandoffBrief({
+    store.setHandoffBriefForScope(urlScopeKey, {
       sha: shaVerified ? store.exportSha256 : null,
       shaVerified,
       pathSuppliedBySender: Boolean(pathParam),
@@ -487,7 +491,6 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
       const movedObs = Boolean(hydratedHandoffRef.current.obsId && curObsId && curObsId !== hydratedHandoffRef.current.obsId);
       if (movedCase || movedObs) {
         hydratedHandoffRef.current = { active: false, caseId: null, obsId: null };
-        store.setActiveHandoffBrief(null);
       }
     }
 
@@ -677,7 +680,6 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
     }
 
     store.setHandoffError(null);
-    store.setActiveHandoffBrief(null);
 
     const prevCases = [...store.snapRef.current.cases];
     const prevCi = store.snapRef.current.ci;
@@ -1249,7 +1251,7 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
       checksPerformed: Array.isArray(notes.checks_performed) ? notes.checks_performed : [],
       remainingAssumptions: Array.isArray(notes.remaining_assumptions) ? notes.remaining_assumptions : [],
     });
-    store.setActiveHandoffBrief({
+    store.setHandoffBriefForScope(scopeKey, {
       sha: expectedSha,
       shaVerified: true,
       fileHashesNote,
@@ -1286,6 +1288,7 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
         <Header
           deskMode={desk}
           onSwitchDesk={handleSwitchDesk}
+          onExportHandoff={() => setHandoffModal({ open: true, mode: 'export', obs: null, includeInternalPath: desk === 'rtl' })}
           dvQueryCount={dvQueryCount}
           view={view}
           onSetView={setView}
@@ -1310,7 +1313,6 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
             if (nextCase?.id) p.set('case', nextCase.id);
             history.replaceState(null, '', `?${p.toString()}`);
             store.setHandoffError(null);
-            store.setActiveHandoffBrief(null);
             store.openCase(idx);
           }}
           reveal={store.reveal}

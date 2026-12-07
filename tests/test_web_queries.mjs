@@ -207,8 +207,42 @@ for (const c of cases) {
     assert.equal(rejected.local_recheck.status, 'contradicted');
     assert.equal(rejected.local_recheck.reason, 'VALUE_MISMATCH');
 
+    const malformed = structuredClone(sender);
+    const malformedWorkflow = malformed.workflow_provenance;
+    const malformedVerdict = malformedWorkflow.verdicts[0];
+    delete malformedWorkflow.bug_id;
+    delete malformedVerdict.id;
+    delete malformedVerdict.bug_id;
+    delete malformedVerdict.claim_receipt.bindings.bug_id;
+    delete malformedVerdict.claim_receipt.bindings.verdict_id;
+    const unbound = receive(malformed).verdicts[0].local_recheck;
+    assert.equal(unbound.status, 'insufficient_evidence');
+    assert.equal(unbound.reason, 'SCOPE_UNVERIFIED');
+    assert.equal(unbound.obs_id, observation.id);
+    assert.equal(unbound.event_n, 1);
+    console.log('PASS stripped binding IDs', JSON.stringify(unbound));
+
+    const multi = structuredClone(sender);
+    const other = failures.find(row => row.id === 'p03_branches:mem_addr:126');
+    const otherEvent = run('Cross-observation witness', Q.chain, { n: other.n }).find(e => e.n === 228);
+    assert.ok(otherEvent);
+    const crossReceipt = multi.workflow_provenance.verdicts[0].claim_receipt;
+    Object.assign(crossReceipt.claim, { obs_id: other.id, event_n: otherEvent.n, value: otherEvent.value });
+    crossReceipt.bindings.obs_id = other.id;
+    const crossWorkflow = receive(multi);
+    const cross = crossWorkflow.verdicts[0].local_recheck;
+    assert.equal(cross.status, 'supported');
+    assert.equal(cross.reason, 'VALUE_MATCH');
+    assert.equal(cross.obs_id, other.id);
+    assert.equal(cross.event_n, otherEvent.n);
+    const crossReport = formatHandoffMarkdown(buildInvestigationPacket({ ...options, workflowProvenance: crossWorkflow }));
+    const crossLine = crossReport.split('\n').find(line => line.includes('Receiver local re-check'));
+    assert.ok(crossLine.includes(`obs \`${other.id}\` · event \`#${otherEvent.n}\` (different observation from current view)`));
+    console.log('PASS cross-observation attribution', crossLine);
+
     const legacy = structuredClone(sender);
-    const { claim_receipt: _omitted, ...sixFields } = verdict;
+    const { claim_receipt: _omitted, bug_id: _legacyNoBugId, ...legacyMetadata } = verdict;
+    const sixFields = { ...legacyMetadata, summary: 'Legacy public verdict' };
     legacy.workflow_provenance.verdicts = [sixFields];
     delete legacy.immutable_evidence.trace_endpoint;
     assert.deepEqual(buildInvestigationPacket({ ...options, workflowProvenance: receive(legacy) })
@@ -218,8 +252,8 @@ for (const c of cases) {
       const packet = buildInvestigationPacket({ ...options, ...trimmed, workflowProvenance: restored });
       const json = JSON.stringify(packet);
       assert.ok(!/claim_receipt|evidence_rows|local_recheck|reg_out/.test(json));
-      assert.deepEqual(packet.immutable_evidence.active_path, []);
-      assert.equal(packet.immutable_evidence.trace_endpoint, null);
+      assert.ok(!('active_path' in packet.immutable_evidence));
+      assert.ok(!('trace_endpoint' in packet.immutable_evidence));
       assert.ok(!/claim.event_value.v1|reg_out/.test(formatHandoffMarkdown(packet)));
     }
     console.log('PASS portable verdict: fresh WASM re-check, tamper rejection, legacy round-trip, DV/output-only trimming');
@@ -265,7 +299,7 @@ for (const c of cases) {
     assert.match(markdown, /recorded_hold_dependency/);
     assert.match(markdown, /90 -> 92 control \(trap@173, L566\)/);
     assert.equal(buildInvestigationPacket({ store, observation: obs, includeInternalPath: false })
-      .immutable_evidence.trace_endpoint, null);
+      .immutable_evidence.trace_endpoint, undefined);
     console.log('WASM EXPORT', JSON.stringify(endpoint));
     console.log('WASM M01 HOLD', JSON.stringify(trace));
   } else if (c.id === 'picorv32-m06') {

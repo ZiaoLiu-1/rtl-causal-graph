@@ -811,7 +811,7 @@ class Handler(SimpleHTTPRequestHandler):
         if path_only == '/api/workflow/state':
             qs = parse_qs(query_str)
             case_id = (qs.get('case') or ['picorv32-m01'])[0]
-            dv_view = self.workflow_role == 'DV' or qs.get('view') == ['dv']
+            dv_view = self.workflow_role == 'DV' or qs.get('role') == ['DV'] or qs.get('view') == ['dv']
             include_probes = not dv_view and (qs.get('include_probes') or ['0'])[0] in ('1', 'true', 'yes')
             try:
                 res = _worker.submit(

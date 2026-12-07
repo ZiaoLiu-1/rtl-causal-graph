@@ -499,8 +499,7 @@ export function buildInvestigationPacket({
         diff_mask: obs.diff_mask ?? null,
       } : null,
       path_supplied_by_sender: hasInternalPath,
-      active_path: activePath,
-      trace_endpoint: traceEndpoint,
+      ...(includeInternal ? { active_path: activePath, trace_endpoint: traceEndpoint } : {}),
       focus_event_n: focusEv?.n ?? null,
       focus_line: focusEv?.line ?? null,
       window: win ? { start_edge: win.start, end_edge: win.end } : null,
@@ -708,7 +707,7 @@ export function formatHandoffMarkdown(packet, shareUrl = null) {
       }
       if (v.local_recheck) {
         const check = v.local_recheck;
-        lines.push(`  - **Receiver local re-check**: \`${check.status}\` / \`${check.reason}\` · query_id \`${check.query_id}\` · checked_by \`${check.checked_by}\``);
+        lines.push(`  - **Receiver local re-check**: \`${check.status}\` / \`${check.reason}\` · obs \`${check.obs_id ?? 'unknown'}\` · event \`#${check.event_n ?? '?'}\`${check.obs_id && obs?.obs_id && check.obs_id !== obs.obs_id ? ' (different observation from current view)' : ''} · query_id \`${check.query_id}\` · checked_by \`${check.checked_by}\``);
         lines.push(`  - **Receiver evidence_rows**: \`${JSON.stringify(check.evidence_rows)}\``);
       }
     }

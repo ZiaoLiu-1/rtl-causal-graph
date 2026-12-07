@@ -139,7 +139,7 @@ function groupSharedWrites(rows, fByN) {
     .sort((a, b) => b.total_fails - a.total_fails || b.diff_fails - a.diff_fails || b.programs.length - a.programs.length || a.pass_reads - b.pass_reads || a.line - b.line);
 }
 
-export function useRelateStore() {
+export function useRelateStore(initialWorkflowRole = 'DV') {
   const modsRef = useRef(null);
   const dbRef = useRef(null);
   const runRef = useRef(null);
@@ -216,7 +216,7 @@ export function useRelateStore() {
   const [ruledBranches, setRuledBranches] = useState([]);
   const [dvHandoffByScope, setDvHandoffByScope] = useState(() => ({}));
   const [importedWorkflowByScope, setImportedWorkflowByScope] = useState({});
-  const [activeHandoffBrief, setActiveHandoffBrief] = useState(null);
+  const [handoffBriefByScope, setHandoffBriefByScope] = useState({});
   const [handoffError, setHandoffError] = useState(null);
   const [sessionTainted, setSessionTainted] = useState(false);
   const [sessionTaintReason, setSessionTaintReason] = useState('');
@@ -249,6 +249,11 @@ export function useRelateStore() {
     sel != null ? failByN.get(sel) || null : null,
     sel != null && failByN.get(sel) ? generatedTests.get(failByN.get(sel).test) || null : null
   );
+  const activeHandoffBrief = handoffBriefByScope[currentScopeKey] || null;
+  const setHandoffBriefForScope = useCallback((scope, brief) => {
+    setHandoffBriefByScope(previous => ({ ...previous, [scope]: brief }));
+  }, []);
+  const dismissHandoffBrief = () => setHandoffBriefForScope(currentScopeKey, null);
   const dvHandoff = dvHandoffByScope[currentScopeKey] || EMPTY_HANDOFF_NOTES;
   const setDvHandoff = useCallback((updater) => {
     setHandoffNotesForScope(currentScopeKey, updater);
@@ -271,6 +276,11 @@ export function useRelateStore() {
 
   // Day-2 Relate-backed workflow & DV-safe query projections (E2.1, E3.1, E3.2, E4.1, E4.4)
   const [workflowState, setWorkflowState] = useState(null);
+  const [workflowStateRole, setWorkflowStateRole] = useState(null);
+  const [workflowLoading, setWorkflowLoading] = useState(false);
+  const workflowRoleRef = useRef(initialWorkflowRole);
+  const workflowFetchSeqRef = useRef(0);
+  const pendingWorkflowRef = useRef(null);
   const [workflowRevision, setWorkflowRevision] = useState(0);
   const [dvClusters, setDvClusters] = useState([]);
   const [dvSuiteRows, setDvSuiteRows] = useState([]);
@@ -1150,7 +1160,13 @@ export function useRelateStore() {
     return true;
   }, [computeLocalDvClusters, runNamedWorkflowQueries]);
 
-  const refreshWorkflowState = useCallback(async ({ silent = false, force = false } = {}) => {
+  const refreshWorkflowState = useCallback(async ({ silent = false, force = false, role: roleOverride } = {}) => {
+    const desired = roleOverride || workflowRoleRef.current;
+    if (desired !== workflowRoleRef.current) {
+      workflowRoleRef.current = desired;
+      setWorkflowStateRole(null);
+    }
+    const role = snapRef.current.agent?.workflowRole === 'DV' ? 'DV' : desired;
     const curCase = snapRef.current.cases[snapRef.current.ci];
     const cid = curCase?.id;
     const startToken = loadTokenRef.current;
@@ -1193,17 +1209,28 @@ export function useRelateStore() {
       applyWorkflowStateToWasm(localState, { logViews: !silent, force });
       return localState;
     }
+    const pending = pendingWorkflowRef.current;
+    if (!force && pending?.cid === cid && pending.role === role && pending.startToken === startToken) return null;
+    const seq = ++workflowFetchSeqRef.current;
+    pendingWorkflowRef.current = { cid, role, startToken };
+    setWorkflowLoading(true);
     try {
-      const view = new URLSearchParams(location.search).get('role') === 'dv' ? '&view=dv' : '';
-      const r = await fetch(resolveAsset(`api/workflow/state?case=${encodeURIComponent(cid)}${view}`), { cache: 'no-store' });
+      const r = await fetch(resolveAsset(`api/workflow/state?case=${encodeURIComponent(cid)}&role=${role}`), { cache: 'no-store' });
       if (!r.ok) return null;
       const st = await r.json();
-      if (loadTokenRef.current !== startToken || snapRef.current.cases[snapRef.current.ci]?.id !== cid) return null;
+      if (seq !== workflowFetchSeqRef.current || loadTokenRef.current !== startToken
+          || snapRef.current.cases[snapRef.current.ci]?.id !== cid) return null;
       if (st?.workspace_exists) workspaceCasesRef.current.add(cid);
       applyWorkflowStateToWasm(st, { logViews: !silent, force });
+      setWorkflowStateRole(role);
       return st;
     } catch {
       return null;
+    } finally {
+      if (seq === workflowFetchSeqRef.current) {
+        pendingWorkflowRef.current = null;
+        setWorkflowLoading(false);
+      }
     }
   }, [applyWorkflowStateToWasm, computeLocalDvClusters]);
 
@@ -1299,8 +1326,8 @@ export function useRelateStore() {
     }
     let st;
     try {
-      const view = new URLSearchParams(location.search).get('role') === 'dv' ? '&view=dv' : '';
-      const r = await fetch(resolveAsset(`api/workflow/state?case=${encodeURIComponent(caseId)}&include_probes=1${view}`), { cache: 'no-store' });
+      const role = snapRef.current.agent?.workflowRole === 'DV' ? 'DV' : workflowRoleRef.current;
+      const r = await fetch(resolveAsset(`api/workflow/state?case=${encodeURIComponent(caseId)}&include_probes=1&role=${role}`), { cache: 'no-store' });
       if (!r.ok) return { syncedCount: 0, workingData: baseData || snapRef.current.data, refreshed: null };
       st = await r.json();
     } catch {
@@ -1360,6 +1387,10 @@ export function useRelateStore() {
     const mods = modsRef.current;
     const token = ++loadTokenRef.current;
 
+    ++workflowFetchSeqRef.current;
+    pendingWorkflowRef.current = null;
+    setWorkflowStateRole(null);
+    setWorkflowLoading(false);
     setReady(false);
     snapRef.current.ready = false;
     setCi(index);
@@ -1384,7 +1415,6 @@ export function useRelateStore() {
     setHeroTrace(null);
     if (!preserveHandoff) {
       setRuledBranches([]);
-      setActiveHandoffBrief(null);
       setHandoffError(null);
     }
 
@@ -1500,7 +1530,6 @@ export function useRelateStore() {
       let { failRows, fByN, fById } = refreshGraphFromDb(workingData);
 
       // M7.1 & E3.1/E3.2: Rehydrate server workspace probes & workflow nodes BEFORE local replay or selection!
-      let hydratedWsState = null;
       if (!c.custom && !c.embedded && serverOnlineRef.current && (checkWorkspace || workspaceCasesRef.current.has(c.id))) {
         const wsSync = await syncWorkspaceProbesFromServer(c.id, { baseData: workingData, token, expectedBaseSha: digest });
         if (token !== loadTokenRef.current) return null;
@@ -1510,7 +1539,6 @@ export function useRelateStore() {
           fByN = wsSync.refreshed.fByN;
           fById = wsSync.refreshed.fById;
         }
-        if (wsSync.workflowState) hydratedWsState = wsSync.workflowState;
       }
 
       // Replay any saved/deferred custom probe runs belonging strictly to this (caseId, fullBaseSha256)
@@ -1600,9 +1628,7 @@ export function useRelateStore() {
       // Final drain in case an in-flight probe completed while openCase was selecting initial observation
       drainSavedForCase();
       lastWorkflowSigRef.current = '';
-      if (hydratedWsState) {
-        applyWorkflowStateToWasm(hydratedWsState, { logViews: true, force: true });
-      } else {
+      {
         // Synthesize immediate local Revision + DV clusters synchronously (0ms network wait for E1.4), then refresh live server workflow state right after ready!
         // E4.1: Always use actual DUT RTL SHA-256 (never neutral export JSON digest!).
         const dutSha = c.dut_rtl_sha256 || '';
@@ -1640,7 +1666,7 @@ export function useRelateStore() {
       setReady(true);
       setLoader({ visible: false, title: '', steps: [], error: null });
       loadGeistFontsDeferred();
-      if (!hydratedWsState && !c.embedded && serverOnlineRef.current) {
+      if (!c.embedded && serverOnlineRef.current) {
         refreshWorkflowState({ silent: true, force: true });
       }
       return { exportSha256: digest, failRows, fByN, fById };
@@ -2421,6 +2447,10 @@ export function useRelateStore() {
       throw new Error('Embedded base export is missing required tables.');
     }
     const token = ++loadTokenRef.current;
+    ++workflowFetchSeqRef.current;
+    pendingWorkflowRef.current = null;
+    setWorkflowStateRole(null);
+    setWorkflowLoading(false);
     setReady(false);
     snapRef.current.ready = false;
     setRevealState(false);
@@ -2624,7 +2654,8 @@ export function useRelateStore() {
     importedWorkflowByScope,
     setImportedWorkflowByScope,
     activeHandoffBrief,
-    setActiveHandoffBrief,
+    setHandoffBriefForScope,
+    dismissHandoffBrief,
     handoffError,
     setHandoffError,
     sessionTainted,
@@ -2642,6 +2673,8 @@ export function useRelateStore() {
     findHostedArchivedMatch,
     rollbackProbeCommit,
     workflowState,
+    workflowStateRole,
+    workflowLoading,
     workflowRevision,
     dvClusters,
     dvSuiteRows,

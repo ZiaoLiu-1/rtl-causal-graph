@@ -8,6 +8,9 @@ import {
 
 import { workspaceWorkflowProvenance } from '../engine/portableVerdict.js';
 
+const NONE_PROVENANCE = '__none__';
+const IMPORTED_PROVENANCE = '__imported__';
+
 export function HandoffModal({
   open,
   mode = 'export', // 'export' | 'import'
@@ -28,7 +31,7 @@ export function HandoffModal({
   const [embedBase, setEmbedBase] = useState(false);
   const [exportRole, setExportRole] = useState(actingRole || 'DV');
   const [exportActor, setExportActor] = useState(actingActor || '');
-  const [exportBugId, setExportBugId] = useState('');
+  const [provenanceChoice, setProvenanceChoice] = useState(null);
   const [stimulusInfo, setStimulusInfo] = useState(null);
   const [stimulusStatus, setStimulusStatus] = useState('idle'); // idle | loading | ready | unavailable
   const [stimulusLoadedKey, setStimulusLoadedKey] = useState(null);
@@ -56,10 +59,23 @@ export function HandoffModal({
   }, [store.workflowState, obs?.id]);
 
   const importedWorkflow = store.importedWorkflowByScope?.[scopeKey] || null;
-  const workflowProvenance = useMemo(() => {
-    const matchedBug = matchingBugs.find(b => b.id === exportBugId);
-    return matchedBug ? workspaceWorkflowProvenance(store.workflowState, matchedBug) : importedWorkflow;
-  }, [store.workflowState, matchingBugs, exportBugId, importedWorkflow]);
+  const defaultProvenance = matchingBugs.some(b => b.id === selectedBugId) ? selectedBugId
+    : matchingBugs.length === 1 ? matchingBugs[0].id
+      : matchingBugs.length === 0 && importedWorkflow ? IMPORTED_PROVENANCE : NONE_PROVENANCE;
+  const chosen = provenanceChoice?.scopeKey === scopeKey ? provenanceChoice.id : defaultProvenance;
+  const matchedBug = matchingBugs.find(b => b.id === chosen);
+  const exportBugId = matchedBug ? chosen
+    : chosen === IMPORTED_PROVENANCE && importedWorkflow ? chosen : NONE_PROVENANCE;
+  const workflowProvenance = exportBugId === IMPORTED_PROVENANCE ? importedWorkflow
+    : workspaceWorkflowProvenance(store.workflowState, matchedBug);
+
+  const effectiveRole = restrictToDv ? 'DV' : exportRole;
+  const needsWorkflow = Boolean(store.agent?.local && !store.activeCase?.embedded
+    && (store.workflowStateRole !== effectiveRole || store.workflowState?.case_id !== store.activeCase?.id));
+  const refreshWorkflow = store.refreshWorkflowState;
+  useEffect(() => {
+    if (open && tab === 'export' && needsWorkflow) refreshWorkflow({ role: effectiveRole, silent: true });
+  }, [open, tab, needsWorkflow, effectiveRole, store.activeCase?.id, refreshWorkflow]);
 
   // Reset modal transient state ONLY when the modal opens or initial mode changes (NEVER on background workflowState polls!).
   const openSnapshotRef = useRef({ actingRole, actingActor, selectedBugId, matchingBugs, workflowState: store.workflowState });
@@ -90,7 +106,7 @@ export function HandoffModal({
     } else if (snap.matchingBugs.length === 1) {
       initialBugId = snap.matchingBugs[0].id;
     }
-    setExportBugId(initialBugId);
+    setProvenanceChoice(null);
     const initialBug = initialBugId ? snap.matchingBugs.find(b => b.id === initialBugId) : null;
     const initialVerdicts = initialBug
       ? (snap.workflowState?.verdicts || []).filter(v => v.bug_id === initialBug.id)
@@ -106,16 +122,6 @@ export function HandoffModal({
     setExportRole(restrictToDv ? 'DV' : inferredRole);
     setExportActor(inferredActor);
   }, [open, mode, includeInternalPathDefault]);
-
-  // While open, background polls MUST preserve tab, actor, role, and any still-valid exportBugId;
-  // only clear exportBugId if that bug no longer cites the active observation.
-  useEffect(() => {
-    if (!open) return;
-    setExportBugId(prev => {
-      if (!prev) return prev;
-      return matchingBugs.some(b => b.id === prev) ? prev : '';
-    });
-  }, [open, matchingBugs]);
 
   const wantStimulusKey = (
     open
@@ -321,7 +327,7 @@ export function HandoffModal({
   const isProbe = Boolean(packet?.generated_probe);
   const provenancePending = effectiveStimulusStatus === 'loading';
   const sessionTainted = Boolean(store.sessionTainted);
-  const exportBlocked = provenancePending || sessionTainted;
+  const exportBlocked = provenancePending || sessionTainted || needsWorkflow;
   const suggestedChecks = [
     'Confirmed failing program and earliest recorded external mismatch',
     'Reviewed reference oracle gating (valid_when) and pre-posedge sampling phase',
@@ -447,7 +453,7 @@ export function HandoffModal({
               <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', marginTop: 8, fontSize: 12 }}>
                 <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
                   <input type="checkbox" checked={includePath && exportRole === 'RTL' && !restrictToDv} disabled={exportRole !== 'RTL' || restrictToDv} onChange={e => setIncludePath(e.target.checked)} />
-                  Include internal causal evidence ({includePath ? packet.immutable_evidence.active_path.length : 0} selected path events plus trace endpoint inputs)
+                  Include internal causal evidence ({includePath ? (packet.immutable_evidence.active_path?.length || 0) : 0} selected path events plus trace endpoint inputs)
                 </label>
                 <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
                   <input type="checkbox" checked={embedBase && includePath && exportRole === 'RTL' && !restrictToDv} disabled={!includePath || exportRole !== 'RTL' || restrictToDv} onChange={e => setEmbedBase(e.target.checked)} />
@@ -490,11 +496,17 @@ export function HandoffModal({
               {workflowProvenance?.provenance_origin === 'sender_declared' && (
                 <p>Imported workflow provenance. The report labels sender declarations and receiver checks separately.</p>
               )}
-              {matchingBugs.length > 1 && (
+              {(matchingBugs.length > 0 || importedWorkflow) && (
                 <label style={{ display: 'grid', gap: 4, fontSize: 12, fontWeight: 500 }}>
-                  Linked workflow bug provenance ({matchingBugs.length} bugs cite this observation)
-                  <select id="handoff-bug-select" value={exportBugId} onChange={e => setExportBugId(e.target.value)}>
-                    <option value="">None (export observation evidence only)</option>
+                  Linked workflow provenance
+                  <select id="handoff-bug-select" value={exportBugId}
+                    onChange={e => setProvenanceChoice({ scopeKey, id: e.target.value })}>
+                    <option value={NONE_PROVENANCE}>None (export observation evidence only)</option>
+                    {importedWorkflow && (
+                      <option value={IMPORTED_PROVENANCE}>
+                        Imported sender-declared workflow ({importedWorkflow.bug_id || 'unidentified bug'} · {importedWorkflow.verdicts?.length || 0} verdict(s))
+                      </option>
+                    )}
                     {matchingBugs.map(b => (
                       <option key={b.id} value={b.id}>
                         {b.id} [{b.status}] — filed by {b.actor} ({b.role}): {b.title}
@@ -619,6 +631,16 @@ export function HandoffModal({
                 <button type="button" className="btn sm" id="handoff-copy-json" disabled={exportBlocked} onClick={() => copy(jsonText, 'json')}>
                   {copiedKey === 'json' ? <><Check size={13} /> Copied JSON</> : <><FileJson size={13} /> {provenancePending ? 'Loading provenance…' : 'Copy JSON packet'}</>}
                 </button>
+                {needsWorkflow && (
+                  <span role="status" id="handoff-workflow-loading">
+                    {store.workflowLoading ? `Loading ${effectiveRole} workflow evidence…` : `Waiting for ${effectiveRole} workflow evidence.`}
+                    {!store.workflowLoading && (
+                      <button type="button" className="btn xs" onClick={() => refreshWorkflow({ role: effectiveRole })}>
+                        Retry workflow load
+                      </button>
+                    )}
+                  </span>
+                )}
                 <button
                   type="button"
                   className="btn sm"

@@ -14,6 +14,7 @@ const VIEWS = [
 export function Header({
   deskMode = 'classic',
   onSwitchDesk,
+  onExportHandoff,
   dvQueryCount = 0,
   view,
   onSetView,
@@ -97,6 +98,13 @@ export function Header({
             >
               <ArrowLeftRight size={13} strokeWidth={1.75} aria-hidden="true" />
               <span>{isDv ? 'RTL Desk' : 'DV Desk'}</span>
+            </button>
+          )}
+
+          {(isDv || isRtl) && (
+            <button type="button" id="desk-export-handoff" className="btn sm" disabled={!ready}
+              onClick={onExportHandoff}>
+              Export handoff
             </button>
           )}
 

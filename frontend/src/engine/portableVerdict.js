@@ -9,6 +9,7 @@ const select = (row, names) => Object.fromEntries(
   names.split(' ').filter(key => row?.[key] !== undefined).map(key => [key, row[key]]),
 );
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const nonEmptyString = v => typeof v === 'string' && v.trim().length > 0;
 const eventNumber = number => Number.isSafeInteger(number) && number >= 0;
 
 export function trimWorkflowProvenance(provenance, includeInternal) {
@@ -75,7 +76,8 @@ function recheckClaim(receipt, verdict, provenance, activeCase, exportSha, read)
   if (!object(claim) || !object(bindings) || !caseId || !sha || activeCase.custom
       || !Object.hasOwn(archives, caseId) || exportSha !== archives[caseId]
       || claim.case_id !== caseId || claim.revision_sha !== sha || claim.run_id !== 'run-archived-' + caseId
-      || typeof claim.obs_id !== 'string'
+      || ![provenance.bug_id, verdict.id, verdict.bug_id, bindings.bug_id, bindings.verdict_id,
+        claim.obs_id].every(nonEmptyString)
       || bindings.bug_id !== provenance.bug_id || bindings.bug_id !== verdict.bug_id
       || bindings.verdict_id !== verdict.id || bindings.obs_id !== claim.obs_id
       || bindings.run_id !== claim.run_id || bindings.revision_sha !== sha
@@ -155,6 +157,9 @@ export function restoreWorkflowProvenance(incoming, activeCase, exportSha, read,
     } catch {
       verdict.local_recheck = insufficient('LOCAL_CHECK_UNAVAILABLE');
     }
+    const claim = verdict.claim_receipt.claim;
+    verdict.local_recheck.obs_id = typeof claim?.obs_id === 'string' ? claim.obs_id : null;
+    verdict.local_recheck.event_n = eventNumber(claim?.event_n) ? claim.event_n : null;
   }
   return provenance;
 }

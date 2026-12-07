@@ -85,7 +85,7 @@ export function DebuggerView({
     computeInputTrace, getLineFourMetrics, pinnedWrite, setPinnedWrite,
     pinWriteImpact, cfReceipt, cfStatus, loadRecordedVerification,
     ruledBranches, addRuledBranch, removeRuledBranch,
-    activeHandoffBrief, setActiveHandoffBrief, handoffError, setHandoffError,
+    activeHandoffBrief, dismissHandoffBrief, handoffError, setHandoffError,
     reveal, reference, agent, askQuestion, runQuery, modsRef,
   } = store;
 
@@ -657,7 +657,7 @@ export function DebuggerView({
                   <span className="pill-muted">Output-only handoff (no internal RTL path supplied by DV)</span>
                 )}
               </div>
-              <button type="button" className="link-btn" onClick={() => setActiveHandoffBrief(null)}>Dismiss brief</button>
+              <button type="button" className="link-btn" onClick={dismissHandoffBrief}>Dismiss brief</button>
             </div>
             {activeHandoffBrief.questionForRtl && (
               <p style={{ margin: '6px 0 0', fontSize: 13 }}>
@@ -679,6 +679,9 @@ export function DebuggerView({
                 )}
                 {verdict.local_recheck && (
                   <span>Receiver local re-check {verdict.local_recheck.status} / {verdict.local_recheck.reason}
+                    {' · obs '}{verdict.local_recheck.obs_id ?? 'unknown'}{' · event #'}{verdict.local_recheck.event_n ?? '?'}
+                    {verdict.local_recheck.obs_id && f?.id && verdict.local_recheck.obs_id !== f.id
+                      ? ' (different observation from current view)' : ''}
                     {' · '}{verdict.local_recheck.query_id}
                   </span>
                 )}
