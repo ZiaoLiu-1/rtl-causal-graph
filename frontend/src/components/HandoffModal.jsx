@@ -3,7 +3,7 @@ import { Check, Copy, Download, FileJson, FileText, Link2, Play, ShieldAlert, Up
 import { copyToClipboard, fmt, formatSamplePhase, hexv, resolveAsset } from '../engine/runtime.js';
 import {
   buildHandoffUrl, buildInvestigationPacket, evaluateProvenanceStatus, evidenceScopeKey,
-  formatHandoffMarkdown, HANDOFF_SCHEMA_VERSION,
+  describeHandoffTrace, formatHandoffMarkdown, HANDOFF_SCHEMA_VERSION,
 } from '../engine/handoff.js';
 
 import { workspaceWorkflowProvenance } from '../engine/portableVerdict.js';
@@ -460,6 +460,10 @@ export function HandoffModal({
                   Embed neutral base export (for offline custom-store portability)
                 </label>
               </div>
+              {describeHandoffTrace(packet.immutable_evidence).map(label => <p key={label}>{label}</p>)}
+              {packet.immutable_evidence.trace_endpoint?.audited_guard_receipt && (
+                <p>{packet.immutable_evidence.trace_endpoint.audited_guard_receipt.scope_note}</p>
+              )}
             </section>
 
             {/* Editable DV / Investigator section */}

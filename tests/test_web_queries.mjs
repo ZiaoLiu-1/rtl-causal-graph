@@ -54,8 +54,19 @@ for (const [lines, ...parents] of [
   const source = new Map(lines.map((line, index) => [index + 1, line]));
   const rows = parents.map(([signal, relation, guard]) => ({ signal, relation, guard, delta: 'same' }));
   assert.equal(classifyTraceEndpoint(event, rows.slice(0, -1), source), 'divergent_dependency');
-  assert.equal(classifyTraceEndpoint(event, rows, source), 'reference_divergence_candidate');
+  assert.equal(classifyTraceEndpoint(event, rows, source), 'divergent_dependency');
 }
+
+const dynamicCase = new Map([
+  'always @(posedge clk) begin', '  case (sel)', '    match_value: begin',
+  "      out <= 1'b0;", '    end', '    default: begin', '      out <= d;',
+].map((line, index) => [index + 1, line]));
+const defaultVerdict = classifyTraceEndpoint({ ...divergentWrite, n: 1, signal: 'out', line: 7 }, [
+  { signal: 'd', relation: 'data', delta: 'same' },
+  { signal: 'sel', relation: 'control', guard: 2, delta: 'same' },
+], dynamicCase);
+assert.equal(defaultVerdict, 'divergent_dependency');
+console.log('dynamic case/default JS verdict =', defaultVerdict);
 
 const routingChecks = {
   'picorv32-m06': ['p03_branches:mem_addr:122', 'p03_branches:mem_addr:204'],
@@ -139,6 +150,7 @@ function assertEventTracks(obs, rows) {
   }
 }
 
+let writesTotal = 0;
 for (const c of cases) {
   const exp = EXPECTED[c.id];
   const gzPath = path.join(ROOT, 'web', c.file + '.gz');
@@ -315,6 +327,24 @@ for (const c of cases) {
     assert.ok(trace.inputs.some(i => i.line === 1950 && i.delta === 'same' && i.ref_value === '0x0'));
     assert.ok([...traces.values()].every(t => t.verdict !== 'reference_divergence_candidate' || t.originEv.line !== 1950));
   }
+  const writes = run('All divergent writes', `MATCH (e:Event)
+    WHERE e.delta = 'different' AND e.kind IN ['assign', 'mem_write']
+    OPTIONAL MATCH (e)-[:AT]->(l:Line)
+    RETURN e.n AS n, e.obs AS obs, e.kind AS kind, e.signal AS signal, e.edge AS edge,
+      e.value AS value, e.ref_value AS ref_value, e.delta AS delta, l.no AS line ORDER BY e.n`);
+  writesTotal += writes.length;
+  const failByN = new Map(failures.map(obs => [obs.n, obs]));
+  const candidates = [];
+  for (const event of writes) {
+    const obs = failByN.get(event.obs);
+    assert.ok(obs, `Missing observation for ${c.id} event ${event.n}`);
+    const parents = run('Write inputs', Q.writeInputs, { n: event.n });
+    const verdict = classifyTraceEndpoint(event, parents, source, archiveContext(obs));
+    assert.equal(verdict, c.id === 'picorv32-m06' && event.n === 1
+      ? 'reference_divergence_candidate' : 'divergent_dependency', `${c.id} event ${event.n}`);
+    if (verdict === 'reference_divergence_candidate') candidates.push([obs.id, event.n]);
+  }
+  console.log(`WASM WRITES ${c.id} ${writes.length} ${JSON.stringify(candidates)}`);
   console.log(`WASM ENDPOINTS ${c.id} ${JSON.stringify(Object.fromEntries(
     [...traces].map(([id, trace]) => [id, [trace.originEv.n, trace.verdict]]),
   ))}`);
@@ -757,13 +787,27 @@ for (const c of cases) {
           for (const field of ['value', 'ref_value']) {
             assert.equal(classifyTraceEndpoint({ ...event, [field]: '0x00000000' }, parents, source, context), 'divergent_dependency');
           }
-          const store = { activeCase: c, generatedTests: new Map(), sel: obs.n,
-            path: [], textMap: source, testSummary: [], peekInputTrace: () => trace };
+          const focus = byN.get(20);
+          assert.deepEqual([focus.signal, focus.edge], ['reg_out', 120]);
+          const store = { activeCase: c, generatedTests: new Map(), sel: obs.n, focus: focus.n, byN,
+            path: [byN.get(trace.evIds[0]), focus], textMap: source, testSummary: [], peekInputTrace: () => trace };
           const packet = buildInvestigationPacket({ store, observation: obs, actingRole: 'RTL' });
           assert.deepEqual(packet.immutable_evidence.trace_endpoint.audited_guard_receipt, audit);
           const markdown = formatHandoffMarkdown(packet);
           assert.match(markdown, /Paired VCD replay, 1200000 ps · L1457 else branch · pre-edge resetn DUT 0x1 \/ ref 0x1/);
           assert.match(markdown, /reg_pc@E118.+decoded_imm@E118.+cpu_state@E119/);
+          for (const line of ['Selected focus: event #20 (reg_out@E120)',
+            'Trace endpoint: event #1 (reg_out@E121)', 'The selected focus differs from the trace endpoint.',
+            'The prior paired-VCD audit verifies only archived write event #1 (reg_out@E121)']) {
+            assert.ok(markdown.includes(line), line);
+          }
+          const optOut = formatHandoffMarkdown(buildInvestigationPacket({
+            store, observation: obs, actingRole: 'RTL', actingActor: 'reviewer', includeInternalPath: false,
+          }));
+          assert.match(optOut, /RTL \(`reviewer`\) omitted internal causal evidence/);
+          assert.doesNotMatch(optOut, /DV filed|Selected focus|Trace endpoint|L1457/);
+          console.log(markdown.split('\n').filter(line => /Selected focus|Trace endpoint|focus differs|prior paired-VCD/.test(line)).join('\n'));
+          console.log(optOut.split('\n').find(line => line.includes('omitted internal causal evidence')));
           for (const trimmed of [{ actingRole: 'DV' }, { includeInternalPath: false },
             { store: { ...store, agent: { workflowRole: 'DV' } } }]) {
             const dv = buildInvestigationPacket({ store, observation: obs, actingRole: 'RTL', ...trimmed });
@@ -787,3 +831,5 @@ for (const c of cases) {
 }
 
 console.log('\nAll Relate WASM Cypher checks passed!');
+
+assert.equal(writesTotal, 918);

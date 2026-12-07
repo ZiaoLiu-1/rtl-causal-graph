@@ -499,7 +499,11 @@ export function buildInvestigationPacket({
         diff_mask: obs.diff_mask ?? null,
       } : null,
       path_supplied_by_sender: hasInternalPath,
-      ...(includeInternal ? { active_path: activePath, trace_endpoint: traceEndpoint } : {}),
+      ...(includeInternal ? {
+        active_path: activePath,
+        trace_endpoint: traceEndpoint,
+        ...(focusEv ? { selected_focus: { event_n: focusEv.n, signal: focusEv.signal, edge: focusEv.edge } } : {}),
+      } : {}),
       focus_event_n: focusEv?.n ?? null,
       focus_line: focusEv?.line ?? null,
       window: win ? { start_edge: win.start, end_edge: win.end } : null,
@@ -581,6 +585,18 @@ export function buildHandoffUrl(packet, baseHref = window.location.href) {
   return url.toString();
 }
 
+export function describeHandoffTrace(evidence) {
+  const endpoint = evidence.trace_endpoint;
+  if (!endpoint) return [];
+  const focus = evidence.selected_focus;
+  const describe = event => `event #${event.event_n} (${event.signal}@E${event.edge})`;
+  return [
+    ...(focus ? [`Selected focus: ${describe(focus)}`] : []),
+    `Trace endpoint: ${describe(endpoint)}`,
+    ...(focus && focus.event_n !== endpoint.event_n ? ['The selected focus differs from the trace endpoint.'] : []),
+  ];
+}
+
 export function formatHandoffMarkdown(packet, shareUrl = null) {
   const a = packet.artifact || {};
   const ev = packet.immutable_evidence || {};
@@ -640,7 +656,9 @@ export function formatHandoffMarkdown(packet, shareUrl = null) {
     lines.push('');
   } else {
     lines.push('### Recorded Causal Path');
-    lines.push('- DV filed this report at the output-observation level without selecting internal RTL signals.');
+    const signer = `${n.role || 'Investigator'}${n.actor ? ` (\`${n.actor}\`)` : ''}`;
+    lines.push(ev.trace_endpoint ? '- No selected internal path accompanies the trace endpoint.'
+      : `- ${signer} omitted internal causal evidence.`);
     lines.push('');
   }
 
@@ -648,7 +666,8 @@ export function formatHandoffMarkdown(packet, shareUrl = null) {
     const endpoint = ev.trace_endpoint;
     lines.push('### Trace Endpoint and All Recorded Direct Parents');
     lines.push('');
-    lines.push(`- **Endpoint**: event \`${endpoint.event_n}\` \`${endpoint.signal}@E${endpoint.edge}\` · \`${endpoint.verdict}\` · reference mode \`${endpoint.reference_mode}\``);
+    for (const label of describeHandoffTrace(ev)) lines.push(`- ${label}`);
+    lines.push(`- **Endpoint classification**: \`${endpoint.verdict}\` · reference mode \`${endpoint.reference_mode}\``);
     if (endpoint.audited_guard_receipt) {
       const audit = endpoint.audited_guard_receipt;
       lines.push(`- **Audited supplemental guard** — ${formatAuditedGuard(audit)}`);

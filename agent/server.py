@@ -254,7 +254,7 @@ def _get_graph(case_id):
     store = workspace_store.active_read_store(case_id, base)
     g = _graphs.get(store)
     if g is None:
-        g = _graphs[store] = CaseGraph(store)
+        g = _graphs[store] = CaseGraph(store, custom=bool(_custom_overlay and base == _custom_overlay['store']))
     return g
 
 
@@ -364,6 +364,10 @@ def _run_agent(case_id, question, page, scripted):
                 result = tools.call(c['name'], args)
             steps.append({'tool': c['name'], 'args': args, 'queries': g.log[n_before:],
                           'error': result.get('error') if isinstance(result, dict) else None})
+            if c['name'] == 'trace_value' and isinstance(result, dict) and 'verdict' in result:
+                steps[-1]['trace_evidence'] = {key: result[key] for key in (
+                    'computed_at', 'verdict', 'reference_mode', 'inputs_of_that_write', 'audited_guard_receipt',
+                ) if key in result}
             history.append({'type': 'function_call_output', 'call_id': c['call_id'],
                             'output': tool_result_text(result)})
     else:

@@ -6,12 +6,12 @@ Each query is logged with its Cypher, parameters, row count and time, so the pag
 agent asked the graph."""
 import hashlib
 import json
-from functools import cached_property
-from trace_evidence import audited_guard_receipt, complete_statement
+from functools import cached_property, lru_cache
+from trace_evidence import _AUDITED, audited_guard_receipt, complete_statement
 import re
 import sys
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from pathlib import Path
 
 try:
@@ -25,6 +25,7 @@ from mcp_blind import blind_snapshot  # noqa: E402
 from case_metadata import REFERENCE_FIELDS  # noqa: E402
 WRITE = re.compile(r'\b(CREATE|MERGE|DELETE|DETACH|SET|REMOVE|DROP|LOAD\s+CSV|FOREACH|ALTER|GRANT|DENY|REVOKE)\b', re.I)
 MAX_ROWS = 50
+AUDITED_STORE = ROOT / 'stores' / f"{_AUDITED['case_id']}.rl"
 
 
 def plain(v):
@@ -48,15 +49,48 @@ def plain(v):
     return str(v)
 
 
+def _audited_observation(db):
+    """Read the complete audited slice, including its root and incident causal edges."""
+    # Probe ingestion updates Line.passing_reads. Compare the source and links,
+    # which are immutable, without folding that suite counter into provenance.
+    queries = (
+        'MATCH (o:Obs {id: $obs}) RETURN properties(o) AS observation',
+        'MATCH (e:Event {obs: $obs}) RETURN properties(e) AS event ORDER BY e.n',
+        """MATCH (a:Event)-[r:CAUSED_BY]->(b:Event)
+           WHERE a.obs = $obs OR b.obs = $obs
+           RETURN a.n AS source, b.n AS target, a.obs AS source_obs, b.obs AS target_obs,
+                  properties(r) AS edge ORDER BY source, target, r.via_kind, r.via_line, r.hop, r.is_primary, r.edge_uid""",
+        """MATCH (e:Event {obs: $obs})-[:AT]->(l:Line)
+           RETURN e.n AS event, l.no AS line, l.text AS text, l.is_default AS is_default,
+                  l.block_start AS block_start, l.block_end AS block_end ORDER BY event, line""",
+        """MATCH (o:Obs {id: $obs})-[:ROOT_EVENT]->(e:Event)
+           RETURN e.n AS event, e.obs AS observation ORDER BY event""",
+        'MATCH (l:Line) WHERE l.no IN $lines RETURN l.no AS line, l.text AS text ORDER BY line',
+    )
+    return tuple([plain(dict(row)) for row in db.execute(query, {
+        'obs': _AUDITED['obs_id'], 'lines': [int(line) for line in _AUDITED['source_lines']],
+    })] for query in queries)
+
+
+@lru_cache(maxsize=1)
+def _frozen_audited_observation(digest):
+    # Cache detached rows, never a shared connection or workspace assertion.
+    if digest != _AUDITED['store_sha256']:
+        return None
+    with closing(relate.connect(str(AUDITED_STORE), read_only=True)) as db:
+        return _audited_observation(db)
+
+
 class CaseGraph:
     """One case store, opened read-only, plus the log of every query run against it in this request."""
 
-    def __init__(self, path):
+    def __init__(self, path, *, custom=False):
         if relate is None:
             raise RuntimeError('The Python relate-db package is required for native graph queries.')
         self.path = str(path)
         self.archive_digest = None
-        if Path(path).resolve() == (ROOT / 'stores/picorv32-m06.rl').resolve():
+        self.custom = custom
+        if not custom and Path(path).resolve() == AUDITED_STORE.resolve():
             with open(path, 'rb') as raw:
                 self.archive_digest = hashlib.file_digest(raw, 'sha256').hexdigest()
         with ExitStack() as resources:
@@ -224,12 +258,25 @@ class Tools:
         )}
 
     def trace_archive_context(self, obs):
-        if self.case_id != 'picorv32-m06' or not self.g.archive_digest:
+        if self.case_id != _AUDITED['case_id'] or self.g.custom:
             return None
+        obs_id = _AUDITED['obs_id']
         rows = self.g.q('Audited trace observation identity',
                         'MATCH (o:Obs {n: $n}) RETURN o.id AS id', n=obs)
-        if len(rows) == 1:
-            return {'case_id': self.case_id, 'store_sha256': self.g.archive_digest, 'obs_id': rows[0]['id']}
+        if rows != [{'id': obs_id}]:
+            return None
+        digest = self.g.archive_digest
+        if digest is None:
+            try:
+                with AUDITED_STORE.open('rb') as raw:
+                    digest = hashlib.file_digest(raw, 'sha256').hexdigest()
+                frozen = _frozen_audited_observation(digest)
+                if frozen is None or _audited_observation(self.g.db) != frozen:
+                    return None
+            except (OSError, RuntimeError, ValueError):
+                return None
+        if digest == _AUDITED['store_sha256']:
+            return {'case_id': self.case_id, 'store_sha256': digest, 'obs_id': obs_id}
         return None
 
     def classify_trace_endpoint(self, event, inputs, context=None):
@@ -280,9 +327,9 @@ class Tools:
                  if verdict == 'reference_divergence_candidate' else None)
         note = {
             'recorded_hold_dependency': 'Recorded hold with its data and control dependencies.',
-            'reference_divergence_candidate': 'The write differs from the internal reference. Its RHS operands and enclosing guards have matching evidence.',
+            'reference_divergence_candidate': _AUDITED['scope_note'],
             'structural_pin_driver': 'The root pin has a recorded source line. This locates the structural driver.',
-            'divergent_dependency': 'Recorded divergence with unmatched, unknown, or incomplete statement inputs or source context.',
+            'divergent_dependency': 'Recorded divergence with its direct parents. No matching archived write audit.',
             'unverified_dependency_boundary': 'Recorded dependency boundary with insufficient reference evidence for a candidate.',
         }[verdict]
         return {'path_events': chain, 'steps': steps, 'verdict': verdict,

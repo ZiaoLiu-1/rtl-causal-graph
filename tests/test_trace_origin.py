@@ -7,10 +7,15 @@ import sys
 import shutil
 import tempfile
 from contextlib import closing
+import threading
 import unittest
+from unittest.mock import patch
+from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'agent'))
 import claim_validator
+import server
+import workspace_store
 from tools import CaseGraph, Tools
 from trace_evidence import complete_statement
 from tracer import Design
@@ -19,6 +24,7 @@ from workspace_store import ROOT
 
 class TraceOriginTests(unittest.TestCase):
     def test_frozen_failures(self):
+        writes_total = 0
         for short, count in [('m01', 37), ('m06', 68), ('m22', 53)]:
             with self.subTest(case=short):
                 case = f'picorv32-{short}'
@@ -30,6 +36,26 @@ class TraceOriginTests(unittest.TestCase):
                                     'MATCH (o:Obs {fail: true}) RETURN o.id AS id, o.n AS n')
                     self.assertEqual(len(fails), count)
                     traces = {obs['id']: tools.t_trace_value(obs['n']) for obs in fails}
+                    writes = graph.q('All divergent writes', """
+                        MATCH (e:Event)
+                        WHERE e.delta = 'different' AND e.kind IN ['assign', 'mem_write']
+                        OPTIONAL MATCH (e)-[:AT]->(l:Line)
+                        RETURN e.n AS event, e.obs AS obs_id, e.kind AS kind, e.signal AS signal,
+                               e.edge AS edge, e.value AS value, e.ref_value AS ref_value,
+                               e.delta AS delta, l.no AS line ORDER BY e.n
+                    """)
+                    writes_total += len(writes)
+                    context = tools.trace_archive_context(334) if short == 'm06' else None
+                    candidates = []
+                    for event in writes:
+                        bound = context if context and event['obs_id'] == context['obs_id'] else None
+                        verdict = tools.classify_trace_endpoint(event, tools.trace_inputs(event['event']), bound)
+                        expected = ('reference_divergence_candidate'
+                                    if short == 'm06' and event['event'] == 1 else 'divergent_dependency')
+                        self.assertEqual(verdict, expected, event)
+                        if verdict == 'reference_divergence_candidate':
+                            candidates.append((event['obs_id'], event['event']))
+                    print(f'PYTHON WRITES {case} {len(writes)} {candidates}', flush=True)
                 finally:
                     graph.close()
                 print(f'PYTHON ENDPOINTS {case} ' + json.dumps({
@@ -64,6 +90,8 @@ class TraceOriginTests(unittest.TestCase):
                     self.assertFalse(any(r['verdict'] == 'reference_divergence_candidate'
                                          and r['computed_at']['line'] == 1950 for r in traces.values()))
 
+        self.assertEqual(writes_total, 918)
+
     def test_missing_outer_guard_and_uppercase_operand(self):
         scenarios = [
             (['always @(posedge clk) begin', '  if (outer_en) begin', '    if (inner_en) begin',
@@ -81,7 +109,87 @@ class TraceOriginTests(unittest.TestCase):
             rows = [dict(signal=name, relation=role, guard=guard, delta='same') for name, role, guard in parents]
             source = dict(enumerate(lines, 1))
             self.assertFalse(complete_statement(event, rows[:-1], source))
-            self.assertTrue(complete_statement(event, rows, source))
+            self.assertFalse(complete_statement(event, rows, source))
+
+    def test_dynamic_case_default_requires_an_audit(self):
+        source = dict(enumerate([
+            'always @(posedge clk) begin', '  case (sel)', '    match_value: begin',
+            "      out <= 1'b0;", '    end', '    default: begin', '      out <= d;',
+        ], 1))
+        inputs = [dict(signal='d', relation='data', delta='same'),
+                  dict(signal='sel', relation='control', guard=2, delta='same')]
+        event = dict(event=1, kind='assign', signal='out', delta='different', line=7)
+        result = complete_statement(event, inputs, source)
+        self.assertFalse(result)
+        print('dynamic case/default Python complete_statement =', result, flush=True)
+
+    def test_http_filing_preserves_only_untouched_archive_receipt(self):
+        case = 'picorv32-m06'
+        base = ROOT / 'stores' / f'{case}.rl'
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(workspace_store, 'WORKSPACE_DIR', Path(tmp)))
+        handler = type('ScriptedTraceHandler', (server.Handler,), {'scripted': True, 'workflow_role': 'RTL'})
+        httpd = server.FastThreadingHTTPServer(('127.0.0.1', 0), handler)
+        thread = threading.Thread(target=httpd.serve_forever)
+        thread.start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(thread.join)
+        self.addCleanup(httpd.shutdown)
+        self.addCleanup(lambda: server._worker.submit(server._invalidate_graph_cache, case).result())
+
+        def post(endpoint, payload):
+            request = Request(f'http://127.0.0.1:{httpd.server_port}/api/{endpoint}',
+                              json.dumps({'case': case, **payload}).encode(),
+                              {'Content-Type': 'application/json'})
+            with urlopen(request, timeout=60) as response:
+                return json.load(response)
+
+        def ask():
+            result = post('ask', {'page': {'obs': 334}, 'question': 'Trace this E121 write'})
+            self.assertEqual(result['claim_validation']['status'], 'supported')
+            return next(step['trace_evidence'] for step in result['steps'] if step['tool'] == 'trace_value')
+
+        before = ask()
+        filed = post('workflow/bug', {'actor': 'reviewer', 'obs_ids': ['p03_branches:mem_addr:122']})
+        self.assertEqual(filed['bug']['id'], 'BUG-1')
+        after = ask()
+        self.assertEqual(before, after)
+        self.assertEqual(after['verdict'], 'reference_divergence_candidate')
+        self.assertEqual(len(after['inputs_of_that_write']), 3)
+        self.assertEqual(after['audited_guard_receipt']['event_n'], 1)
+        workspace = workspace_store.workspace_store_path(case, base)
+        for label, query in {
+            'event value': "MATCH (e:Event {n: 20}) SET e.value = 'tampered'",
+            'parent edge': """MATCH (:Event {n: 1})-[r:CAUSED_BY]->(:Event {signal: 'decoded_imm'}) DELETE r""",
+            'source line': "MATCH (l:Line {no: 1457}) SET l.text = 'tampered'",
+            'AT link': 'MATCH (:Event {n: 20})-[r:AT]->(:Line) DELETE r',
+        }.items():
+            control = Path(tmp) / label / workspace.name
+            control.parent.mkdir()
+            shutil.copy2(workspace, control)
+            with closing(workspace_store._require_relate().connect(str(control))) as db:
+                list(db.execute(query))
+                db.commit()
+            with closing(CaseGraph(control)) as graph:
+                self.assertIsNone(Tools(graph, case).trace_archive_context(334))
+                trace = Tools(graph, case).t_trace_value(334)
+            self.assertEqual(trace['verdict'], 'divergent_dependency', label)
+            self.assertNotIn('audited_guard_receipt', trace, label)
+            print(f'WORKSPACE CONTROL {label}: {trace["verdict"]}, has_guard_receipt=False', flush=True)
+
+        with closing(CaseGraph(workspace, custom=True)) as graph:
+            trace = Tools(graph, case).t_trace_value(334)
+        self.assertEqual(trace['verdict'], 'divergent_dependency')
+        self.assertNotIn('audited_guard_receipt', trace)
+        print('WORKSPACE CONTROL custom: divergent_dependency, has_guard_receipt=False', flush=True)
+
+        # Appending a probe can increment mutable counters on shared Line nodes.
+        with closing(workspace_store._require_relate().connect(str(workspace))) as db:
+            list(db.execute('MATCH (l:Line {no: 1806}) SET l.passing_reads = 1'))
+            db.commit()
+        with closing(CaseGraph(workspace)) as graph:
+            preserved = Tools(graph, case).t_trace_value(334)
+        self.assertEqual(preserved['audited_guard_receipt'], before['audited_guard_receipt'])
 
     def check_audited_receipt(self, tools, event, parents, context, receipt):
         self.assertEqual(receipt['supplemental_guard'],
