@@ -55,6 +55,8 @@ def contract_events(graph, cells, output, edge):
                 add_uncertainty(ev, u, 'unknown_enable' if feedback else 'unknown_select')
             if row.get('address_unresolved'):
                 add_uncertainty(ev, u, 'unknown_address')
+            if row.get('unwritten_bits'):
+                add_uncertainty(ev, u, 'unwritten_memory')
             for v, dep in adj.get(u, ()):
                 w = 1 if dep == 'control' else 0
                 nvl = vl if (vl is not None or dep != 'control') else first_line(u, ('decision', 'select', 'read', 'index'))

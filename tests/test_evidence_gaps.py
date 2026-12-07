@@ -390,6 +390,30 @@ class UncertaintyTests(unittest.TestCase):
 
                 self.deletion_control(s.G, check)
 
+    def test_unwritten_memory_marks_only_the_incomplete_read(self):
+        from contextlib import closing
+
+        from tools import CaseGraph, Tools
+
+        cycles = [dict(we=1, waddr=1, raddr=2, wdata=0xA5),
+                  dict(we=0, waddr=1, raddr=2, wdata=0),
+                  dict(we=0, waddr=1, raddr=1, wdata=0)]
+        reference = MEMORY.replace('rd = mem[raddr]', "rd = 8'h00")
+        store, _ = self.pipeline(MEMORY, reference, MEM_WIDTHS, cycles, 'rd')
+        with closing(CaseGraph(store)) as graph:
+            tools = Tools(graph, case_id='xx')
+            rows = graph.q('Check reads', """
+                MATCH (o:Obs {fail: true})-[:ROOT_EVENT]->(e:Event)
+                RETURN o.id AS id, o.n AS obs, e.uncertainty AS uncertainty
+            """)
+            reads = {row['id']: row for row in rows}
+            incomplete = reads['stim:rd:1']
+            complete = reads['stim:rd:2']
+            self.assertEqual(incomplete['uncertainty'], ['unwritten_memory@L7'])
+            self.assertEqual(tools.t_trace_value(incomplete['obs'])['verdict'], 'uncertain_dependency')
+            self.assertEqual(complete['uncertainty'] or [], [])
+            self.assertNotEqual(tools.t_trace_value(complete['obs'])['verdict'], 'uncertain_dependency')
+
     def test_unknown_write_address(self):
         self.check_uncertain_write(MEMORY, MEM_WIDTHS, [
             dict(we=1, waddr=1, raddr=2, wdata=0xA5),
