@@ -10,6 +10,7 @@ import {
   detectCypherWriteClause, hasWriteStats, validateIdentifierList,
 } from '../web/js/graph.js';
 
+import { classifyTraceEndpoint, replayInputTrace } from '../frontend/src/engine/traceEvidence.js';
 import { coneModel } from '../web/js/cone.js';
 import { computeLayout, eventModel, layout, suiteModel, neighborhood } from '../web/js/explorer.js';
 
@@ -26,6 +27,15 @@ const EXPECTED = {
   'picorv32-m22': { tests: 7, failTests: 7, passTests: 0, failObs: 53, bugLine: 585 },
   'picorv32-m01': { tests: 7, failTests: 1, passTests: 6, failObs: 37, bugLine: 1042 },
 };
+
+const divergentWrite = { kind: 'assign', line: 1, delta: 'different' };
+assert.equal(classifyTraceEndpoint(divergentWrite, []), 'divergent_dependency');
+assert.equal(classifyTraceEndpoint({ ...divergentWrite, line: null }, [{ delta: 'same' }]), 'divergent_dependency');
+for (const delta of ['different', 'unknown', 'no_ref', null]) {
+  assert.equal(classifyTraceEndpoint(divergentWrite, [
+    { relation: 'data', delta: 'same' }, { relation: 'control', delta },
+  ]), 'divergent_dependency');
+}
 
 const routingChecks = {
   'picorv32-m06': ['p03_branches:mem_addr:122', 'p03_branches:mem_addr:204'],
@@ -122,6 +132,42 @@ for (const c of cases) {
     queryLog.push({ name, params, sampleRows }));
 
   const failures = run('failures', Q.failures);
+  const diagnosticCounts = {};
+  const traces = new Map();
+  for (const obs of failures) {
+    const chain = run('Replay observation chain', Q.chain, { n: obs.n });
+    const byN = new Map(chain.map(event => [event.n, event]));
+    const trace = replayInputTrace(Q, (label, query, n) => run(label, query, { n }), byN, obs.n);
+    traces.set(obs.id, trace);
+    diagnosticCounts[trace.verdict] = (diagnosticCounts[trace.verdict] || 0) + 1;
+    if (trace.verdict === 'reference_divergence_candidate') {
+      assert.ok(['assign', 'mem_write'].includes(trace.originEv.kind));
+      assert.ok(trace.originEv.line != null);
+      assert.ok(trace.inputs.length > 0 && trace.inputs.every(input => input.delta === 'same'));
+    }
+  }
+  assert.equal(failures.length, exp.failObs);
+  if (c.id === 'picorv32-m01') {
+    assert.equal(diagnosticCounts.recorded_hold_dependency, 36);
+    const trace = traces.get('p03_branches:mem_valid:174');
+    assert.equal(trace.verdict, 'recorded_hold_dependency');
+    assert.deepEqual(trace.evIds, [89, 90]);
+    assert.ok(trace.ctrlInputs.some(i => i.event === 92 && i.signal === 'trap'
+      && i.edge === 173 && i.guard === 566 && i.delta === 'different'));
+    console.log('WASM M01 HOLD', JSON.stringify(trace));
+  } else if (c.id === 'picorv32-m06') {
+    const trace = traces.get('p03_branches:mem_addr:122');
+    assert.equal(trace.verdict, 'reference_divergence_candidate');
+    assert.deepEqual([trace.originEv.edge, trace.originEv.line], [121, 1806]);
+  } else {
+    const trace = traces.get('p01_alu:mem_instr:103');
+    assert.equal(trace.verdict, 'structural_pin_driver');
+    assert.equal(trace.structuralPinDriver.line, 585);
+    assert.ok(trace.inputs.some(i => i.line === 1950 && i.delta === 'same' && i.ref_value === '0x0'));
+    assert.ok([...traces.values()].every(t => t.verdict !== 'reference_divergence_candidate' || t.originEv.line !== 1950));
+  }
+  console.log(`WASM REPLAY ${c.id} ${failures.length} ${JSON.stringify(diagnosticCounts)}`);
+
   for (const id of routingChecks[c.id] || []) {
     const obs = failures.find(f => f.id === id);
     assert.ok(obs, 'missing routing fixture ' + id);

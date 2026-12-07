@@ -116,8 +116,8 @@ SPECS = [
        'causes (earlier register writes) with values, source lines and whether each fed the value (data) or '
        'decided a branch (control).', {'obs': INT}, ['obs']),
     fn('trace_value', 'Follow the wrong value back through the cause graph for as long as it is copied unchanged '
-       'from one register to the next. Stops at the write where the value was computed, and returns that '
-       'statement and the input values it read. This is the data path of the error.', {'obs': INT}, ['obs']),
+       'from one register to the next. Reports the recorded endpoint, its inputs and guards, and whether '
+       'classification relies on internal reference comparison.', {'obs': INT}, ['obs']),
     fn('find_cause_paths', 'Shortest cause paths from a failing check back to writes made by a given source line '
        'and/or to a given signal. Set data_only to follow only value flow (no branch decisions).',
        {'obs': INT, 'to_line': INT, 'to_signal': STR, 'data_only': {'type': 'boolean'}, 'limit': INT}, ['obs']),
@@ -212,7 +212,7 @@ class Tools:
         while len(chain) < 40:
             nxt = self.g.q('Follow divergent equal-valued data input', """
                 MATCH (e:Event {n: $n})-[c:CAUSED_BY]->(k:Event)
-                WHERE k.value = e.value AND c.via_kind = 'data'
+                WHERE e.kind <> 'hold' AND k.value = e.value AND c.via_kind = 'data'
                   AND coalesce(k.delta, 'no_ref') <> 'same'
                 RETURN k.n AS event ORDER BY k.edge DESC, event ASC LIMIT 1""", n=cur)
             if not nxt:
@@ -220,25 +220,38 @@ class Tools:
             cur = nxt[0]['event']
             chain.append(cur)
         steps = self.g.events(chain)
-        inputs = self.g.q('Inputs read by the write that computed the value', """
+        inputs = self.g.q('Recorded inputs and guards at the trace endpoint', """
             MATCH (e:Event {n: $n})-[c:CAUSED_BY]->(k:Event)
             OPTIONAL MATCH (k)-[:AT]->(l:Line)
             RETURN k.n AS event, k.signal AS signal, k.edge AS edge, k.value AS value,
                    k.ref_value AS ref_value, k.delta AS delta, l.no AS line,
-                   c.via_kind AS relation ORDER BY c.via_kind, k.edge DESC, event ASC""", n=cur)
+                   c.via_kind AS relation, c.via_line AS guard ORDER BY c.via_kind, k.edge DESC, event ASC""", n=cur)
         origin = steps[-1] if steps else None
-        data_ins = [x for x in inputs if x.get('relation') == 'data']
-        if origin and origin.get('delta') == 'different' and data_ins and all(x.get('delta') == 'same' for x in data_ins):
-            verdict = 'verified_divergence_origin'
-            note = 'Divergence begins at this write: its output disagrees with the reference while all direct data inputs matched the reference.'
+        root = steps[0] if steps else {}
+        pin_driver = root if root.get('kind') == 'pin_mismatch' and root.get('line') is not None else None
+        internal = [e for e in [*steps, *inputs] if e.get('kind') != 'pin_mismatch' and e['event'] != root.get('event')]
+        reference_mode = 'internal_reference' if any(
+            e.get('ref_value') is not None or e.get('delta') in ('same', 'different') for e in internal
+        ) else 'no_internal_reference'
+        if origin and origin.get('kind') == 'hold':
+            verdict = 'recorded_hold_dependency'
+            note = 'Recorded hold with its data and control dependencies.'
+        elif origin and origin.get('delta') == 'different' and origin.get('kind') in ('assign', 'mem_write') \
+                and origin.get('line') is not None and inputs and all(x.get('delta') == 'same' for x in inputs):
+            verdict = 'reference_divergence_candidate'
+            note = 'The write differs from the internal reference. Its recorded data and control inputs match at their sampled values.'
+        elif origin and origin is pin_driver:
+            verdict = 'structural_pin_driver'
+            note = 'The root pin has a recorded source line. This locates the structural driver.'
         elif origin and origin.get('delta') == 'different':
             verdict = 'divergent_dependency'
-            note = 'This write diverges from the reference; inspect its direct inputs and guards to verify upstream contribution.'
+            note = 'Recorded divergence with unmatched, unknown, or missing inputs or source location.'
         else:
             verdict = 'unverified_dependency_boundary'
-            note = 'Data-dependency boundary reached without internal reference values; cannot assert divergence origin without reference or counterfactual replay.'
+            note = 'Recorded dependency boundary with insufficient reference evidence for a candidate.'
         return {'path_events': chain, 'steps': steps, 'verdict': verdict,
-                'computed_at': origin, 'inputs_of_that_write': inputs, 'note': note}
+                'computed_at': origin, 'inputs_of_that_write': inputs,
+                'structural_pin_driver': pin_driver, 'reference_mode': reference_mode, 'note': note}
 
     def t_find_cause_paths(self, obs, to_line=None, to_signal=None, data_only=False, limit=3):
         if to_line is None and to_signal is None:

@@ -1,5 +1,6 @@
 """Read-only validation against the digest-bound Day 2 archive."""
 from contextlib import closing
+from functools import lru_cache
 import re
 import sys
 
@@ -7,6 +8,8 @@ import workspace_store as ws
 
 sys.path.insert(0, str(ws.ROOT / 'pipeline'))
 from tracer import Design  # noqa: E402
+
+load_design = lru_cache(maxsize=8)(Design)
 
 # A matching filename or RTL revision alone cannot establish archived membership.
 ARCHIVES = {
@@ -136,7 +139,7 @@ def validate(case_id, source, claim, *, bug_id=None):
 def sample_metadata(source, row, field):
     case = source.stem.removeprefix('picorv32-')
     fixture = ws.ROOT / 'examples/picorv32'
-    dut = Design(fixture / 'cases' / case / row['test'], top='picorv32')
+    dut = load_design(fixture / 'cases' / case / row['test'], top='picorv32')
     signal = row['signal']
     width = len(dut.m['netnames'][signal]['bits'])
     index = row['edge'] - 1
@@ -145,7 +148,7 @@ def sample_metadata(source, row, field):
 
     golden = field == 'ref_value'
     if golden:
-        ref = Design(fixture / 'golden' / row['test'], top='picorv32')
+        ref = load_design(fixture / 'golden' / row['test'], top='picorv32')
         if len(ref.m['netnames'][signal]['bits']) != width:
             raise ValueError('DUT and golden signal widths differ')
     if field == 'pre_value':

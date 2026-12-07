@@ -52,17 +52,17 @@ How to work:
 - Ground every claim in tool results. Quote signal names, edges, values and line numbers exactly as returned.
 - If the user does not name a failure, use the one open in the page (given in the page state); otherwise call
   list_failures and pick the earliest one that matches.
-- "Data path" or "where did this value come from" means trace_value: it follows the wrong value back while it is
-  copied unchanged and stops at the statement that computed it. Read that statement and its input values and say
-  what it computed and what the expected value would have needed.
+- For a data path, use trace_value. Report its classification, recorded inputs and guards, and whether
+  it used internal reference comparison. Keep hold dependencies and structural pin drivers distinct from
+  reference divergence candidates.
 - To connect a failure to a specific line or signal, use find_cause_paths. To see how many failures one statement
   explains, use failures_sharing_line or analyze_test_coverage.
 - If the user asks to generate, verify, or test a hypothesis with a new testcase, call analyze_test_coverage first
   and then call run_generated_testcase with minimal RV32I assembly.
 - When you have found a path, show it in the page: show_failure, then show_path with the event numbers in order,
   then highlight_lines for the key statement. Do this before your final answer.
-- The suspicious-line ranking is a hint for where to look first, not proof. Never call something the root cause
-  unless the values show it; say "likely" otherwise.
+- Report suspicious-line rankings and reference divergence candidates as investigation leads.
+  Describe intervention results only for the tested observation, intervention, and controls.
 - Answer in the user's language, in a few short sentences or a short list. Use `code` for signals and lines.
 """
 
@@ -144,14 +144,14 @@ class ScriptedModel:
         if self.step == 3:
             return call('show_path', {'obs': self.obs, 'events': self.trace.get('path_events', [])})
         if self.step == 4 and at.get('line'):
-            return call('highlight_lines', {'lines': [at['line']], 'label': 'computed the wrong value'})
+            return call('highlight_lines', {'lines': [at['line']], 'label': self.trace.get('verdict', 'recorded dependency').replace('_', ' ')})
         ins = ', '.join(f"`{i['signal']}` = {i['value']}" for i in self.trace.get('inputs_of_that_write', [])
                         if i.get('relation') == 'data')
         first = (self.trace.get('steps') or [{}])[0]
         text = (f"Scripted test run, no language model. `{first.get('signal')}` read {first.get('value')} at Edge "
-                f"{first.get('edge')}, expected {first.get('expected')}. The value was copied back from "
-                f"`{at.get('signal')}` at Edge {at.get('edge')}, which L{at.get('line')} `{at.get('code')}` "
-                f"computed from {ins}.")
+                f"{first.get('edge')}, expected {first.get('expected')}. The recorded trace ends at "
+                f"`{at.get('signal')}` at Edge {at.get('edge')} (L{at.get('line')}). Recorded data inputs: "
+                f"{ins}. {self.trace.get('note', '')} Mode: {self.trace.get('reference_mode', 'unknown')}.")
         return text, [], [], {}
 
 

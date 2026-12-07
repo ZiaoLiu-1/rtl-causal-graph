@@ -1,3 +1,4 @@
+import { replayInputTrace } from './traceEvidence.js';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   classifyEventDelta, fmt, hexv, isValidFullSha256, loadGeistFontsDeferred, loadRuntimeModules, normalizeAsm, plural, resolveAsset, sha256Hex, sha256HexSync, strip,
@@ -437,25 +438,7 @@ export function useRelateStore() {
       queryIndices.push(qlogRef.current.length);
       return runRef.current(label, query, { n });
     };
-    let event = read('Find the output event', mods.Q.rootEvent, obsN)[0]?.root;
-    const evIds = [];
-    const seen = new Set();
-    while (event != null && !seen.has(event)) {
-      evIds.push(event);
-      seen.add(event);
-      event = read('Follow an equal-valued data input', mods.Q.traceValueStep, event)[0]?.event;
-    }
-    const originEv = lookup.get(evIds.at(-1)) || null;
-    const inputs = originEv ? read('Read the inputs to the write', mods.Q.writeInputs, originEv.n) : [];
-    const dataInputs = inputs.filter(i => i.relation === 'data');
-    const ctrlInputs = inputs.filter(i => i.relation === 'control');
-    const singleEvent = evIds.length === 1;
-    const rejectedSameInputs = dataInputs.filter(i => originEv && i.value === originEv.value && i.delta === 'same');
-    const direct = [...dataInputs, ...ctrlInputs].filter(i => i.delta !== 'same');
-    const latestEdge = direct.length ? Math.max(...direct.map(i => i.edge)) : -Infinity;
-    const latest = direct.filter(i => i.edge === latestEdge);
-    const latestCause = singleEvent && !rejectedSameInputs.length && latest.length === 1 ? latest[0] : null;
-    return { evIds, originEv, inputs, dataInputs, ctrlInputs, rejectedSameInputs, singleEvent, latestCause, queryIndices };
+    return { ...replayInputTrace(mods.Q, read, lookup, obsN), queryIndices };
   }, []);
 
   const selectObs = useCallback((obsN, { targetEventN = null, focusEventN = null, windowRange = null, omitInternalPath = false } = {}) => {
@@ -1832,7 +1815,7 @@ export function useRelateStore() {
       };
     }
 
-    const { evIds, originEv, inputs, rejectedSameInputs, singleEvent, latestCause } = computeInputTrace(f.n);
+    const { evIds, originEv, inputs, rejectedSameInputs, latestCause, verdict, referenceMode } = computeInputTrace(f.n);
     const shared = originEv?.line != null
       ? runRef.current(`Count failures sharing L${originEv.line}`, mods.Q.failuresSharingLine, { line: originEv.line })
       : [];
@@ -1846,28 +1829,26 @@ export function useRelateStore() {
     }).filter(Boolean);
 
     const sameNote = rejectedSameInputs.length
-      ? `Soundness guard: equal-valued input ${rejectedSameInputs.map(x => `\`${x.signal} = ${hexv(x.value)}\` at ${x.line != null ? `**L${x.line}**` : `Edge ${x.edge}`}`).join(', ')} matched the reference run (\`delta = same\`) and was rejected as a divergence origin.`
+      ? `Soundness guard: equal-valued input ${rejectedSameInputs.map(x => `\`${x.signal} = ${hexv(x.value)}\` at ${x.line != null ? `**L${x.line}**` : `Edge ${x.edge}`}`).join(', ')} matched the reference run (\`delta = same\`) and remains a recorded dependency.`
       : '';
-    const inputSummary = (singleEvent ? ['data', 'control'] : ['data']).map(rel => {
+    const inputSummary = ['data', 'control'].map(rel => {
       const list = inputs.filter(x => x.relation === rel);
       if (!list.length) return '';
-      return `Direct ${rel} causes: ${list.map(x => `\`${x.signal} = ${hexv(x.value)}\` (Edge ${x.edge}${x.line != null ? `, L${x.line}` : ''})`).join(', ')}.`;
+      return `Direct ${rel} causes: ${list.map(x => `\`${x.signal} = ${hexv(x.value)}\` (Edge ${x.edge}${x.line != null ? `, L${x.line}` : ''}${x.guard != null ? `, via L${x.guard}` : ''}${x.delta ? `, delta = ${x.delta}` : ''})`).join(', ')}.`;
     }).filter(Boolean).join('\n');
 
     const actions = [{ type: 'select', obs: f.n }];
     if (latestCause) actions.push({ type: 'path', obs: f.n, events: [originEv.n, latestCause.event] });
     else if (evIds.length > 1) actions.push({ type: 'path', obs: f.n, events: evIds });
-    if (originEv?.line != null) actions.push({ type: 'lines', lines: [originEv.line], label: `origin (${totalShared}/${s.meta.fail_obs} fails)` });
+    if (originEv?.line != null) actions.push({ type: 'lines', lines: [originEv.line], label: `trace endpoint (${totalShared}/${s.meta.fail_obs} fails)` });
 
     return {
       answer: [
-        rejectedSameInputs.length && originEv
-          ? `Divergence originates at **${originEv.signal}**${originEv.line != null ? ` (**L${originEv.line}**)` : ''} = \`${hexv(originEv.value)}\` at Edge ${originEv.edge}; equal-valued upstream inputs matched the reference run.`
-          : latestCause
-            ? `Most recent direct ${latestCause.relation} cause of **${f.out}** is \`${latestCause.signal} = ${hexv(latestCause.value)}\` at Edge ${latestCause.edge}.`
-            : originEv
-              ? `Recorded value of **${f.out}** traces to \`${originEv.signal} = ${hexv(originEv.value)}\` at Edge ${originEv.edge}${originEv.line != null ? ` (**L${originEv.line}**)` : ''}.`
-              : 'No recorded input for this check.',
+        referenceMode === 'internal_reference'
+          ? 'Diagnostic mode uses internal reference values and delta.'
+          : 'No internal reference comparison is available for this trace.',
+        originEv ? `**${verdict.replaceAll('_', ' ')}** at \`${originEv.signal}\` E${originEv.edge}${originEv.line != null ? ` (L${originEv.line})` : ''}.`
+          : 'No recorded input for this check.',
         bullets.join('\n'),
         sameNote,
         inputSummary,

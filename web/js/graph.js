@@ -1094,7 +1094,7 @@ ORDER BY fail_edge ASC LIMIT 12`,
   rootEvent: `MATCH (o:Obs {n: $n})-[:ROOT_EVENT]->(r:Event) RETURN r.n AS root`,
 
   traceValueStep: `MATCH (e:Event {n: $n})-[c:CAUSED_BY]->(k:Event)
-    WHERE k.value = e.value AND c.via_kind = 'data'
+    WHERE e.kind <> 'hold' AND k.value = e.value AND c.via_kind = 'data'
       AND coalesce(k.delta, 'no_ref') <> 'same'
     RETURN k.n AS event ORDER BY k.edge DESC, event ASC LIMIT 1`,
 

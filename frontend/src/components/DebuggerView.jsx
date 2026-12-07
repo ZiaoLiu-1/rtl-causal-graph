@@ -1,3 +1,4 @@
+import { classifyTraceEndpoint } from '../engine/traceEvidence.js';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
@@ -446,53 +447,18 @@ export function DebuggerView({
 
   const originVerdict = useMemo(() => {
     if (!originTarget) return null;
-    const cls = classifyEventDelta(originTarget);
-    const directInputs = originInputs || [];
-    const anyInputDiff = directInputs.some(inp => {
-      const c = classifyEventDelta(inp);
-      return c.kind === 'bit_diff' || c.kind === 'word_diff';
-    });
-    const allInputsSame = directInputs.length > 0 && directInputs.every(inp => classifyEventDelta(inp).kind === 'same');
-
-    if (cls.kind === 'same') {
-      return {
-        cls: 'warn',
-        label: 'Matched reference at this sample',
-        detail: `At Edge ${originTarget.edge}, ${originTarget.signal} = ${hexv(originTarget.value)} matched reference (${hexv(originTarget.ref_value)}). Dependency boundary only.`,
-      };
-    }
-    if (cls.kind === 'outside_mask_diff') {
-      return {
-        cls: 'warn',
-        label: 'Visited bits agree — word differs outside mask',
-        detail: `${originTarget.signal} @ E${originTarget.edge}: actual ${hexv(originTarget.value)} vs ref ${hexv(originTarget.ref_value)} (${cls.label}).`,
-      };
-    }
-    if (cls.kind === 'bit_diff' || cls.kind === 'word_diff') {
-      const label = allInputsSame
-        ? 'Divergent sample with matching recorded inputs'
-        : anyInputDiff
-          ? 'Propagated recorded divergence (earlier divergent input exists)'
-          : 'Divergent sample in this cone';
-      return {
-        cls: 'info',
-        label,
-        detail: `Actual ${hexv(originTarget.value)} vs reference ${hexv(originTarget.ref_value)} · ${cls.label}. Chronology narrows candidates; confirm against RTL logic or intervention.`,
-      };
-    }
-    if (cls.kind === 'unknown') {
-      return {
-        cls: 'warn',
-        label: 'Unknown value (X/Z)',
-        detail: `At Edge ${originTarget.edge}, ${originTarget.signal} recorded ${hexv(originTarget.value)} (ref ${hexv(originTarget.ref_value)}) — cannot assert bit match or mismatch.`,
-      };
-    }
+    const target = focusEv?.line != null ? focusEv : originTarget;
+    const verdict = classifyTraceEndpoint(target, originInputs);
+    const usesInternalReference = (target.kind !== 'pin_mismatch' && target.ref_value != null)
+      || originInputs.some(input => input.ref_value != null || ['same', 'different'].includes(input.delta));
     return {
-      cls: 'neutral',
-      label: 'No reference recorded at this event',
-      detail: 'Recorded in the dynamic slice without a paired reference comparison at this event.',
+      cls: 'info',
+      label: verdict.replaceAll('_', ' '),
+      detail: usesInternalReference
+        ? 'Diagnostic mode uses internal reference values and delta for recorded samples.'
+        : 'No internal reference comparison is available for this trace.',
     };
-  }, [originTarget, originInputs]);
+  }, [focusEv, originTarget, originInputs]);
 
   // Build source annotations map for right-hand Verilog editor
   const sourceMarks = useMemo(() => {
@@ -781,7 +747,7 @@ export function DebuggerView({
                       )}
                       {guidedStep === 2 && guidedTrace && (
                         guidedTrace.rejectedSameInputs?.length
-                          ? `Stopped at ${guidedTrace.originEv?.signal} (L${guidedTrace.originEv?.line}) = ${hexv(guidedTrace.originEv?.value)} (differs from reference ${hexv(guidedTrace.originEv?.ref_value ?? f.expected)}). Rejected equal-value input ${guidedTrace.rejectedSameInputs.map(i => `${i.signal} = ${hexv(i.value)} at L${i.line}`).join(', ')} because it matched the reference run (delta = same), so it is not the divergence origin.`
+                          ? `Stopped at ${guidedTrace.originEv?.signal} (L${guidedTrace.originEv?.line}) = ${hexv(guidedTrace.originEv?.value)} (differs from reference ${hexv(guidedTrace.originEv?.ref_value ?? f.expected)}). Rejected equal-value input ${guidedTrace.rejectedSameInputs.map(i => `${i.signal} = ${hexv(i.value)} at L${i.line}`).join(', ')} because it matched the reference run (delta = same), so it remains a matching recorded dependency.`
                           : guidedTrace.latestCause
                             ? `Direct ${guidedTrace.latestCause.relation} cause: ${guidedTrace.latestCause.signal} = ${hexv(guidedTrace.latestCause.value)} entering Edge ${guidedTrace.originEv?.edge}.`
                             : `The recorded value on ${f.out} traces to ${guidedTrace.originEv?.signal} = ${hexv(guidedTrace.originEv?.value)} at Edge ${guidedTrace.originEv?.edge}${guidedTrace.originEv?.line ? ` (L${guidedTrace.originEv.line})` : ''}.`
@@ -972,7 +938,7 @@ export function DebuggerView({
             {/* Chronological Temporal Causal Flow (Discover Backward, Present Forward) + All-Cause Search */}
             <section className="sec-card" data-tour="debug-path" aria-label="Causal temporal flow">
               <div className="sec-head">
-                <h2>{flowOrder === 'forward' ? 'Causal flow (earliest recorded → symptom)' : 'Causal path (symptom → upstream)'}</h2>
+                <h2>{flowOrder === 'forward' ? 'Causal flow (upstream → symptom)' : 'Causal path (symptom → upstream)'}</h2>
                 <div className="timing-mode" role="group" aria-label="Reading order">
                   <button type="button" aria-pressed={flowOrder === 'forward'} onClick={() => setFlowOrder('forward')}>Forward story</button>
                   <button type="button" aria-pressed={flowOrder === 'reverse'} onClick={() => setFlowOrder('reverse')}>Backward trace</button>
@@ -1278,7 +1244,7 @@ export function DebuggerView({
               <section id="origin" className="origin-card" data-tour="debug-origin" aria-label="Traced causal evidence">
                 <div className="origin-head">
                   <h2>
-                    <span>{targetEvent != null ? 'Selected event evidence' : 'Earliest recorded node on trail'}</span>
+                    <span>{targetEvent != null ? 'Selected event evidence' : 'Recorded trace endpoint'}</span>
                     {originTarget.line != null && <span className="oline">L{originTarget.line}</span>}
                   </h2>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -1382,7 +1348,7 @@ export function DebuggerView({
                     </div>
                     {originInputs.every(i => classifyEventDelta(i).kind === 'same') && (
                       <p style={{ margin: '6px 0 0', fontSize: 11.5, color: 'var(--ink-2)' }}>
-                        All recorded immediate inputs matched reference at their respective samples — no earlier divergent input is recorded here, pointing scrutiny to the local operator/assignment at L{(focusEv?.line != null ? focusEv : originTarget)?.line}.
+                        All recorded immediate inputs matched reference at their respective samples.
                       </p>
                     )}
                   </div>
@@ -1457,7 +1423,7 @@ export function DebuggerView({
                               : 'Citation checked locally against the browser WASM graph.'}{' '}
                             The recovery arm forces <code>{cfReceipt.signal}[{cfReceipt.bit}]</code> at E{cfReceipt.write_edge} ({cfReceipt.write_ns} ns, L{cfReceipt.line})
                             and recovers <code>{cfReceipt.expected_addr}</code> from <code>{cfReceipt.actual_addr}</code>.
-                            E{cfReceipt.decoy_edge} ({cfReceipt.decoy_ns} ns) is the negative control and had no effect.
+                            E{cfReceipt.decoy_edge} ({cfReceipt.decoy_ns} ns) is the earlier recorded write negative control in this observation slice and had no effect.
                           </p>
                         </div>
                         <span className="status-pill pass">{cfReceipt.arms.length}/{cfReceipt.arms.length} recorded arms</span>
@@ -1469,7 +1435,7 @@ export function DebuggerView({
                         <tbody>
                           {cfReceipt.arms.map(arm => (
                             <tr key={arm.id}>
-                              <td>{arm.label}</td>
+                              <td>{arm.label.replace('Earlier overwritten write', 'Earlier recorded write negative control')}</td>
                               <td className="mono">{arm.design}</td>
                               <td className="mono">{arm.result}</td>
                               <td>
@@ -1495,7 +1461,7 @@ export function DebuggerView({
                           <h3>Soundness check: equal-value false attribution rejected</h3>
                           <p className="cf-sub">
                             A naive equal-value trace walks from <code>{cfReceipt.verified_signal} (L{cfReceipt.verified_line})</code> onto{' '}
-                            <code>{cfReceipt.rejected_signal} (L{cfReceipt.rejected_line})</code>. {cfReceipt.rejected_reason} Relate stops at <strong>L{cfReceipt.verified_line}</strong>.
+                            <code>{cfReceipt.rejected_signal} (L{cfReceipt.rejected_line})</code>. It matched the internal reference. The structural pin driver is <strong>L{cfReceipt.verified_line}</strong>.
                           </p>
                         </div>
                         <span className="status-pill pass">Rejected L{cfReceipt.rejected_line} → L{cfReceipt.verified_line}</span>

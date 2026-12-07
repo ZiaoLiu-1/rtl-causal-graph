@@ -128,7 +128,15 @@ export function RtlDesk({
   const f = sel != null ? failByN.get(sel) : null;
   const originTarget = path.length ? path[path.length - 1] : null;
   const focusEv = byN.get(focus) || originTarget || null;
-  const originDelta = originTarget ? classifyEventDelta(originTarget) : null;
+  const [recordedTrace, setRecordedTrace] = useState(null);
+  const computeInputTrace = store.computeInputTrace;
+  useEffect(() => {
+    if (step !== 'trace' || !f) return;
+    setRecordedTrace({ obs: f, evidence: computeInputTrace(f.n, byN) });
+  }, [step, f, byN, computeInputTrace]);
+  const traceEvidence = recordedTrace && recordedTrace.obs === f ? recordedTrace.evidence : null;
+  const traceEndpoint = traceEvidence?.originEv;
+  const originDelta = traceEndpoint ? classifyEventDelta(traceEndpoint) : null;
 
   const revisionSha = workflowState?.default_revision?.rtl_sha;
   const archivedRunId = workflowState?.default_archived_run?.id;
@@ -621,15 +629,25 @@ export function RtlDesk({
                     <div ref={coneRef} id="cone-host" />
                   )}
                 </div>
-                {originTarget && (
+                {traceEndpoint && (
                   <div className="rtl-origin-strip" id="rtl-origin-summary">
-                    <div>
-                      <strong>Earliest divergence:</strong>{' '}
-                      <code className="mono">{originTarget.signal}</code> at Edge {originTarget.edge}
-                      {originTarget.line != null && <> · <strong className="mono">L{originTarget.line}</strong></>}
-                      {' '}({hexv(originTarget.value)} vs ref {hexv(originTarget.ref_value)})
-                    </div>
+                    <span>
+                      <strong>{traceEvidence.verdict.replaceAll('_', ' ')}</strong>{' '}
+                      <code className="mono">{traceEndpoint.signal}</code> at Edge {traceEndpoint.edge}
+                      {traceEndpoint.line != null && <> · <strong className="mono">L{traceEndpoint.line}</strong></>}
+                    </span>
+                    <span className="desk-hint">
+                      {traceEvidence.referenceMode === 'internal_reference'
+                        ? 'Diagnostic mode uses internal reference values and delta.'
+                        : 'No internal reference comparison is available for this trace.'}
+                    </span>
                     {originDelta && <span className="desk-hint">{originDelta.label}</span>}
+                    {traceEvidence.ctrlInputs.map(input => (
+                      <span key={`${input.event}:${input.guard}`} className="desk-hint">
+                        Control input {input.signal} at E{input.edge}{input.guard != null && ` via L${input.guard}`}
+                        {' '}({input.delta || 'no reference'}).
+                      </span>
+                    ))}
                   </div>
                 )}
               </div>
@@ -716,7 +734,7 @@ export function RtlDesk({
                 </p>
                 <p className="desk-hint">
                   Recovery arm tests {cfReceipt.signal}[{cfReceipt.bit}] at E{cfReceipt.write_edge} ({cfReceipt.write_ns} ns).
-                  E{cfReceipt.decoy_edge} ({cfReceipt.decoy_ns} ns) is the negative control and had no effect.
+                  E{cfReceipt.decoy_edge} ({cfReceipt.decoy_ns} ns) is the earlier recorded write negative control in this observation slice and had no effect.
                 </p>
                 <table className="desk-table" aria-label="Recorded Icarus intervention arms">
                   <thead>
@@ -725,7 +743,7 @@ export function RtlDesk({
                   <tbody>
                     {cfReceipt.arms.map(arm => (
                       <tr key={arm.id}>
-                        <td>{arm.label}</td>
+                        <td>{arm.label.replace('Earlier overwritten write', 'Earlier recorded write negative control')}</td>
                         <td className="mono">{arm.design}</td>
                         <td className="mono">{arm.result}</td>
                         <td><span className={`status-pill ${arm.verdict === 'no_effect' ? 'info' : 'pass'}`}>{arm.verdict}</span></td>
@@ -738,7 +756,7 @@ export function RtlDesk({
 
             {cfMatchesCurrent && cfReceipt?.rejected_line != null && (
               <div className="desk-notice ok">
-                <strong>Equal-value soundness verified:</strong> Relate rejected L{cfReceipt.rejected_line} ({cfReceipt.rejected_signal}) and stopped at L{cfReceipt.verified_line} ({cfReceipt.verified_signal}).
+                <strong>Structural pin driver:</strong> L{cfReceipt.verified_line} ({cfReceipt.verified_signal}). L{cfReceipt.rejected_line} ({cfReceipt.rejected_signal}) matched the internal reference.
               </div>
             )}
 

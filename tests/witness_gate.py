@@ -69,7 +69,7 @@ def check_m22_soundness():
         origin = res['computed_at']
         assert origin is not None, 'm22 trace_value returned no origin'
         assert origin['line'] == 585, f"m22 false attribution regression: expected L585, got L{origin['line']}"
-        assert res['verdict'] == 'verified_divergence_origin', f"unexpected m22 verdict: {res['verdict']}"
+        assert res['verdict'] == 'structural_pin_driver', f"unexpected m22 verdict: {res['verdict']}"
         l1950 = [x for x in res['inputs_of_that_write'] if x.get('line') == 1950]
         assert l1950 and l1950[0]['delta'] == 'same', f"m22 L1950 must be marked delta='same', got {l1950}"
         print(f"PASS m22_soundness: rejects L1950 (delta='same', matches ref 0x0) and pinpoints L585 ({res['verdict']})")
@@ -91,6 +91,9 @@ def check_m06_write_instance():
         assert origin['signal'] == 'reg_out', f"expected reg_out, got {origin['signal']}"
         assert origin['line'] == 1806, f"expected L1806, got L{origin['line']}"
         assert origin['edge'] == 121, f"m06 write-instance regression: expected Edge 121 (1200ns), got Edge {origin['edge']}"
+        assert res['verdict'] == 'reference_divergence_candidate', res
+        assert {x['relation'] for x in res['inputs_of_that_write']} == {'data', 'control'}
+        assert all(x['delta'] == 'same' for x in res['inputs_of_that_write'])
         assert origin['delta'] == 'different', f"expected delta='different', got {origin['delta']}"
         assert origin['bit_mask'] and (int(origin['bit_mask'], 16) & (1 << 4)), f"bit 4 missing from bit_mask {origin['bit_mask']}"
         # Also verify multi-parent DAG edges exist in the store
@@ -283,7 +286,7 @@ def check_counterfactual_m06(write_receipt=False):
                 'repro_cmd': 'python3 tests/witness_gate.py counterfactual',
                 'arms': [
                     {'id': 'target', 'label': 'Correct bit & write instance (reg_out[4]=1 @ 1200.001 ns)', 'design': 'mutant', 'result': arm_target['mem_addr'], 'verdict': 'recovered_expected'},
-                    {'id': 'wrong_tick', 'label': 'Earlier overwritten write (reg_out[4]=1 @ 1190.001 ns)', 'design': 'mutant', 'result': arm_wrong_tick['mem_addr'], 'verdict': 'no_effect'},
+                    {'id': 'wrong_tick', 'label': 'Earlier recorded write negative control (reg_out[4]=1 @ 1190.001 ns)', 'design': 'mutant', 'result': arm_wrong_tick['mem_addr'], 'verdict': 'no_effect'},
                     {'id': 'wrong_bit', 'label': 'Unrelated bit control (reg_out[0]=1 @ 1200.001 ns)', 'design': 'mutant', 'result': arm_wrong_bit['mem_addr'], 'verdict': 'no_effect'},
                     {'id': 'reverse', 'label': 'Reverse golden injection (reg_out[4]=0 @ 1200.001 ns)', 'design': 'golden', 'result': arm_reverse['mem_addr'], 'verdict': 'reproduced_bug'},
                 ],
@@ -292,10 +295,10 @@ def check_counterfactual_m06(write_receipt=False):
                 'obs_id': 'p01_alu:mem_instr:103',
                 'rejected_line': 1950,
                 'rejected_signal': 'mem_do_prefetch',
-                'rejected_reason': 'Matched golden value (0x0) at Edge 101; equal-value dependency is NOT a divergence origin.',
+                'rejected_reason': 'Matched golden value (0x0) at Edge 101; this is a matching recorded dependency.',
                 'verified_line': 585,
                 'verified_signal': 'mem_instr',
-                'verdict': 'verified_divergence_origin',
+                'verdict': 'structural_pin_driver',
                 'repro_cmd': 'python3 tests/witness_gate.py quick',
             },
         }
