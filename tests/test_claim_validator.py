@@ -68,6 +68,8 @@ class ClaimValidatorTests(unittest.TestCase):
             self.assertEqual((row['obs_n'], row['event_n'], row['edge'], row['signal'], row['line']),
                              (334, 1, 121, 'reg_out', 1806))
             self.assertEqual((row['value'], row['ref_value']), ('0x00000004', '0x00000014'))
+            self.assertEqual((row['sample_phase'], row['sample_time_ps'], row['bit_width']),
+                             ('DUT post-edge sample before next posedge', 1209999, 32))
             responses.append(res)
             print(f'VALIDATOR {json.dumps(res, separators=(",", ":"))}', flush=True)
         self.assertEqual(responses[0]['evidence_rows'], responses[1]['evidence_rows'])
@@ -97,6 +99,70 @@ class ClaimValidatorTests(unittest.TestCase):
         receipt = ws.get_workflow_state(CASE, BASE)['verdicts'][0]['claim_receipt']
         self.assertEqual(json.loads(receipt), {'claim': CLAIM, **responses[0]})
         self.assertEqual({p: ws._sha256_file(p) for p in before}, before)
+
+    def test_m01_holdout_sampling_and_verdict_gate(self):
+        self.start_server()
+        case = 'picorv32-m01'
+        base = BASE.with_name(f'{case}.rl')
+        obs = 'p03_branches:trap:172'
+        claim = {**CLAIM, 'case_id': case, 'run_id': f'run-archived-{case}', 'obs_id': obs,
+                 'revision_sha': validator.ARCHIVES[case][1]}
+        checks = (
+            ('pre_value', '0x20', 'supported', 'VALUE_MATCH',
+             'DUT preceding pre-posedge sample before event edge', 1699999),
+            ('value', '0x80', 'supported', 'VALUE_MATCH',
+             'DUT post-edge sample before next posedge', 1709999),
+            ('ref_value', '0x08', 'supported', 'VALUE_MATCH',
+             'Golden post-edge sample before next posedge', 1709999),
+            ('value', '0x08', 'contradicted', 'VALUE_MISMATCH',
+             'DUT post-edge sample before next posedge', 1709999),
+        )
+        for field, value, status, reason, phase, time_ps in checks:
+            with self.subTest(field=field, value=value):
+                request = {**claim, 'field': field, 'value': value}
+                code, result = self.post('claim/validate', {'case': case, 'claim': request})
+                self.assertEqual(code, 200)
+                self.assertEqual((result['status'], result['reason']), (status, reason))
+                self.assertEqual(len(result['evidence_rows']), 1)
+                row = result['evidence_rows'][0]
+                self.assertEqual((row['signal'], row['edge'], row['line']), ('cpu_state', 171, 1623))
+                self.assertEqual((row['sample_phase'], row['sample_time_ps'], row['bit_width']),
+                                 (phase, time_ps, 8))
+                print(f'M01 {field}={value} {json.dumps(result, separators=(",", ":"))}', flush=True)
+
+        pin = validator.validate(case, base, {**claim, 'event_n': 0, 'value': '0x1'})
+        self.assertEqual(pin['status'], 'supported')
+        self.assertEqual(pin['evidence_rows'][0]['sample_phase'],
+                         'DUT pin sample before observation posedge')
+        self.assertEqual(pin['evidence_rows'][0]['sample_time_ps'], 1719999)
+        self.assertEqual(pin['evidence_rows'][0]['bit_width'], 1)
+
+        path = {k: v for k, v in claim.items() if k not in ('field', 'value')}
+        path.update(kind='upstream_path', path=[0, 1])
+        self.assertEqual(validator.validate(case, base, path)['status'], 'supported')
+        reverse = {**path, 'event_n': 0, 'path': [0, 1, 0]}
+        self.assertEqual(validator.validate(case, base, reverse)['reason'], 'HOP_MISMATCH')
+
+        code, filed = self.post('bug', {'case': case, 'obs_ids': [obs], 'actor': 'dv',
+                                       'title': 'Trap pin mismatch'})
+        self.assertEqual(code, 200, filed)
+        workspace = ws.workspace_store_path(case, base)
+        digest = ws._sha256_file(workspace)
+        payload = {'case': case, 'bug_id': filed['bug']['id'], 'kind': 'confirmed_rtl_bug',
+                   'actor': 'rtl', 'summary': 'Hypothesis'}
+        for citation, reason in [({**claim, 'value': '0x08'}, 'VALUE_MISMATCH'),
+                                 (reverse, 'HOP_MISMATCH')]:
+            self.assertEqual(self.post('verdict', {**payload, 'claim': citation}),
+                             (422, {'reason': reason}))
+        self.assertEqual(ws._sha256_file(workspace), digest)
+        state = ws.get_workflow_state(case, base)
+        self.assertEqual(state['bugs'][0]['status'], 'filed')
+        self.assertEqual(state['verdicts'], [])
+
+        code, verdict = self.post('verdict', {**payload, 'claim': {**claim, 'value': '0x80'}})
+        self.assertEqual(code, 200, verdict)
+        state = ws.get_workflow_state(case, base)
+        self.assertEqual([v['id'] for v in state['verdicts']], [verdict['verdict']['id']])
 
     def test_scope_requires_archive_membership_not_case_test_revision_or_event_number(self):
         for case, source, claim in [

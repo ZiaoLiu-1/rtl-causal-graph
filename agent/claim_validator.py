@@ -1,9 +1,12 @@
 """Read-only validation against the digest-bound Day 2 archive."""
 from contextlib import closing
-import json
 import re
+import sys
 
 import workspace_store as ws
+
+sys.path.insert(0, str(ws.ROOT / 'pipeline'))
+from tracer import Design  # noqa: E402
 
 # A matching filename or RTL revision alone cannot establish archived membership.
 ARCHIVES = {
@@ -32,10 +35,7 @@ VALUE_QUERY = """
     RETURN o.id AS obs_id, o.n AS obs_n, o.test AS test,
            e.id AS event_id, e.n AS event_n, e.kind AS kind, e.signal AS signal,
            e.edge AS edge, e.time_ns AS time_ns, l.no AS line,
-           e.value AS value, e.pre_value AS pre_value, e.ref_value AS ref_value,
-           CASE WHEN $field = 'pre_value' THEN 'preceding pre-posedge sample'
-                WHEN $field = 'ref_value' THEN 'matching golden pre-posedge sample'
-                ELSE 'recorded DUT pre-posedge sample' END AS sample_phase
+           e.value AS value, e.pre_value AS pre_value, e.ref_value AS ref_value
 """
 ROOT_QUERY = """
     MATCH (:Obs {id: $obs_id})-[:ROOT_EVENT]->(e:Event {obs: $obs_id})
@@ -133,32 +133,61 @@ def validate(case_id, source, claim, *, bug_id=None):
     return result('insufficient_evidence', 'INVALID_CLAIM')
 
 
+def sample_metadata(source, row, field):
+    case = source.stem.removeprefix('picorv32-')
+    fixture = ws.ROOT / 'examples/picorv32'
+    dut = Design(fixture / 'cases' / case / row['test'], top='picorv32')
+    signal = row['signal']
+    width = len(dut.m['netnames'][signal]['bits'])
+    index = row['edge'] - 1
+    if index < 0 or dut.edges[index] / 1000 != row['time_ns']:
+        raise ValueError('Event edge does not match the archived DUT clock')
+
+    golden = field == 'ref_value'
+    if golden:
+        ref = Design(fixture / 'golden' / row['test'], top='picorv32')
+        if len(ref.m['netnames'][signal]['bits']) != width:
+            raise ValueError('DUT and golden signal widths differ')
+    if field == 'pre_value':
+        phase = 'DUT preceding pre-posedge sample before event edge'
+        sample_time = dut.edges[index] - 1
+    elif row['kind'] == 'pin_mismatch':
+        # observations() samples both designs at the DUT observation timestamp.
+        phase = f'{"Golden" if golden else "DUT"} pin sample before observation posedge'
+        sample_time = dut.edges[index + 1] - 1
+    else:
+        edges = ref.edges if golden else dut.edges
+        label = 'Golden' if golden else 'DUT'
+        if index + 1 < len(edges):
+            phase = f'{label} post-edge sample before next posedge'
+            sample_time = edges[index + 1] - 1
+        else:
+            phase = f'{label} post-edge sample one tick after final posedge'
+            sample_time = edges[index] + 1
+    return {'sample_phase': phase, 'sample_time_ps': sample_time, 'bit_width': width}
+
+
 def event_value(db, source, claim, params):
     query_id = 'claim.event_value.v1'
     field = claim.get('field')
     if field not in FIELDS:
         return result('insufficient_evidence', 'INVALID_FIELD', query_id)
-    rows = ws._q(db, VALUE_QUERY, {**params, 'field': field})
+    rows = ws._q(db, VALUE_QUERY, params)
     if len(rows) != 1:
         return result('insufficient_evidence', 'EVENT_UNVERIFIED', query_id)
     row = rows[0]
     actual, claimed = row[field], claim.get('value')
+    if row['kind'] in ('pin_mismatch', 'assign', 'hold'):
+        try:
+            row.update(sample_metadata(source, row, field))
+        except (OSError, ValueError, KeyError, IndexError, TypeError):
+            pass
     if not all(isinstance(v, str) and HEX.fullmatch(v) for v in (actual, claimed)):
         return result('insufficient_evidence', 'INDETERMINATE_VALUE', query_id, rows)
-
-    # The archived builder formats to the width of the exact word-level netlist signal.
-    netlist = ws.ROOT / 'examples/picorv32/cases' / source.stem.removeprefix('picorv32-') / row['test'] / 'word.json'
-    try:
-        top = json.loads(netlist.read_text())['modules']['picorv32']
-        width = len(top['netnames'][row['signal']]['bits'])
-    except (OSError, ValueError, KeyError):
-        width = 0
+    width = row.get('bit_width')
     if (not width or len(actual) - 2 != (width + 3) // 4
-            or max(int(actual, 16), int(claimed, 16)).bit_length() > width
-            or row['kind'] not in ('pin_mismatch', 'assign', 'hold')):
+            or max(int(actual, 16), int(claimed, 16)).bit_length() > width):
         return result('insufficient_evidence', 'WIDTH_OR_PHASE_UNVERIFIED', query_id, rows)
-    # pre_value is the preceding pre-posedge sample. value/ref_value are the
-    # corresponding DUT/golden samples, taken before the next edge for writes.
     if int(actual, 16) != int(claimed, 16):
         return result('contradicted', 'VALUE_MISMATCH', query_id, rows)
     return result('supported', 'VALUE_MATCH', query_id, rows)

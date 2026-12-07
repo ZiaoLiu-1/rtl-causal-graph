@@ -662,7 +662,7 @@ export function RtlDesk({
               <div>
                 <h1 id="rtl-prove-heading" className="desk-h1">Prove-it Counterfactual Check</h1>
                 <p className="desk-lead">
-                  Verify whether forcing the candidate register write from Relate recovers the failing observation while non-vacuous controls show no recovery.
+                  Review the recorded intervention and controls for this observation.
                 </p>
               </div>
             </div>
@@ -670,7 +670,7 @@ export function RtlDesk({
             {originTarget && (
               <div className="desk-meta-strip">
                 <div className="desk-meta-item">
-                  <span className="desk-meta-k">Candidate Signal</span>
+                  <span className="desk-meta-k">Trace Candidate Signal</span>
                   <code className="mono">{originTarget.signal}</code>
                 </div>
                 <div className="desk-meta-item">
@@ -678,7 +678,7 @@ export function RtlDesk({
                   <code className="mono">{originTarget.line != null ? `project.v:L${originTarget.line}` : '—'}</code>
                 </div>
                 <div className="desk-meta-item">
-                  <span className="desk-meta-k">Write Edge / Time</span>
+                  <span className="desk-meta-k">Candidate Write Edge / Time</span>
                   <code className="mono">Edge {originTarget.edge} ({originTarget.time_ns} ns)</code>
                 </div>
                 <div className="desk-meta-item">
@@ -700,13 +700,25 @@ export function RtlDesk({
                 <span>{cfStatus === 'loading' ? 'Checking receipts…' : 'Compare Recorded Icarus Verification'}</span>
               </button>
               {cfStatus === 'none' && (
-                <span className="desk-hint">No pre-recorded receipt matched this observation yet (live generalized Prove-it lands on Day 3).</span>
+                <span className="desk-hint">No recorded receipt matches this observation and its evidence.</span>
+              )}
+              {cfStatus === 'error' && (
+                <span className="desk-hint" role="alert">Could not load the archive or validate its citation.</span>
               )}
             </div>
 
             {cfMatchesCurrent && Array.isArray(cfReceipt?.arms) && (
               <div className="desk-table-wrap">
-                <table className="desk-table">
+                <p className="desk-hint">
+                  Recorded archive from a prior Icarus run. {cfReceipt.citationSource === 'server'
+                    ? 'Citation checked by the local server.'
+                    : 'Citation checked locally against the browser WASM graph.'}
+                </p>
+                <p className="desk-hint">
+                  Recovery arm tests {cfReceipt.signal}[{cfReceipt.bit}] at E{cfReceipt.write_edge} ({cfReceipt.write_ns} ns).
+                  E{cfReceipt.decoy_edge} ({cfReceipt.decoy_ns} ns) is the negative control and had no effect.
+                </p>
+                <table className="desk-table" aria-label="Recorded Icarus intervention arms">
                   <thead>
                     <tr><th>Intervention Arm</th><th>RTL</th><th>Observed Output</th><th>Verdict</th></tr>
                   </thead>
@@ -816,6 +828,9 @@ export function RtlDesk({
               </div>
             </div>
 
+            {!agent?.local && (
+              <p className="desk-hint">Checking a workflow citation and recording a verdict require the local server.</p>
+            )}
             <div className="desk-field">
               <label htmlFor="rtl-claim" className="desk-field-label">Structured evidence citation</label>
               <textarea

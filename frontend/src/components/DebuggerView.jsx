@@ -1447,17 +1447,20 @@ export function DebuggerView({
                 {/* Opt-in Recorded Icarus Counterfactual Proof / Soundness Card */}
                 {cfMatchesCurrent ? (
                   Array.isArray(cfReceipt.arms) ? (
-                    <section className="cf-card" aria-label="Independent Icarus counterfactual verification">
+                    <section className="cf-card" aria-label="Recorded Icarus intervention">
                       <div className="cf-head">
                         <div>
-                          <h3>Independent Icarus Verilog counterfactual proof</h3>
+                          <h3>Recorded Icarus Verilog intervention</h3>
                           <p className="cf-sub">
-                            Recorded experiment in {(cfReceipt.simulator || 'Icarus Verilog').replace(/\s*\(\)$/, '')}: forcing{' '}
-                            <code>{cfReceipt.signal}[{cfReceipt.bit}]</code> at Edge {cfReceipt.write_edge} ({cfReceipt.write_ns} ns, L{cfReceipt.line}) fixes{' '}
-                            <code>{cfReceipt.actual_addr}</code> → <code>{cfReceipt.expected_addr}</code>, while earlier overwritten Edge {cfReceipt.decoy_edge} ({cfReceipt.decoy_ns} ns) has no effect.
+                            Recorded archive from a prior Icarus run. {cfReceipt.citationSource === 'server'
+                              ? 'Citation checked by the local server.'
+                              : 'Citation checked locally against the browser WASM graph.'}{' '}
+                            The recovery arm forces <code>{cfReceipt.signal}[{cfReceipt.bit}]</code> at E{cfReceipt.write_edge} ({cfReceipt.write_ns} ns, L{cfReceipt.line})
+                            and recovers <code>{cfReceipt.expected_addr}</code> from <code>{cfReceipt.actual_addr}</code>.
+                            E{cfReceipt.decoy_edge} ({cfReceipt.decoy_ns} ns) is the negative control and had no effect.
                           </p>
                         </div>
-                        <span className="status-pill pass">{cfReceipt.arms.length}/{cfReceipt.arms.length} arms verified</span>
+                        <span className="status-pill pass">{cfReceipt.arms.length}/{cfReceipt.arms.length} recorded arms</span>
                       </div>
                       <table className="cf-table">
                         <thead>
@@ -1511,6 +1514,9 @@ export function DebuggerView({
                       <FlaskConical size={13} />
                       <span>{cfStatus === 'loading' ? 'Checking receipts…' : 'Compare recorded Icarus verification'}</span>
                     </button>
+                    {cfStatus === 'error' && (
+                      <span role="alert">Could not load the archive or validate its citation.</span>
+                    )}
                     {cfStatus === 'none' && (
                       <span style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>
                         No pre-recorded counterfactual receipt matches this observation.

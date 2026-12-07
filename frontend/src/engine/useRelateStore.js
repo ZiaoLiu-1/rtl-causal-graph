@@ -732,15 +732,23 @@ export function useRelateStore() {
       let matchedEvent = null;
       if (entry?.obs_id === f.id) {
         if (Array.isArray(entry.arms)) {
-          matchedEvent = s.chain.find(e => e.signal === entry.signal && e.edge === entry.write_edge && e.line === entry.line);
+          matchedEvent = s.chain.find(e => e.signal === entry.signal && e.edge === entry.write_edge
+            && e.time_ns === entry.write_ns && e.line === entry.line
+            && e.value === entry.actual_addr && e.ref_value === entry.expected_addr);
         } else if (entry.rejected_line != null && entry.verified_line != null) {
           const hitV = s.chain.find(e => e.signal === entry.verified_signal && e.line === entry.verified_line);
           const hitR = s.chain.find(e => e.signal === entry.rejected_signal && e.line === entry.rejected_line && e.delta === 'same');
           if (hitR) matchedEvent = hitV;
         }
       }
-      const matched = matchedEvent ? entry : null;
-      if (matched) {
+      if (!matchedEvent) {
+        setCfReceipt(null);
+        setCfStatus('none');
+        return null;
+      }
+
+      const serverCheck = serverOnlineRef.current && !activeCase.embedded;
+      if (serverCheck) {
         const receipt = await validateWorkflowClaim({
           kind: 'event_value',
           case_id: activeCase.id,
@@ -749,24 +757,23 @@ export function useRelateStore() {
           obs_id: f.id,
           event_n: matchedEvent.n,
           field: 'value',
-          value: Array.isArray(matched.arms) ? matched.actual_addr : matchedEvent.value,
+          value: matchedEvent.value,
         });
-        const current = snapRef.current;
-        if (current.cases[current.ci]?.id !== activeCase.id || current.sel !== s.sel) return null;
-        if (receipt.status !== 'supported') {
-          setCfReceipt(null);
-          setCfStatus('none');
-          return null;
-        }
-        setCfReceipt(matched);
-        setCfStatus('matched');
-        setCfSessionViewed(true);
-      } else {
-        setCfReceipt(null);
-        setCfStatus('none');
+        if (receipt.status !== 'supported') throw new Error(receipt.reason);
       }
+
+      const current = snapRef.current;
+      if (current.cases[current.ci]?.id !== activeCase.id || current.sel !== s.sel) {
+        setCfStatus('idle');
+        return null;
+      }
+      const matched = { ...entry, citationSource: serverCheck ? 'server' : 'wasm' };
+      setCfReceipt(matched);
+      setCfStatus('matched');
+      setCfSessionViewed(true);
       return matched;
     } catch {
+      setCfReceipt(null);
       setCfStatus('error');
       return null;
     }
