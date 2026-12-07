@@ -29,12 +29,14 @@ import urllib.error
 import urllib.request
 from urllib.parse import parse_qs, quote, unquote
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tools import SPECS, CaseGraph, Tools, tool_result_text  # noqa: E402
 import workspace_store  # noqa: E402
+import claim_validator  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 MODEL = os.environ.get('OPENAI_MODEL', 'gpt-5-mini')
@@ -474,6 +476,88 @@ def _workflow_call(fn, case_id, *args):
     return res
 
 
+
+def _validate_workflow_claim(case_id, claim, bug_id=None):
+    base = case_store(case_id)
+    return claim_validator.validate(case_id, base, claim, bug_id=bug_id)
+
+
+def _write_with_claim(case_id, req, write, *, bind_bug=True):
+    bug_id = str(req.get('bug_id') or '').strip() if bind_bug else None
+    receipt = _validate_workflow_claim(case_id, req.get('claim'), bug_id)
+    if receipt['status'] != 'supported':
+        return 422, {'reason': receipt['reason']}
+    payload = {**req, 'role': 'RTL', 'counterfactual_id': None, 'claim_receipt': {
+        'claim': req['claim'], **receipt,
+    }}
+    return 200, _workflow_call(write, case_id, payload)
+
+
+
+def _record_unverified_counterfactual(case_id, source, payload):
+    claim = payload['claim']
+    rows = payload['claim_receipt']['evidence_rows']
+    event = rows[0] if claim['kind'] == 'event_value' else {}
+    return workspace_store.create_counterfactual(case_id, source, {
+        **payload, 'event_n': claim['event_n'], 'target_obs_id': claim['obs_id'],
+        'signal': event.get('signal'), 'edge': event.get('edge'),
+        'line': event.get('line'), 'time_ns': event.get('time_ns'),
+        'target_recovered': False, 'remaining_mismatches': 0, 'control_recovered': False,
+        'status': 'unverified',
+    })
+
+
+def _record_unverified_fix(case_id, source, payload):
+    return workspace_store.create_fix_and_run(case_id, source, {
+        **payload, 'passed': False, 'total_obs': 0, 'fail_obs': 0, 'pass_obs': 0,
+    }, server_verified=False)
+
+
+def _dv_workflow_state(state):
+    # Allowlist handoff metadata. RTL claim receipts and free-text internal
+    # verdicts stay in the RTL report.
+    fields = {
+        'default_revision': 'id case_id rtl_sha label oracle sample_phase',
+        'default_archived_run': 'id kind test total_obs fail_obs pass_obs passed rtl_sha revision_id',
+        'revisions': 'id case_id rtl_sha label created_at',
+        'bugs': 'id title status actor role owner_role cluster_id cluster_label disposition '
+                'oracle sample_phase created_at revision_id obs_ids',
+        'verdicts': 'id bug_id kind actor role created_at',
+        'runs': 'id kind test rtl_sha created_at revision_id bug_id fix_id',
+        'dv_clusters': 'cluster_id label fail_count first_edge programs pins obs_ids sample_obs_id '
+                       'sample_obs_n sample_out sample_actual sample_expected oracle sample_phase',
+    }
+
+    def project(row, names):
+        return {key: row[key] for key in names.split() if key in row}
+
+    out = {key: state[key] for key in ('case_id', 'workspace_exists', 'counts')}
+    for key, names in fields.items():
+        value = state[key]
+        out[key] = [project(row, names) for row in value] if isinstance(value, list) else project(value, names)
+    return out
+
+
+
+@lru_cache(maxsize=6)
+def _dv_snapshot(case_id, compressed):
+    with gzip.open(ROOT / 'web' / 'data' / f'{case_id}.json.gz', 'rt') as src:
+        data = json.load(src)
+    for name in ('lines', 'touch', 'events', 'caused', 'root', 'at'):
+        data[name]['rows'] = []
+    data['touch_fail_rows'] = 0
+    data['watch'] = data['case']['watch'] = []
+    allowed = {'test', 'edge', 'rel_edge', 'time_ns'}
+    allowed.update(data['case']['outputs'])
+    allowed.update(f'exp_{pin}' for pin in data['case']['outputs'])
+    wave = data['wave']
+    indices = [i for i, name in enumerate(wave['cols']) if name in allowed]
+    wave['cols'] = [wave['cols'][i] for i in indices]
+    wave['rows'] = [[row[i] for i in indices] for row in wave['rows']]
+    body = json.dumps(data, separators=(',', ':')).encode()
+    return gzip.compress(body) if compressed else body
+
+
 _local_resources_cache = None
 
 
@@ -612,6 +696,7 @@ def run_testcase_req(req):
 # ------------------------------------------------------------------------------------------------- http server
 class Handler(SimpleHTTPRequestHandler):
     scripted = False
+    workflow_role = 'RTL'
 
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=str(ROOT / 'web'), **kw)
@@ -650,30 +735,43 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         path_only, _, query_str = self.path.partition('?')
+        if self.workflow_role == 'DV':
+            static = Path(self.translate_path(path_only))
+            if static == ROOT / 'web' / 'data':
+                return self.send_error(404)
+            if static.parent == ROOT / 'web' / 'data':
+                compressed = static.name.endswith('.json.gz')
+                case_id = static.name.removesuffix('.gz').removesuffix('.json')
+                if case_id not in workspace_store.BUNDLED_CASE_IDS:
+                    return self.send_error(404)
+                body = _dv_snapshot(case_id, compressed)
+                return self.send_bytes(200, body, 'application/gzip' if compressed else 'application/json')
         if path_only == '/api/status':
-            sources, supported = local_case_resources()
+            dv_session = self.workflow_role == 'DV'
+            sources, supported = ({}, []) if dv_session else local_case_resources()
             return self.send_json(200, {
-                'agent': bool(os.environ.get('OPENAI_API_KEY')) or self.scripted,
-                'draft': bool(os.environ.get('OPENAI_API_KEY')),
+                'agent': not dv_session and (bool(os.environ.get('OPENAI_API_KEY')) or self.scripted),
+                'draft': not dv_session and bool(os.environ.get('OPENAI_API_KEY')),
                 'model': 'scripted test sequence' if self.scripted else MODEL,
-                'runner': _runner_available(),
+                'runner': not dv_session and _runner_available(),
                 'local_sources': sources,
                 'supported_runner_cases': supported,
-                'custom_store': str(_custom_overlay['store']) if _custom_overlay else None,
+                'custom_store': str(_custom_overlay['store']) if _custom_overlay and not dv_session else None,
                 'selftest': _read_selftest_status(),
                 'workspace_cases': workspace_store.list_active_workspace_cases(_all_case_stores()),
             })
         if path_only == '/api/workflow/state':
             qs = parse_qs(query_str)
             case_id = (qs.get('case') or ['picorv32-m01'])[0]
-            include_probes = (qs.get('include_probes') or ['0'])[0] in ('1', 'true', 'yes')
+            dv_view = self.workflow_role == 'DV' or qs.get('view') == ['dv']
+            include_probes = not dv_view and (qs.get('include_probes') or ['0'])[0] in ('1', 'true', 'yes')
             try:
                 res = _worker.submit(
                     _workflow_call,
                     lambda cid, src: workspace_store.get_workflow_state(cid, src, include_probes=include_probes),
                     case_id,
                 ).result()
-                return self.send_json(200, res)
+                return self.send_json(200, _dv_workflow_state(res) if dv_view else res)
             except ValueError as e:
                 return self.send_json(400, {'error': str(e)})
             except Exception as e:
@@ -689,7 +787,9 @@ class Handler(SimpleHTTPRequestHandler):
                     lambda cid, src: workspace_store.find_duplicate_bugs(cid, src, obs_ids),
                     case_id,
                 ).result()
-                return self.send_json(200, {'case_id': case_id, 'possible_duplicates': dups})
+                return self.send_json(200, {'case_id': case_id, 'possible_duplicates': [
+                    {key: row[key] for key in ('bug_id', 'title', 'status')} for row in dups
+                ]})
             except ValueError as e:
                 return self.send_json(400, {'error': str(e)})
             except Exception as e:
@@ -701,6 +801,8 @@ class Handler(SimpleHTTPRequestHandler):
             info = archived_stimulus_info(case_id, test_name)
             if not info:
                 return self.send_json(404, {'error': 'Archived stimulus metadata is unavailable for this store or test.'})
+            if self.workflow_role == 'DV':
+                info['stimulus'].pop('run_ys_text', None)
             return self.send_json(200, info)
         if _custom_overlay:
             if path_only == '/cases.json':
@@ -725,6 +827,12 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(400, {'error': 'invalid JSON body'})
 
         try:
+            if not isinstance(req, dict):
+                return self.send_json(400, {'error': 'expected a JSON object'})
+            if self.workflow_role == 'DV' and path_only in (
+                '/api/ask', '/api/testcase/run', '/api/testcase/draft', '/api/workflow/reset',
+            ):
+                return self.send_json(403, {'reason': 'ROLE_FORBIDDEN'})
             if path_only in ('/api/testcase/run', '/api/testcase/draft'):
                 case = str(req.get('case') or 'picorv32-m06')
                 canonical = case if case.startswith('picorv32-') else f'picorv32-{case}'
@@ -747,29 +855,37 @@ class Handler(SimpleHTTPRequestHandler):
                 res = run_testcase_req(req)
                 return self.send_json(200, res)
 
+            if path_only == '/api/workflow/claim/validate':
+                if self.workflow_role != 'RTL':
+                    return self.send_json(403, {'reason': 'ROLE_FORBIDDEN'})
+                case_id = str(req.get('case') or '')
+                res = _worker.submit(_validate_workflow_claim, case_id, req.get('claim')).result()
+                return self.send_json(200, res)
+
             if path_only == '/api/workflow/bug':
                 case_id = str(req.get('case') or 'picorv32-m01')
-                res = _worker.submit(_workflow_call, workspace_store.create_bug, case_id, req).result()
+                if req.get('event_ns') or 'claim' in req:
+                    return self.send_json(400, {'reason': 'USE_RTL_VERDICT_FOR_CITATIONS'})
+                payload = {**req, 'role': 'DV'}
+                res = _worker.submit(_workflow_call, workspace_store.create_bug, case_id, payload).result()
+                for row in res['possible_duplicates']:
+                    row.pop('shared_sites', None)
                 return self.send_json(200, res)
 
-            if path_only == '/api/workflow/verdict':
+            if path_only in ('/api/workflow/verdict', '/api/workflow/counterfactual', '/api/workflow/fix'):
+                if self.workflow_role != 'RTL':
+                    return self.send_json(403, {'reason': 'ROLE_FORBIDDEN'})
                 case_id = str(req.get('case') or 'picorv32-m01')
-                res = _worker.submit(_workflow_call, workspace_store.create_verdict, case_id, req).result()
-                return self.send_json(200, res)
-
-            if path_only == '/api/workflow/counterfactual':
-                case_id = str(req.get('case') or 'picorv32-m01')
-                res = _worker.submit(_workflow_call, workspace_store.create_counterfactual, case_id, req).result()
-                return self.send_json(200, res)
-
-            if path_only == '/api/workflow/fix':
-                case_id = str(req.get('case') or 'picorv32-m01')
-                res = _worker.submit(
-                    _workflow_call,
-                    lambda cid, src: workspace_store.create_fix_and_run(cid, src, req, server_verified=False),
-                    case_id,
+                write = {
+                    '/api/workflow/verdict': workspace_store.create_verdict,
+                    '/api/workflow/counterfactual': _record_unverified_counterfactual,
+                    '/api/workflow/fix': _record_unverified_fix,
+                }[path_only]
+                code, res = _worker.submit(
+                    _write_with_claim, case_id, req, write,
+                    bind_bug=write is not _record_unverified_counterfactual or bool(req.get('bug_id')),
                 ).result()
-                return self.send_json(200, res)
+                return self.send_json(code, res)
 
             if path_only == '/api/workflow/seed_demo':
                 case_id = str(req.get('case') or 'picorv32-m01')
@@ -777,9 +893,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(200, res)
 
             if path_only == '/api/workflow/run':
-                case_id = str(req.get('case') or 'picorv32-m01')
-                res = _worker.submit(_workflow_call, workspace_store.record_regression_run, case_id, req).result()
-                return self.send_json(200, res)
+                return self.send_json(422, {'reason': 'SERVER_RUN_RECEIPT_REQUIRED'})
 
             if path_only == '/api/workflow/reset':
                 case_id = str(req.get('case') or 'picorv32-m01')
@@ -807,11 +921,16 @@ def main():
     ap.add_argument('--host', default='127.0.0.1')
     ap.add_argument('--scripted', action='store_true', help='test mode: a fixed tool sequence instead of a model')
     ap.add_argument('--store', type=Path, default=None, help='open a single custom .rl store directly in the UI')
+    ap.add_argument('--workflow-role', choices=('RTL', 'DV'), default='RTL',
+                    help='server-side workflow access for this local session')
     a = ap.parse_args()
+    if a.store is not None and a.workflow_role == 'DV':
+        ap.error('--workflow-role DV requires a bundled case')
     if a.store is not None:
         entry = prepare_custom_store(a.store)
         print(f"Loaded custom store: {a.store} ({entry['summary']})", flush=True)
     Handler.scripted = a.scripted
+    Handler.workflow_role = a.workflow_role
     srv = FastThreadingHTTPServer((a.host, a.port), Handler)
     who = 'scripted test sequence' if a.scripted else (MODEL if os.environ.get('OPENAI_API_KEY')
                                                          else 'guided WASM mode (set OPENAI_API_KEY for LLM)')

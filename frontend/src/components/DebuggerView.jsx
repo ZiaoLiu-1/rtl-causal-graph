@@ -470,12 +470,12 @@ export function DebuggerView({
     }
     if (cls.kind === 'bit_diff' || cls.kind === 'word_diff') {
       const label = allInputsSame
-        ? 'Earliest recorded divergence (all recorded immediate inputs matched reference)'
+        ? 'Divergent sample with matching recorded inputs'
         : anyInputDiff
           ? 'Propagated recorded divergence (earlier divergent input exists)'
-          : 'Earliest recorded divergence on this cone';
+          : 'Divergent sample in this cone';
       return {
-        cls: anyInputDiff ? 'info' : 'verified',
+        cls: 'info',
         label,
         detail: `Actual ${hexv(originTarget.value)} vs reference ${hexv(originTarget.ref_value)} · ${cls.label}. Chronology narrows candidates; confirm against RTL logic or intervention.`,
       };
@@ -528,12 +528,7 @@ export function DebuggerView({
   const passingTests = testSummary.filter(t => t.fail_obs === 0);
   const isPinned = Boolean(originTarget?.line != null && pinnedWrite?.line === originTarget.line && pinnedWrite?.signal === originTarget.signal);
 
-  const cfMatchesCurrent = Boolean(
-    cfReceipt && f && (
-      (Array.isArray(cfReceipt.arms) && (f.id === cfReceipt.obs_id || originTarget?.line === cfReceipt.line))
-      || (cfReceipt.rejected_line != null && (f.id === cfReceipt.obs_id || originTarget?.line === cfReceipt.verified_line))
-    )
-  );
+  const cfMatchesCurrent = Boolean(cfReceipt && f && cfReceipt.obs_id === f.id);
 
   return (
     <div id="workbench-view" className="debug-view" tabIndex={-1}>

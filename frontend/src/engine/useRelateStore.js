@@ -688,6 +688,18 @@ export function useRelateStore() {
     return { failRows, fByN, fById, summaryRows };
   }, []);
 
+  const validateWorkflowClaim = useCallback(async (claim) => {
+    const s = snapRef.current;
+    const r = await fetch(resolveAsset('api/workflow/claim/validate'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ case: s.cases[s.ci]?.id, claim }),
+    });
+    const res = await r.json();
+    if (!r.ok) throw new Error(res.reason || `Citation check failed (${r.status})`);
+    return res;
+  }, []);
+
   // Explicit opt-in loader for recorded Icarus verification receipts (matched strictly by obs_id + signal + edge; NEVER on custom stores!)
   const loadRecordedVerification = useCallback(async () => {
     const s = snapRef.current;
@@ -715,21 +727,37 @@ export function useRelateStore() {
           cfRawRef.current = await res.json();
         }
       }
-      // Strict evidence-based matching by obs_id + live chain verification (NEVER by case name alone!)
-      const allEntries = Object.values(cfRawRef.current || {});
-      let matched = null;
-      for (const entry of allEntries) {
-        if (!entry || entry.obs_id !== f.id) continue;
+      // Require the archived receipt's case, observation and exact event.
+      const entry = cfRawRef.current?.[activeCase.id];
+      let matchedEvent = null;
+      if (entry?.obs_id === f.id) {
         if (Array.isArray(entry.arms)) {
-          const hit = s.chain.find(e => e.signal === entry.signal && e.edge === entry.write_edge && e.line === entry.line);
-          if (hit) { matched = entry; break; }
+          matchedEvent = s.chain.find(e => e.signal === entry.signal && e.edge === entry.write_edge && e.line === entry.line);
         } else if (entry.rejected_line != null && entry.verified_line != null) {
           const hitV = s.chain.find(e => e.signal === entry.verified_signal && e.line === entry.verified_line);
           const hitR = s.chain.find(e => e.signal === entry.rejected_signal && e.line === entry.rejected_line && e.delta === 'same');
-          if (hitV && hitR) { matched = entry; break; }
+          if (hitR) matchedEvent = hitV;
         }
       }
+      const matched = matchedEvent ? entry : null;
       if (matched) {
+        const receipt = await validateWorkflowClaim({
+          kind: 'event_value',
+          case_id: activeCase.id,
+          revision_sha: s.workflowState?.default_revision?.rtl_sha,
+          run_id: s.workflowState?.default_archived_run?.id,
+          obs_id: f.id,
+          event_n: matchedEvent.n,
+          field: 'value',
+          value: Array.isArray(matched.arms) ? matched.actual_addr : matchedEvent.value,
+        });
+        const current = snapRef.current;
+        if (current.cases[current.ci]?.id !== activeCase.id || current.sel !== s.sel) return null;
+        if (receipt.status !== 'supported') {
+          setCfReceipt(null);
+          setCfStatus('none');
+          return null;
+        }
         setCfReceipt(matched);
         setCfStatus('matched');
         setCfSessionViewed(true);
@@ -742,7 +770,7 @@ export function useRelateStore() {
       setCfStatus('error');
       return null;
     }
-  }, []);
+  }, [validateWorkflowClaim]);
 
   // Explicit opt-in loader for sealed reference diff (.reveal.json)
   const setReveal = useCallback(async (enabled) => {
@@ -1161,7 +1189,8 @@ export function useRelateStore() {
       return localState;
     }
     try {
-      const r = await fetch(resolveAsset(`api/workflow/state?case=${encodeURIComponent(cid)}`), { cache: 'no-store' });
+      const view = new URLSearchParams(location.search).get('role') === 'dv' ? '&view=dv' : '';
+      const r = await fetch(resolveAsset(`api/workflow/state?case=${encodeURIComponent(cid)}${view}`), { cache: 'no-store' });
       if (!r.ok) return null;
       const st = await r.json();
       if (loadTokenRef.current !== startToken || snapRef.current.cases[snapRef.current.ci]?.id !== cid) return null;
@@ -1226,7 +1255,7 @@ export function useRelateStore() {
       body: JSON.stringify({ ...payload, case: curCase.id }),
     });
     const res = await r.json();
-    if (!r.ok) throw new Error(res.error || `Verdict recording failed (${r.status})`);
+    if (!r.ok) throw new Error(res.reason || res.error || `Verdict recording failed (${r.status})`);
     workspaceCasesRef.current.add(curCase.id);
     await refreshWorkflowState({ force: true });
     return res;
@@ -1265,7 +1294,8 @@ export function useRelateStore() {
     }
     let st;
     try {
-      const r = await fetch(resolveAsset(`api/workflow/state?case=${encodeURIComponent(caseId)}&include_probes=1`), { cache: 'no-store' });
+      const view = new URLSearchParams(location.search).get('role') === 'dv' ? '&view=dv' : '';
+      const r = await fetch(resolveAsset(`api/workflow/state?case=${encodeURIComponent(caseId)}&include_probes=1${view}`), { cache: 'no-store' });
       if (!r.ok) return { syncedCount: 0, workingData: baseData || snapRef.current.data, refreshed: null };
       st = await r.json();
     } catch {
@@ -2614,6 +2644,7 @@ export function useRelateStore() {
     checkDuplicateBugs,
     fileWorkflowBug,
     recordWorkflowVerdict,
+    validateWorkflowClaim,
     seedDemoWorkflowBug,
     loadEmbeddedBaseExport,
     clearSelection,

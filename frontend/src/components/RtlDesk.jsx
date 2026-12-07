@@ -70,6 +70,9 @@ export function RtlDesk({
   const [verdictBusy, setVerdictBusy] = useState(false);
   const [verdictError, setVerdictError] = useState('');
   const [verdictSaved, setVerdictSaved] = useState(null);
+  const [claimText, setClaimText] = useState('');
+  const [claimResult, setClaimResult] = useState(null);
+  const [claimBusy, setClaimBusy] = useState(false);
 
   const diagramRef = useRef(null);
   const coneRef = useRef(null);
@@ -127,14 +130,40 @@ export function RtlDesk({
   const focusEv = byN.get(focus) || originTarget || null;
   const originDelta = originTarget ? classifyEventDelta(originTarget) : null;
 
-  // Pre-fill default verdict summary from live Relate causal origin
+  const revisionSha = workflowState?.default_revision?.rtl_sha;
+  const archivedRunId = workflowState?.default_archived_run?.id;
+  const valueClaim = (obsId, eventN, value) => ({
+    kind: 'event_value',
+    case_id: activeCase?.id,
+    revision_sha: revisionSha,
+    run_id: archivedRunId,
+    obs_id: obsId,
+    event_n: eventN,
+    field: 'value',
+    value,
+  });
+
   useEffect(() => {
-    if (step === 'verdict' && !verdictSummary && originTarget) {
-      setVerdictSummary(
-        `Confirmed divergence origin at ${originTarget.signal} (Edge ${originTarget.edge}${originTarget.line != null ? `, L${originTarget.line}` : ''}): actual ${hexv(originTarget.value)} vs reference ${hexv(originTarget.ref_value)}.`
-      );
+    setClaimText('');
+    setClaimResult(null);
+    setVerdictSaved(null);
+  }, [activeCase?.id]);
+
+  const defaultClaim = f && focusEv ? valueClaim(f.id, focusEv.n, focusEv.value) : null;
+  const editableClaim = claimText || (defaultClaim ? JSON.stringify(defaultClaim, null, 2) : '');
+
+  const handleCheckClaim = async () => {
+    setClaimBusy(true);
+    setClaimResult(null);
+    setVerdictError('');
+    try {
+      setClaimResult(await store.validateWorkflowClaim(JSON.parse(editableClaim)));
+    } catch (err) {
+      setVerdictError(String(err?.message || err));
+    } finally {
+      setClaimBusy(false);
     }
-  }, [step, originTarget?.n]);
+  };
 
   // Reset cone pagination when switching observation or case
   useEffect(() => {
@@ -320,7 +349,7 @@ export function RtlDesk({
         bug_id: activeBug.id,
         kind: verdictKind,
         actor: cleanActor,
-        role: 'RTL',
+        claim: JSON.parse(editableClaim),
         summary: String(verdictSummary || '').trim() || `RTL verdict (${verdictKind}) by ${cleanActor}.`,
       });
       setVerdictSaved(res);
@@ -337,12 +366,7 @@ export function RtlDesk({
     else onSetStep(RTL_STEPS[stepIdx - 1].id);
   };
 
-  const cfMatchesCurrent = Boolean(
-    cfReceipt && f && (
-      (Array.isArray(cfReceipt.arms) && (f.id === cfReceipt.obs_id || originTarget?.line === cfReceipt.line))
-      || (cfReceipt.rejected_line != null && (f.id === cfReceipt.obs_id || originTarget?.line === cfReceipt.verified_line))
-    )
-  );
+  const cfMatchesCurrent = Boolean(cfReceipt && f && cfReceipt.obs_id === f.id);
 
   const renderPrimaryAction = () => {
     if (step === 'inbox') {
@@ -380,7 +404,7 @@ export function RtlDesk({
         type="button"
         id="rtl-submit-verdict"
         className="btn sm primary"
-        disabled={verdictBusy || !activeBug?.id || !agent?.local}
+        disabled={verdictBusy || claimBusy || !editableClaim || !activeBug?.id || !agent?.local}
         onClick={handleSubmitVerdict}
       >
         <span>{verdictBusy ? 'Saving Verdict…' : 'Record RTL Verdict'}</span>
@@ -780,19 +804,53 @@ export function RtlDesk({
                 </div>
               </div>
               <div className="desk-field">
-                <label htmlFor="rtl-verdict-summary" className="desk-field-label">Root cause verdict summary</label>
+                <label htmlFor="rtl-verdict-summary" className="desk-field-label">Verdict hypothesis</label>
                 <textarea
                   id="rtl-verdict-summary"
                   className="desk-textarea"
                   rows={2}
                   value={verdictSummary}
                   onChange={e => setVerdictSummary(e.target.value)}
-                  placeholder="Summarize the confirmed root cause and next fix step…"
+                  placeholder="Describe your explanation and proposed next step…"
                 />
               </div>
             </div>
 
+            <div className="desk-field">
+              <label htmlFor="rtl-claim" className="desk-field-label">Structured evidence citation</label>
+              <textarea
+                id="rtl-claim"
+                className="desk-textarea mono"
+                rows={11}
+                value={editableClaim}
+                onChange={e => { setClaimText(e.target.value); setClaimResult(null); }}
+              />
+            </div>
+            <div className="desk-inline-actions">
+              <button type="button" className="btn sm" onClick={handleCheckClaim}
+                disabled={!agent?.local || !editableClaim || claimBusy || verdictBusy}>
+                {claimBusy ? 'Checking citation…' : 'Check citation'}
+              </button>
+              {activeCase?.id === 'picorv32-m06' && (
+                <button type="button" className="btn sm" disabled={!revisionSha || !archivedRunId || claimBusy}
+                  onClick={() => {
+                    setClaimText(JSON.stringify(valueClaim('p03_branches:mem_addr:122', 1, '0x00000004'), null, 2));
+                    setClaimResult(null);
+                  }}>
+                  Load E121 example
+                </button>
+              )}
+            </div>
+            {claimResult && <pre role="status" className="desk-notice">{JSON.stringify(claimResult, null, 2)}</pre>}
+
             {verdictError && <div className="desk-notice warn" role="alert">{verdictError}</div>}
+
+            {workflowState?.verdicts?.filter(v => v.bug_id === activeBug?.id && v.claim_receipt).map(v => (
+              <details key={v.id}>
+                <summary>{v.id} validated citation</summary>
+                <pre>{JSON.stringify(JSON.parse(v.claim_receipt), null, 2)}</pre>
+              </details>
+            ))}
 
             <div className="desk-table-wrap" id="rtl-upstream-report">
               <table className="desk-table">

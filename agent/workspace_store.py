@@ -1016,7 +1016,7 @@ def get_workflow_state(case_id: str, source_store: Path, include_probes: bool = 
             MATCH (v:Verdict)-[:ON]->(b:Bug)
             OPTIONAL MATCH (v)-[:SUPPORTED_BY]->(cf:Counterfactual)
             RETURN v.id AS id, v.kind AS kind, v.actor AS actor, v.role AS role,
-                   v.summary AS summary, v.created_at AS created_at,
+                   v.summary AS summary, v.created_at AS created_at, v.claim_receipt AS claim_receipt,
                    b.id AS bug_id, cf.id AS counterfactual_id
             ORDER BY v.created_at ASC, v.id ASC
         """)
@@ -1252,13 +1252,14 @@ def create_verdict(case_id: str, source_store: Path, payload: dict) -> dict:
             MATCH (b:Bug {id: $bug_id})
             CREATE (v:Verdict {
                 id: $id, kind: $kind, actor: $actor, role: $role,
-                summary: $summary, created_at: $created_at
+                summary: $summary, created_at: $created_at, claim_receipt: $claim_receipt
             })-[:ON]->(b)
             SET b.status = $next_status
         """, {
             'bug_id': bug_id, 'id': verdict_id, 'kind': kind,
             'actor': actor, 'role': role, 'summary': summary,
             'created_at': created_at, 'next_status': next_status,
+            'claim_receipt': json.dumps(payload['claim_receipt']) if 'claim_receipt' in payload else None,
         })
         if cf_id:
             _q(db, """
@@ -1274,6 +1275,7 @@ def create_verdict(case_id: str, source_store: Path, payload: dict) -> dict:
                 'counterfactual_id': cf_id, 'created_at': created_at,
             },
             'bug_status': next_status,
+            'claim_receipt': payload.get('claim_receipt'),
         }
     finally:
         db.close()
