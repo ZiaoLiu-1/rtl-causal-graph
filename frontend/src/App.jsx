@@ -167,6 +167,7 @@ function buildVerifiedJudgmentRecord(j, obsN, hit) {
 
 export function App({ initialView = null, startTour = false, onBackHome = null, registerNavigator = null } = {}) {
   const store = useRelateStore();
+  const [verdictModelClaim, setVerdictModelClaim] = useState(null);
   const [desk, setDesk] = useState(() => initialDeskFromUrl(initialView));
   const [dvStep, setDvStep] = useState(() => initialStepFromUrl('dv'));
   const [dvBoardView, setDvBoardView] = useState(() => (new URLSearchParams(location.search).get('sub') === 'report' ? 'report' : 'board'));
@@ -1384,6 +1385,8 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
             <div className="view-frame">
               <RtlDesk
                 store={store}
+                incomingModelClaim={verdictModelClaim}
+                onConsumeModelClaim={() => setVerdictModelClaim(null)}
                 step={rtlStep}
                 onSetStep={setRtlStep}
                 timingMode={rtlDiagramMode}
@@ -1461,6 +1464,11 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
                 >
                   <DebuggerView
                     store={store}
+                    onLoadModelClaim={(proposal, validation, hypothesis) => {
+                      setVerdictModelClaim({ proposal, validation, hypothesis, caseId: store.activeCase?.id });
+                      setDesk('rtl');
+                      setRtlStep('verdict');
+                    }}
                     onBackOverview={() => setView('overview')}
                     onOpenRtlAtLine={openRtlAtLine}
                     onOpenGraphFocus={ev => { setGraphFocus(ev); setView('graph'); }}

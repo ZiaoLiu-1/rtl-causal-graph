@@ -17,6 +17,7 @@ import argparse
 import atexit
 import gzip
 import hashlib
+import hmac
 import json
 import mimetypes
 import os
@@ -42,6 +43,7 @@ ROOT = Path(__file__).resolve().parent.parent
 MODEL = os.environ.get('OPENAI_MODEL', 'gpt-5-mini')
 BASE_URL = os.environ.get('OPENAI_BASE_URL', 'https://api.openai.com/v1').rstrip('/')
 MAX_ROUNDS = 12
+_CLAIM_SIGNING_KEY = os.urandom(32)
 
 INSTRUCTIONS = """You are a design-verification debugging assistant inside a web page that shows one RTL simulation
 run with failing checks. The run is stored as a causal graph: each failing check (Obs) has a root event (the wrong
@@ -49,6 +51,8 @@ output pin value), and CAUSED_BY edges lead from each register write back to the
 each attached to the source line that made it (AT). Edges are clock edges; values are hex.
 
 How to work:
+- Submit one structured citation with submit_claim using the page citation scope and exact values or event path
+  from the tools. Report its validation outcome. Keep the free-text diagnosis a hypothesis.
 - Ground every claim in tool results. Quote signal names, edges, values and line numbers exactly as returned.
 - If the user does not name a failure, use the one open in the page (given in the page state); otherwise call
   list_failures and pick the earliest one that matches.
@@ -104,12 +108,13 @@ def openai_turn(history):
 class ScriptedModel:
     """A fixed tool sequence for automated tests of the tools and the page actions. Not a language model."""
 
-    def __init__(self, obs, mode='trace', probe_name=None, probe_asm=None):
+    def __init__(self, obs, mode='trace', probe_name=None, probe_asm=None, claim_scope=None):
         self.obs, self.step, self.trace = obs, 0, {}
         self.mode = mode
         self.probe_name = probe_name
         self.probe_asm = probe_asm
         self.probe_out = {}
+        self.claim_scope = claim_scope
 
     def turn(self, history):
         last = next((it for it in reversed(history) if it.get('type') == 'function_call_output'), None)
@@ -145,6 +150,9 @@ class ScriptedModel:
             return call('show_path', {'obs': self.obs, 'events': self.trace.get('path_events', [])})
         if self.step == 4 and at.get('line'):
             return call('highlight_lines', {'lines': [at['line']], 'label': self.trace.get('verdict', 'recorded dependency').replace('_', ' ')})
+        if self.step == (5 if at.get('line') else 4) and self.claim_scope and at.get('value') is not None:
+            return call('submit_claim', {**self.claim_scope, 'kind': 'event_value',
+                                         'event_n': at['event'], 'field': 'value', 'value': at['value']})
         ins = ', '.join(f"`{i['signal']}` = {i['value']}" for i in self.trace.get('inputs_of_that_write', [])
                         if i.get('relation') == 'data')
         first = (self.trace.get('steps') or [{}])[0]
@@ -303,6 +311,15 @@ def _run_agent(case_id, question, page, scripted):
 
     tools = Tools(g, case_id=case_id, on_probe_persisted=_on_probe)
     state = {k: page.get(k) for k in ('obs', 'failure', 'path_events', 'focus_event') if page.get(k) is not None}
+    base = case_store(case_id)
+    revision = workspace_store.dut_rtl_info(case_id, base)
+    scope = {'case_id': case_id, 'revision_sha': revision['rtl_sha'], 'run_id': f'run-archived-{case_id}'}
+    obs = state.get('obs')
+    if type(obs) is int:
+        rows = g.q('Resolve citation observation', 'MATCH (o:Obs {n: $n}) RETURN o.id AS id', n=obs)
+        if len(rows) == 1:
+            scope['obs_id'] = rows[0]['id']
+    state['citation_scope'] = scope
     history = [{'role': 'user', 'content': f'Page state: {json.dumps(state)}\n\nQuestion: {question}'}]
     model = None
     if scripted:
@@ -316,7 +333,10 @@ def _run_agent(case_id, question, page, scripted):
             target_obs = int(parts[1].strip()) if len(parts) > 1 and parts[1].strip().isdigit() else page.get('obs')
             model = ScriptedModel(target_obs, mode='trace')
         else:
-            model = ScriptedModel(page.get('obs'))
+            model = ScriptedModel(page.get('obs'), claim_scope=scope if 'obs_id' in scope else None)
+    model_id = 'scripted test sequence' if scripted else MODEL
+    input_source = 'scripted_model' if scripted else 'live_model'
+    proposal = validation = None
     steps, usage, text = [], {}, ''
     t0 = time.time()
     for _ in range(MAX_ROUNDS):
@@ -333,7 +353,12 @@ def _run_agent(case_id, question, page, scripted):
             except json.JSONDecodeError:
                 args = {}
             n_before = len(g.log)
-            if c['name'] == 'run_generated_testcase' and case_id not in local_case_resources()[1]:
+            if c['name'] == 'submit_claim':
+                validation = claim_validator.validate(case_id, base, args)
+                proposal = {'claim': args, 'input_source': input_source, 'model': model_id}
+                proposal['provenance_token'] = _sign_claim(case_id, proposal)
+                result = validation
+            elif c['name'] == 'run_generated_testcase' and case_id not in local_case_resources()[1]:
                 result = {'error': 'This store has no verified PicoRV32 simulation fixture.'}
             else:
                 result = tools.call(c['name'], args)
@@ -344,7 +369,8 @@ def _run_agent(case_id, question, page, scripted):
     else:
         text = text or 'Stopped after too many tool calls.'
     return {'answer': text.strip(), 'actions': tools.actions, 'steps': steps,
-            'model': 'scripted test sequence' if scripted else MODEL,
+            'model': model_id, 'answer_kind': 'hypothesis',
+            'proposed_claim': proposal, 'claim_validation': validation,
             'seconds': round(time.time() - t0, 1), 'usage': usage}
 
 
@@ -482,13 +508,34 @@ def _validate_workflow_claim(case_id, claim, bug_id=None):
     return claim_validator.validate(case_id, base, claim, bug_id=bug_id)
 
 
+def _sign_claim(case_id, proposal):
+    data = [case_id, proposal['claim'], proposal['input_source'], proposal['model']]
+    wire = json.dumps(data, sort_keys=True, separators=(',', ':')).encode()
+    return hmac.new(_CLAIM_SIGNING_KEY, wire, hashlib.sha256).hexdigest()
+
+
+def _claim_provenance(case_id, req):
+    source = req.get('input_source', 'manual_input')
+    if source in ('manual_input', 'manual_negative_control'):
+        return {'input_source': source}
+    if source in ('scripted_model', 'live_model'):
+        proposal = {'claim': req['claim'], 'input_source': source, 'model': req.get('model')}
+        token = req.get('provenance_token')
+        if isinstance(token, str) and token.isascii() and hmac.compare_digest(token, _sign_claim(case_id, proposal)):
+            return {'input_source': source, 'model': proposal['model']}
+    return None
+
+
 def _write_with_claim(case_id, req, write, *, bind_bug=True):
     bug_id = str(req.get('bug_id') or '').strip() if bind_bug else None
     receipt = _validate_workflow_claim(case_id, req.get('claim'), bug_id)
     if receipt['status'] != 'supported':
         return 422, {'reason': receipt['reason']}
+    provenance = _claim_provenance(case_id, req)
+    if provenance is None:
+        return 422, {'reason': 'CLAIM_SOURCE_UNVERIFIED'}
     payload = {**req, 'role': 'RTL', 'counterfactual_id': None, 'claim_receipt': {
-        'claim': req['claim'], **receipt,
+        'claim': req['claim'], **provenance, **receipt,
     }}
     return 200, _workflow_call(write, case_id, payload)
 

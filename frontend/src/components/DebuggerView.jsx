@@ -1,3 +1,4 @@
+import { ModelClaim } from './ModelClaim.jsx';
 import { classifyTraceEndpoint } from '../engine/traceEvidence.js';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
@@ -60,6 +61,7 @@ function renderInlineMarkdown(text) {
 
 export function DebuggerView({
   store,
+  onLoadModelClaim,
   onBackOverview,
   onOpenRtlAtLine,
   onOpenGraphFocus,
@@ -772,7 +774,7 @@ export function DebuggerView({
                 ) : (
                   <>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <strong style={{ fontSize: 13 }}>{askResult.question}</strong>
+                      <strong style={{ fontSize: 13 }}>{askResult.error ? 'Agent error' : 'Diagnostic hypothesis'} · {askResult.question}</strong>
                       <button type="button" className="link-btn" onClick={() => setAskResult(null)}>Hide</button>
                     </div>
                     <div style={{ fontSize: 12.5, color: 'var(--ink-2)', display: 'grid', gap: 6 }}>
@@ -780,6 +782,8 @@ export function DebuggerView({
                         <p key={i} style={{ margin: 0 }}>{renderInlineMarkdown(line)}</p>
                       ))}
                     </div>
+                    <ModelClaim proposal={askResult.proposedClaim} validation={askResult.claimValidation}
+                      hypothesis={askResult.answer} onLoad={onLoadModelClaim} />
                     {!askResult.error && (
                       <div style={{ fontSize: 11.5, color: 'var(--ink-3)', display: 'flex', gap: 10 }}>
                         <span>{plural(askResult.queryCount, 'query', 'queries')} ({askResult.engine}) in {askResult.ms.toFixed(1)} ms</span>
@@ -1497,7 +1501,7 @@ export function DebuggerView({
             <section className="ask-bar" aria-label="Ask the graph agent">
               <div className="ask-top">
                 <span className={`agent-badge${agent.on ? ' live' : ''}`}>
-                  {agent.on ? `Live LLM (${agent.model})` : 'Relate Guided Mode'}
+                  {agent.model === 'scripted test sequence' ? 'Scripted model' : agent.on ? `Live LLM (${agent.model})` : 'Relate Guided Mode'}
                 </span>
                 {(activeCase?.suggested_questions || [...PROMPT_LABELS.keys()]).map(q => (
                   <button

@@ -115,6 +115,8 @@ def validate(case_id, source, claim, *, bug_id=None):
     params = {key: claim[key] for key in ('run_id', 'obs_id')}
     if not archive_run(relate, case_id, source, revision, params, store_sha, bug_id):
         return unverified
+    if claim.get('kind') not in ('event_value', 'upstream_path'):
+        return result('insufficient_evidence', 'INVALID_CLAIM')
     params = {'obs_id': claim['obs_id'], 'event_n': claim.get('event_n')}
     if not event_number(params['event_n']):
         return result('insufficient_evidence', 'INVALID_CLAIM')

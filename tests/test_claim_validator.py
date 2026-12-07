@@ -42,8 +42,8 @@ class ClaimValidatorTests(unittest.TestCase):
             with resp:
                 return resp.code, json.load(resp)
 
-    def start_server(self, role='RTL'):
-        handler = type('TestHandler', (server.Handler,), {'workflow_role': role})
+    def start_server(self, role='RTL', scripted=False):
+        handler = type('TestHandler', (server.Handler,), {'workflow_role': role, 'scripted': scripted})
         httpd = server.FastThreadingHTTPServer(('127.0.0.1', 0), handler)
         self.addCleanup(httpd.server_close)
         self.url = f'http://127.0.0.1:{httpd.server_port}'
@@ -51,6 +51,9 @@ class ClaimValidatorTests(unittest.TestCase):
         thread.start()
         self.addCleanup(thread.join)
         self.addCleanup(httpd.shutdown)
+        self.addCleanup(lambda: server._worker.submit(
+            lambda: [server._invalidate_graph_cache(case) for case in ws.BUNDLED_CASE_IDS]
+        ).result())
 
     def test_m06_http_accept_and_wrong_value_leave_state_unchanged(self):
         self.start_server()
@@ -97,7 +100,7 @@ class ClaimValidatorTests(unittest.TestCase):
         self.assertEqual(code, 200, saved)
         self.assertEqual(saved['bug_status'], 'confirmed')
         receipt = ws.get_workflow_state(CASE, BASE)['verdicts'][0]['claim_receipt']
-        self.assertEqual(json.loads(receipt), {'claim': CLAIM, **responses[0]})
+        self.assertEqual(json.loads(receipt), {'claim': CLAIM, 'input_source': 'manual_input', **responses[0]})
         self.assertEqual({p: ws._sha256_file(p) for p in before}, before)
 
     def test_m01_holdout_sampling_and_verdict_gate(self):
@@ -219,6 +222,7 @@ class ClaimValidatorTests(unittest.TestCase):
 
     def test_dv_session_rejects_rtl_claims_and_projects_workflow_state(self):
         self.start_server(role='DV')
+        self.assertEqual(self.ask(CASE, 334), (403, {'reason': 'ROLE_FORBIDDEN'}))
         self.assertEqual(self.post('claim/validate', {'case': CASE, 'role': 'RTL', 'claim': CLAIM}),
                          (403, {'reason': 'ROLE_FORBIDDEN'}))
         with urlopen(self.url + f'/api/workflow/state?case={CASE}&include_probes=1') as resp:
@@ -237,3 +241,103 @@ class ClaimValidatorTests(unittest.TestCase):
         self.assertEqual(denied.exception.code, 404)
         self.assertEqual(self.post('verdict', {'case': CASE, 'claim': CLAIM}),
                          (403, {'reason': 'ROLE_FORBIDDEN'}))
+
+    def ask(self, case, obs_n):
+        req = Request(self.url + '/api/ask',
+                      json.dumps({'case': case, 'page': {'obs': obs_n},
+                                  'question': 'Cite the recorded write.'}).encode(),
+                      {'Content-Type': 'application/json'})
+        try:
+            with urlopen(req, timeout=30) as resp:
+                return resp.status, json.load(resp)
+        except HTTPError as resp:
+            with resp:
+                return resp.code, json.load(resp)
+
+    def test_scripted_model_claim_binds_validated_receipt_to_verdict_and_report(self):
+        self.start_server(scripted=True)
+        code, ask = self.ask(CASE, 334)
+        self.assertEqual(code, 200, ask)
+        self.assertEqual(ask['answer_kind'], 'hypothesis')
+        proposal = ask['proposed_claim']
+        self.assertEqual(proposal['claim'], CLAIM)
+        self.assertEqual(proposal['input_source'], 'scripted_model')
+        self.assertEqual(proposal['model'], 'scripted test sequence')
+        validation = ask['claim_validation']
+        self.assertEqual((validation['status'], validation['reason']), ('supported', 'VALUE_MATCH'))
+        code, filed = self.post('bug', {'case': CASE, 'obs_ids': [OBS], 'actor': 'dv', 'title': 'Pin mismatch'})
+        self.assertEqual(code, 200, filed)
+        payload = {'case': CASE, 'bug_id': filed['bug']['id'], 'kind': 'confirmed_rtl_bug',
+                   'actor': 'rtl', 'summary': ask['answer'], **proposal}
+        self.assertEqual(self.post('verdict', {**payload, 'provenance_token': 'forged'}),
+                         (422, {'reason': 'CLAIM_SOURCE_UNVERIFIED'}))
+        code, verdict = self.post('verdict', payload)
+        self.assertEqual(code, 200, verdict)
+        expected = {'claim': CLAIM, 'input_source': 'scripted_model', 'model': proposal['model'], **validation}
+        self.assertEqual(verdict['claim_receipt'], expected)
+        with urlopen(self.url + f'/api/workflow/state?case={CASE}') as resp:
+            state = json.load(resp)
+        self.assertEqual(json.loads(state['verdicts'][0]['claim_receipt']), expected)
+        with urlopen(self.url + f'/api/workflow/state?case={CASE}&view=dv') as resp:
+            projected = json.load(resp)
+        self.assertNotIn('claim_receipt', projected['verdicts'][0])
+        self.assertNotIn('summary', projected['verdicts'][0])
+        self.print_model_receipt('SUPPORTED', ask, code, verdict)
+
+    def test_mocked_openai_wrong_and_unsupported_claims_remain_verbatim(self):
+        self.start_server()
+        m01 = 'picorv32-m01'
+        m01_claim = {**CLAIM, 'case_id': m01, 'run_id': f'run-archived-{m01}',
+                     'revision_sha': validator.ARCHIVES[m01][1], 'obs_id': 'p03_branches:trap:172'}
+        path = {key: value for key, value in CLAIM.items() if key not in ('field', 'value')}
+        for raw, obs_n, reason in [
+            ({**CLAIM, 'value': '0x00000014'}, 334, 'VALUE_MISMATCH'),
+            ({**m01_claim, 'value': '0x08'}, 221, 'VALUE_MISMATCH'),
+            ({**CLAIM, 'kind': 'root_cause_proof'}, 334, 'INVALID_CLAIM'),
+            ({**CLAIM, 'revision_sha': 'wrong-revision'}, 334, 'SCOPE_UNVERIFIED'),
+            ({**path, 'kind': 'upstream_path', 'event_n': 0, 'path': [0, 1, 0]}, 334, 'HOP_MISMATCH'),
+        ]:
+            with self.subTest(raw=raw, reason=reason):
+                output = {'output': [{'type': 'function_call', 'name': 'submit_claim',
+                                      'arguments': json.dumps(raw), 'call_id': 'claim-1'}]}
+                end = {'output': [{'type': 'message', 'content': [
+                    {'type': 'output_text', 'text': 'A diagnostic hypothesis.'}]}]}
+                with patch.object(server, 'responses_call', side_effect=[output, end]) as model:
+                    code, ask = self.ask(raw['case_id'], obs_n)
+                self.assertEqual(code, 200, ask)
+                self.assertEqual(ask['proposed_claim']['claim'], raw)
+                self.assertEqual(ask['proposed_claim']['input_source'], 'live_model')
+                self.assertEqual(ask['claim_validation']['reason'], reason)
+                self.assertEqual(ask['answer_kind'], 'hypothesis')
+                first_tools = model.call_args_list[0].args[0]['tools']
+                self.assertTrue(any(tool['name'] == 'submit_claim' for tool in first_tools))
+                history = model.call_args_list[1].args[0]['input']
+                tool_output = next(it for it in history if it.get('type') == 'function_call_output')
+                self.assertEqual(json.loads(tool_output['output']), ask['claim_validation'])
+                if reason != 'VALUE_MISMATCH':
+                    continue
+                self.assertEqual(ask['claim_validation']['status'], 'contradicted')
+                case = raw['case_id']
+                base = BASE.with_name(f'{case}.rl')
+                code, filed = self.post('bug', {'case': case, 'obs_ids': [raw['obs_id']],
+                                               'actor': 'dv', 'title': 'Mismatch'})
+                self.assertEqual(code, 200, filed)
+                workspace = ws.workspace_store_path(case, base)
+                digest = ws._sha256_file(workspace)
+                code, refused = self.post('verdict', {
+                    'case': case, 'bug_id': filed['bug']['id'], 'kind': 'confirmed_rtl_bug',
+                    'actor': 'rtl', **ask['proposed_claim'],
+                })
+                self.assertEqual((code, refused), (422, {'reason': 'VALUE_MISMATCH'}))
+                self.assertEqual(ws._sha256_file(workspace), digest)
+                state = ws.get_workflow_state(case, base)
+                self.assertEqual(state['bugs'][0]['status'], 'filed')
+                self.assertEqual(state['verdicts'], [])
+                self.print_model_receipt('REJECTED', ask, code, refused)
+
+    @staticmethod
+    def print_model_receipt(label, ask, code, response):
+        proposal = {key: value for key, value in ask['proposed_claim'].items() if key != 'provenance_token'}
+        print(label, json.dumps({'proposed_claim': proposal, 'claim_validation': ask['claim_validation'],
+                                 'verdict_http': code, 'verdict_response': response}, separators=(',', ':')),
+              flush=True)

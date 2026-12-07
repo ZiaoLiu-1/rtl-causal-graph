@@ -2048,6 +2048,8 @@ export function useRelateStore() {
       return {
         question: q,
         answer: res.answer || 'No finding returned.',
+        proposedClaim: res.proposed_claim,
+        claimValidation: res.claim_validation,
         queryCount: reads.length,
         ms,
         firstQueryIndex: firstIdx,

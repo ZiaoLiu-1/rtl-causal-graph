@@ -1235,6 +1235,10 @@ def create_verdict(case_id: str, source_store: Path, payload: dict) -> dict:
     if not actor or not role:
         raise ValueError('Verdict requires explicit actor and role.')
 
+    claim_receipt = payload.get('claim_receipt')
+    if claim_receipt is not None and claim_receipt.get('status') != 'supported':
+        raise ValueError('A verdict citation requires a supported claim receipt.')
+
     ws_path = ensure_workspace_store(case_id, source_store)
     db = relate.connect(str(ws_path))
     try:
@@ -1259,7 +1263,7 @@ def create_verdict(case_id: str, source_store: Path, payload: dict) -> dict:
             'bug_id': bug_id, 'id': verdict_id, 'kind': kind,
             'actor': actor, 'role': role, 'summary': summary,
             'created_at': created_at, 'next_status': next_status,
-            'claim_receipt': json.dumps(payload['claim_receipt']) if 'claim_receipt' in payload else None,
+            'claim_receipt': json.dumps(claim_receipt) if claim_receipt is not None else None,
         })
         if cf_id:
             _q(db, """

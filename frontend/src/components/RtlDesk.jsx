@@ -1,3 +1,4 @@
+import { ModelClaim } from './ModelClaim.jsx';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, CheckCircle2, FlaskConical, RefreshCw, Sparkles } from 'lucide-react';
 import {
@@ -51,6 +52,8 @@ export function RtlDesk({
   actor,
   onSetActor,
   onBackRoles,
+  incomingModelClaim,
+  onConsumeModelClaim,
 }) {
   const {
     activeCase, fails, failByN, failById, sel, selectObs, lines, path, byN, focus, setFocus,
@@ -65,6 +68,9 @@ export function RtlDesk({
   const [seedError, setSeedError] = useState('');
 
   // Verdict form state
+  const [claimSource, setClaimSource] = useState({ input_source: 'manual_input' });
+  const [modelResult, setModelResult] = useState(null);
+  const [modelQuestion, setModelQuestion] = useState('Cite the recorded write for this observation.');
   const [verdictKind, setVerdictKind] = useState('confirmed_rtl_bug');
   const [verdictSummary, setVerdictSummary] = useState('');
   const [verdictBusy, setVerdictBusy] = useState(false);
@@ -153,9 +159,39 @@ export function RtlDesk({
 
   useEffect(() => {
     setClaimText('');
+    setClaimSource({ input_source: 'manual_input' });
+    setModelResult(null);
     setClaimResult(null);
     setVerdictSaved(null);
   }, [activeCase?.id]);
+
+  const loadModelClaim = (proposal, validation, hypothesis) => {
+    const { claim, ...source } = proposal;
+    setClaimText(JSON.stringify(claim, null, 2));
+    setClaimSource(source);
+    setClaimResult(validation);
+    if (hypothesis) setVerdictSummary(summary => summary || hypothesis);
+  };
+
+  useEffect(() => {
+    if (!incomingModelClaim) return;
+    if (incomingModelClaim.caseId === activeCase?.id) {
+      const { proposal, validation, hypothesis } = incomingModelClaim;
+      loadModelClaim(proposal, validation, hypothesis);
+    }
+    onConsumeModelClaim();
+  }, [incomingModelClaim, activeCase?.id, onConsumeModelClaim]);
+
+  const askForClaim = async e => {
+    e.preventDefault();
+    setVerdictError('');
+    try {
+      const res = await store.askQuestion(modelQuestion);
+      if (res && !res.stale) setModelResult(res);
+    } catch (err) {
+      setVerdictError(String(err?.message || err));
+    }
+  };
 
   const defaultClaim = f && focusEv ? valueClaim(f.id, focusEv.n, focusEv.value) : null;
   const editableClaim = claimText || (defaultClaim ? JSON.stringify(defaultClaim, null, 2) : '');
@@ -358,6 +394,7 @@ export function RtlDesk({
         kind: verdictKind,
         actor: cleanActor,
         claim: JSON.parse(editableClaim),
+        ...claimSource,
         summary: String(verdictSummary || '').trim() || `RTL verdict (${verdictKind}) by ${cleanActor}.`,
       });
       setVerdictSaved(res);
@@ -846,17 +883,27 @@ export function RtlDesk({
               </div>
             </div>
 
+            {agent?.on && (
+              <form className="desk-inline-actions" onSubmit={askForClaim}>
+                <input className="desk-input" aria-label="Ask for a model citation"
+                  value={modelQuestion} onChange={e => setModelQuestion(e.target.value)} />
+                <button className="btn sm" disabled={agent.busy || !modelQuestion.trim()}>Ask for citation</button>
+              </form>
+            )}
+            {modelResult && <p><strong>Diagnostic hypothesis</strong> {modelResult.answer}</p>}
+            <ModelClaim proposal={modelResult?.proposedClaim} validation={modelResult?.claimValidation}
+              hypothesis={modelResult?.answer} onLoad={loadModelClaim} />
             {!agent?.local && (
               <p className="desk-hint">Checking a workflow citation and recording a verdict require the local server.</p>
             )}
             <div className="desk-field">
-              <label htmlFor="rtl-claim" className="desk-field-label">Structured evidence citation</label>
+              <label htmlFor="rtl-claim" className="desk-field-label">Structured evidence citation · {claimSource.input_source}</label>
               <textarea
                 id="rtl-claim"
                 className="desk-textarea mono"
                 rows={11}
                 value={editableClaim}
-                onChange={e => { setClaimText(e.target.value); setClaimResult(null); }}
+                onChange={e => { setClaimText(e.target.value); setClaimSource({ input_source: 'manual_input' }); setClaimResult(null); }}
               />
             </div>
             <div className="desk-inline-actions">
@@ -867,10 +914,11 @@ export function RtlDesk({
               {activeCase?.id === 'picorv32-m06' && (
                 <button type="button" className="btn sm" disabled={!revisionSha || !archivedRunId || claimBusy}
                   onClick={() => {
-                    setClaimText(JSON.stringify(valueClaim('p03_branches:mem_addr:122', 1, '0x00000004'), null, 2));
+                    setClaimText(JSON.stringify(valueClaim('p03_branches:mem_addr:122', 1, '0x00000014'), null, 2));
+                    setClaimSource({ input_source: 'manual_negative_control' });
                     setClaimResult(null);
                   }}>
-                  Load E121 example
+                  Manual edited negative control (0x00000014)
                 </button>
               )}
             </div>

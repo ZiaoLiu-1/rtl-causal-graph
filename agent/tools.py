@@ -109,6 +109,10 @@ def fn(name, description, properties=None, required=()):
 INT = {'type': 'integer'}
 STR = {'type': 'string'}
 SPECS = [
+    fn('submit_claim', 'Submit one structured evidence citation for server validation. Keep the diagnosis a hypothesis.',
+       {key: (INT if key == 'event_n' else {'type': 'array', 'items': {'type': 'integer'}} if key == 'path' else STR)
+        for key in ('kind', 'case_id', 'revision_sha', 'run_id', 'obs_id', 'event_n', 'field', 'value', 'path')},
+       ('kind', 'case_id', 'revision_sha', 'run_id', 'obs_id', 'event_n')),
     fn('list_failures', 'Failing checks in this run: which output was wrong, at which clock edge, actual vs expected '
        'value. Filter by test or output name. Returns obs numbers used by the other tools.',
        {'test': STR, 'output': STR, 'limit': INT}),
