@@ -38,7 +38,7 @@ Usage:
       Run the dynamic slicer and build a portable Relate .rl causal graph store.
 
   rtl-graph open [store.rl | case-id] [--port 8000] [--host 127.0.0.1] [--no-browser] [--scripted]
-      Start the local interactive Overview + Causal Debugger + Testcase Runner UI.
+      Start the local interactive UI: Triage, Debug, Graph, Browse RTL and the testcase runner.
       Pass a custom .rl file to inspect its compact export in the browser.
 
   rtl-graph mcp <store.rl> [--print-config]

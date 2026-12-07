@@ -123,11 +123,11 @@ export function SpotlightTour({
       id: 'rtl',
       view: 'rtl',
       selector: '[data-tour="rtl-stage"]',
-      title: '3. Inspect the complete original Verilog',
+      title: '3. Inspect the case DUT Verilog',
       body: 'Browse all lines of the real hardware design organized into clickable subsystems, or search any signal name. Click any line to query its live Relate coverage (write fails, slice touches, control guards, passing reads).',
       callout: originEv?.line != null
         ? `Scrolled to L${originEv.line} from live causal trace. Blue highlights mark lines sitting on failing trails.`
-        : `Showing ${fmt(store.lines.length)} lines of unmodified Verilog source.`,
+        : `Showing ${fmt(store.lines.length)} lines of the case DUT Verilog source.`,
       prepare() {
         const ln = originEv?.line ?? store.lines[0]?.no ?? 1;
         onJumpRtlLine(ln);

@@ -150,7 +150,7 @@ export function RtlSourceView({
     <div id="rtl-view" className="rtl-view" tabIndex={-1}>
       <aside className="rtl-rail" aria-label="RTL design architecture and search">
         <div className="rtl-rail-head">
-          <h1 id="rtl-title">{activeCase?.design || meta?.design || 'RTL'} — original source</h1>
+          <h1 id="rtl-title">{activeCase?.design || meta?.design || 'RTL'} — case DUT source</h1>
           <p className="rtl-meta" id="rtl-meta">
             Module {meta?.top || 'top'} · {fmt(lines.length)} Verilog lines · {fmt(trailLines.size)} lines on failing trails
           </p>
