@@ -558,8 +558,8 @@
     <div class="wrap">
       <div class="grid">
         <div class="span-5 stack-5">
-          <h2 id="mechanism-h">One Relate graph from simulation to MCP</h2>
-          <p class="t-lead">Icarus Verilog dumps pin waveforms and Yosys extracts RTL dependencies into one typed causal graph. The same Relate store runs in browser WASM and serves read-only Cypher over stdio MCP.</p>
+          <h2 id="mechanism-h">From simulation to Relate WASM and MCP</h2>
+          <p class="t-lead">Icarus Verilog dumps pin waveforms and Yosys extracts RTL dependencies into a typed causal graph, saved as a native Relate store for each case. Two artifacts come from that case: a compact export that the browser loads into an in-memory Relate WASM graph, and a temporary snapshot of the native store that <code>rtl-graph mcp</code> serves as read-only Cypher over stdio MCP.</p>
           <ul class="fact-lines">
             <li>28,349 nodes and 79,066 relationships queried client-side in Relate WASM.</li>
             <li>Reference-delta flags reject equal-value upstream lines before false leads appear.</li>
@@ -609,7 +609,7 @@
           </div>
           <div class="faq__item">
             <h3>How does reference-delta work in Relate?</h3>
-            <p>Each recorded register event stores whether its value matches or differs from the golden trace, checking masked bit overlap when a bit mask is known and flagging missing references or X/Z explicitly.</p>
+            <p>Each recorded event stores a word-level <code>delta</code>: <code>same</code> or <code>different</code> compares its whole recorded value with the golden trace at the same edge, <code>unknown</code> means X/Z on either side, and <code>no_ref</code> means no reference value. The stored bit mask is a separate field. The Debug view compares the differing bits with that mask and shows each event as a bit-level difference, a difference outside the mask, or a word-level difference when no mask is known.</p>
           </div>
           <div class="faq__item">
             <h3>What runs in browser WASM versus Docker?</h3>
@@ -617,7 +617,7 @@
           </div>
           <div class="faq__item">
             <h3>What inputs does custom design intake require?</h3>
-            <p>Open a compatible existing <code>.rl</code> store directly, or build one. From existing artifacts: a reviewed config, the DUT Verilog source, per-test <code>word.json</code> / <code>full.vcd</code> for DUT and reference, and the DUT <code>pre.il</code>; this needs Python and <code>relate-db</code>, not Icarus or Yosys. By live simulation: Icarus and Yosys, both included in the Docker image. To draft a config, run <code>rtl-graph init</code>: with Yosys it proposes the top module, clock, reset and outputs for you to review; without Yosys the draft lists no outputs and you fill them in.</p>
+            <p>Open a compatible existing <code>.rl</code> store directly, or build one. From existing artifacts: a reviewed config, the DUT Verilog source, per-test <code>word.json</code> / <code>full.vcd</code> for DUT and reference, and the DUT <code>pre.il</code>, plus a <code>mutants.json</code> in the cases folder (a JSON array of planted-change records; <code>[]</code> for a design with none); this needs Python and <code>relate-db</code>, not Icarus or Yosys. By live simulation: Icarus and Yosys, both included in the Docker image. To draft a config, run <code>rtl-graph init</code>: with Yosys it proposes the top module, clock, reset and outputs for you to review; without Yosys the draft lists no outputs and you fill them in.</p>
           </div>
           <div class="faq__item">
             <h3>Can external coding agents query the Relate MCP server?</h3>
