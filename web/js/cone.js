@@ -56,6 +56,11 @@ export function renderCone(host, rows, { pathIds, focus, expanded, caption, onSe
   const scrollLeft = oldScroll?.scrollLeft;
   const scrollTop = oldScroll?.dataset.path === pathKey ? oldScroll.scrollTop : 0;
   const previous = host.contains(document.activeElement) ? document.activeElement.dataset : null;
+  const canvasHadFocus = Boolean(
+    rovingFocus
+    && host.contains(document.activeElement)
+    && String(document.activeElement?.tagName || '').toLowerCase() === 'svg'
+  );
   host.replaceChildren();
   const heading = document.createElement('div');
   heading.className = 'cone-caption';
@@ -176,7 +181,7 @@ export function renderCone(host, rows, { pathIds, focus, expanded, caption, onSe
   if (rovingFocus) {
     canvas.addEventListener('keydown', e => {
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-      const selectable = nodes.filter(r => canSelect(r.event));
+      const selectable = nodes.filter(r => canSelect(r.event)).sort((a, b) => a.event - b.event);
       if (!selectable.length) return;
       e.preventDefault();
       const curIdx = Math.max(0, selectable.findIndex(r => r.event === focus));
@@ -205,6 +210,7 @@ export function renderCone(host, rows, { pathIds, focus, expanded, caption, onSe
   const selected = positions.get(nodes.find(r => r.event_kind === 'pin_mismatch')?.event) || positions.get(focus);
   scroller.scrollLeft = scrollLeft ?? (selected ? selected.x - (scroller.clientWidth - width) / 2 : 0);
   scroller.scrollTop = scrollTop;
-  if (previous?.event != null) canvas.querySelector('[data-event="' + CSS.escape(previous.event) + '"]')?.focus({ preventScroll: true });
-  if (previous?.group != null) host.querySelector('[data-group="' + CSS.escape(previous.group) + '"]')?.focus({ preventScroll: true });
+  if (canvasHadFocus) canvas.focus({ preventScroll: true });
+  else if (previous?.event != null) canvas.querySelector('[data-event="' + CSS.escape(previous.event) + '"]')?.focus({ preventScroll: true });
+  else if (previous?.group != null) host.querySelector('[data-group="' + CSS.escape(previous.group) + '"]')?.focus({ preventScroll: true });
 }

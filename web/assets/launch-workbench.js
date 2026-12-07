@@ -120,7 +120,7 @@ function returnToLanding({ push = true } = {}) {
   if (rootEl) rootEl.style.display = 'none';
   if (push) {
     const url = new URL(window.location.href);
-    ['app', 'role', 'step', 'sub', 'diagram', 'cluster', 'bug', 'view', 'tour', 'case', 'obs', 'obsId', 'sha', 'focus', 'path', 'ruled', 'win', 'mode', 'ctx', 'handoff', 'line'].forEach(k => url.searchParams.delete(k));
+    ['app', 'role', 'step', 'sub', 'diagram', 'ev', 'cluster', 'bug', 'view', 'tour', 'case', 'obs', 'obsId', 'sha', 'focus', 'path', 'ruled', 'win', 'mode', 'ctx', 'handoff', 'line'].forEach(k => url.searchParams.delete(k));
     history.pushState({ surface: 'landing' }, '', url.pathname + url.search);
   }
   window.scrollTo({ top: 0, behavior: 'instant' });

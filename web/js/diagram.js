@@ -45,6 +45,7 @@ function badge(parent, x, y, label) {
 export function renderDiagram(host, model, {
   onPick, onPickControl, showCtx = false, preserveScrollLeft = null, animate = false, rovingFocus = false,
 } = {}) {
+  const hadFocus = Boolean(rovingFocus && host.contains(document.activeElement));
   host.textContent = '';
   // columns share the visible width (within limits); a long trail scrolls, and opens at its right end
   const avail = Math.max(480, host.clientWidth);
@@ -211,15 +212,18 @@ export function renderDiagram(host, model, {
       d = `M${sx} ${sy} C${sx} ${my}, ${tx} ${my}, ${tx} ${ty}`;
     }
     const ctrl = a.kind === 'control';
-    const target = ctrl ? el('g', {
+    // In rovingFocus mode (RTL Desk), control arrows remain visual dashed links with tooltips because
+    // clicking the source event .dg-frag already selects the identical event (avoids duplicate hit targets).
+    const interactiveCtrl = ctrl && !rovingFocus;
+    const target = interactiveCtrl ? el('g', {
       class: 'dg-control',
-      role: rovingFocus ? 'graphics-symbol' : 'button',
-      ...(rovingFocus ? {} : { tabindex: 0 }),
+      role: 'button',
+      tabindex: 0,
       'data-from': a.from, 'data-to': a.to, 'data-guard': a.guard,
       'aria-label': 'Inspect control guard: ' + a.title,
     }, arrowLayer) : arrowLayer;
     // Broaden the hit area without changing the visual weight of the dashed arrow.
-    if (ctrl) el('path', { d, fill: 'none', stroke: 'transparent', 'stroke-width': 12 }, target);
+    if (interactiveCtrl) el('path', { d, fill: 'none', stroke: 'transparent', 'stroke-width': 12 }, target);
     const p = el('path', { d, class: `dg-arrow${ctrl ? ' control' : ''}${a.on ? '' : ' off'}`,
                            'data-from': a.from, 'data-to': a.to, 'marker-end': `url(#${ctrl ? 'ah-ctrl' : 'ah-data'})` }, target);
     if (ctrl) p.setAttribute('stroke-dasharray', '5 4');
@@ -244,6 +248,10 @@ export function renderDiagram(host, model, {
 
   if (preserveScrollLeft != null) row.scrollLeft = preserveScrollLeft;
   else if (row.scrollWidth > row.clientWidth) row.scrollLeft = row.scrollWidth;
+
+  if (hadFocus) {
+    svg.focus({ preventScroll: true });
+  }
 
   // ---- interaction
   function pick(target) {

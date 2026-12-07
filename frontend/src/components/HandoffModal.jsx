@@ -42,12 +42,11 @@ export function HandoffModal({
   const notes = store.getHandoffNotes(scopeKey);
   const setNotes = (updater) => store.setHandoffNotesForScope(scopeKey, updater);
 
-  // Resolve workflow provenance (filing DV author + RTL verdicts/fixes) for this observation so E2.3 preserves both identities!
+  // Resolve workflow provenance strictly for the observation being exported (NEVER fall back to an unrelated Bug!).
   const workflowProvenance = useMemo(() => {
     const ws = store.workflowState;
-    if (!ws?.bugs?.length) return null;
-    const matchedBug = (obs && ws.bugs.find(b => Array.isArray(b.obs_ids) && b.obs_ids.includes(obs.id)))
-      || ws.bugs[0];
+    if (!ws?.bugs?.length || !obs?.id) return null;
+    const matchedBug = ws.bugs.find(b => Array.isArray(b.obs_ids) && b.obs_ids.includes(obs.id)) || null;
     if (!matchedBug) return null;
     const verdicts = (ws.verdicts || [])
       .filter(v => v.bug_id === matchedBug.id)
@@ -87,13 +86,15 @@ export function HandoffModal({
     setEmbedBase(Boolean(store.activeCase?.custom));
     setImportStatus({ kind: '', text: '' });
     setQueryChecks([]);
+    // E2.3: Always credit the current acting investigator FIRST (never overwrite NoraRTL with an older verdict's TomasRTL!).
     const latestVerdict = workflowProvenance?.verdicts?.length
       ? workflowProvenance.verdicts[workflowProvenance.verdicts.length - 1]
       : null;
-    const inferredRole = (actingRole === 'RTL' || latestVerdict?.role === 'RTL') ? 'RTL' : (actingRole || 'DV');
+    const inferredRole = actingRole === 'RTL' ? 'RTL' : (actingRole === 'DV' ? 'DV' : (latestVerdict?.role === 'RTL' ? 'RTL' : 'DV'));
+    const cleanActingActor = String(actingActor || '').trim();
     const inferredActor = inferredRole === 'RTL'
-      ? (latestVerdict?.actor || actingActor || 'rtl_designer')
-      : (actingActor || workflowProvenance?.filed_by?.actor || 'dv_engineer');
+      ? (cleanActingActor || latestVerdict?.actor || 'rtl_designer')
+      : (cleanActingActor || workflowProvenance?.filed_by?.actor || 'dv_engineer');
     setExportRole(inferredRole);
     setExportActor(inferredActor);
   }, [open, mode, includeInternalPathDefault, actingRole, actingActor, workflowProvenance]);

@@ -58,6 +58,13 @@ function readStoredActor(key, fallback) {
   }
 }
 
+function initialEventFromUrl() {
+  const raw = new URLSearchParams(location.search).get('ev');
+  if (raw == null || raw === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+}
+
 function initialViewFromUrl() {
   const params = new URLSearchParams(location.search);
   const v = params.get('view');
@@ -187,6 +194,7 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
   const [showCtx, setShowCtx] = useState(false);
   const urlHydratedRef = useRef(false);
   const hydratedHandoffRef = useRef({ active: false, caseId: null, obsId: null });
+  const pendingRtlEventRef = useRef(initialEventFromUrl());
 
   const setDvActor = useCallback(val => {
     setDvActorState(val);
@@ -443,6 +451,20 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
     });
   }, [store.ready]);
 
+  // E1.5: Restore focused causal event (?ev=<eventN>) on hard reload in RTL Desk Trace without triggering handoff banner.
+  useEffect(() => {
+    const wantEv = pendingRtlEventRef.current;
+    if (wantEv == null || !store.ready || desk !== 'rtl' || rtlStep !== 'trace' || store.sel == null) return;
+    if (!store.byN || store.byN.size === 0) return;
+    pendingRtlEventRef.current = null;
+    if (!store.byN.has(wantEv)) return;
+    if (Array.isArray(store.path) && store.path.some(e => e.n === wantEv)) {
+      store.setFocus(wantEv);
+    } else {
+      store.showEventPath(wantEv);
+    }
+  }, [store.ready, desk, rtlStep, store.sel, store.byN, store.path, store.setFocus, store.showEventPath]);
+
   // M5.2: Sync clean navigation URL params and clear stale handoff params on first user navigation away from handoff target!
   useEffect(() => {
     if (!store.activeCase || !store.ready) return;
@@ -473,6 +495,7 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
       p.delete('step');
       p.delete('sub');
       p.delete('diagram');
+      p.delete('ev');
       p.delete('cluster');
       p.delete('bug');
       p.delete('view');
@@ -484,6 +507,7 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
       if (dvStep === 'board' && dvBoardView === 'report') p.set('sub', 'report');
       else p.delete('sub');
       p.delete('diagram');
+      p.delete('ev');
       if (selectedClusterId) p.set('cluster', selectedClusterId);
       else p.delete('cluster');
       p.delete('bug');
@@ -500,14 +524,26 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
       else p.delete('bug');
       p.delete('cluster');
       p.delete('view');
-      if (rtlStep !== 'inbox' && curObs && !store.handoffError) p.set('obsId', curObs.id);
-      else p.delete('obsId');
+      if (rtlStep !== 'inbox' && curObs && !store.handoffError) {
+        p.set('obsId', curObs.id);
+        if (rtlStep === 'trace') {
+          if (pendingRtlEventRef.current != null) p.set('ev', String(pendingRtlEventRef.current));
+          else if (store.focus != null) p.set('ev', String(store.focus));
+          else p.delete('ev');
+        } else {
+          p.delete('ev');
+        }
+      } else {
+        p.delete('obsId');
+        p.delete('ev');
+      }
       p.delete('win');
     } else {
       p.delete('role');
       p.delete('step');
       p.delete('sub');
       p.delete('diagram');
+      p.delete('ev');
       p.delete('cluster');
       p.delete('bug');
       if (view !== 'overview') p.set('view', view);
@@ -525,7 +561,7 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
     history.replaceState(null, '', `?${p.toString()}`);
   }, [
     store.activeCase?.id, store.ready, desk, dvStep, dvBoardView, rtlStep, rtlDiagramMode, selectedClusterId, selectedBugId,
-    view, store.sel, store.waveWindow?.start, store.waveWindow?.end, store.handoffError,
+    view, store.sel, store.focus, store.waveWindow?.start, store.waveWindow?.end, store.handoffError,
   ]);
 
   // Honor startTour prop or ?tour=1 / ?tour=coach once WASM store is ready
@@ -1229,12 +1265,14 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
           ci={store.ci}
           onSelectCase={idx => {
             hydratedHandoffRef.current = { active: false, caseId: null, obsId: null };
+            pendingRtlEventRef.current = null;
             setSelectedClusterId('');
             setSelectedBugId('');
             const p = new URLSearchParams(location.search);
             for (const k of HANDOFF_ONLY_PARAMS) p.delete(k);
             p.delete('obs');
             p.delete('obsId');
+            p.delete('ev');
             p.delete('win');
             p.delete('cluster');
             p.delete('bug');

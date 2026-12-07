@@ -323,6 +323,47 @@ def ensure_workspace_store(case_id: str, source_store: Path) -> Path:
     return ws
 
 
+BUNDLED_CASE_IDS = ('picorv32-m01', 'picorv32-m22', 'picorv32-m06')
+
+
+def _is_shipped_bundled_store(case_id: str, source_store: Path) -> bool:
+    """True ONLY when source_store is the actual shipped stores/<case_id>.rl artifact (never a renamed external store)."""
+    if str(case_id) not in BUNDLED_CASE_IDS:
+        return False
+    try:
+        src = Path(source_store).resolve()
+        expected = (ROOT / 'stores' / f'{case_id}.rl').resolve()
+        if src != expected or not src.is_file():
+            return False
+        short = str(case_id).split('-', 1)[1]
+        return (ROOT / 'examples' / 'picorv32' / 'cases' / short / 'project.v').is_file()
+    except OSError:
+        return False
+
+
+def probe_asm_relpath(case_id: str, program: str) -> str:
+    safe_case = re.sub(r'[^A-Za-z0-9_.-]+', '_', str(case_id or 'case')).strip('._') or 'case'
+    safe_prog = re.sub(r'[^A-Za-z0-9_.-]+', '_', str(program or 'probe')).strip('._') or 'probe'
+    return f'workspace/probes/{safe_case}/{safe_prog}.s'
+
+
+def write_probe_asm_file(case_id: str, program: str, asm_text: str) -> str:
+    """Persist a generated RV32I probe's assembly under gitignored workspace/probes/ so replay commands exit 0."""
+    rel = probe_asm_relpath(case_id, program)
+    dest = (ROOT / rel).resolve()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    text = str(asm_text or '').rstrip('\n') + '\n'
+    fd, tmp_name = tempfile.mkstemp(prefix='.probe-', suffix='.s', dir=str(dest.parent))
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            f.write(text)
+        os.replace(tmp_name, dest)
+    except Exception:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
+    return rel
+
+
 def reset_workspace_store(case_id: str, source_store: Path) -> bool:
     """Delete ONLY the workspace copy (never source_store). Returns True if removed."""
     src = Path(source_store).resolve()
@@ -334,12 +375,19 @@ def reset_workspace_store(case_id: str, source_store: Path) -> bool:
         if p.exists():
             p.unlink()
             removed = True
+    safe_case = re.sub(r'[^A-Za-z0-9_.-]+', '_', str(case_id or 'case')).strip('._') or 'case'
+    probe_dir = (WORKSPACE_DIR / 'probes' / safe_case).resolve()
+    if probe_dir.is_dir():
+        shutil.rmtree(probe_dir, ignore_errors=True)
     return removed
 
 
-def replay_command_for_program(case_id: str, source_store: Path, program: str | None = None) -> str:
-    """Return an executable, directory-aware replay command for a case/program (E2.2)."""
-    short = case_id.split('-', 1)[1] if str(case_id).startswith('picorv32-') else str(case_id)
+def replay_command_for_program(case_id: str, source_store: Path, program: str | None = None, probe_asm: str | None = None) -> str:
+    """Return an executable, artifact-bound replay command for a case/program (E2.2, E4.1)."""
+    src = Path(source_store).resolve()
+    if not _is_shipped_bundled_store(case_id, src):
+        return f'python3 agent/server.py --store {src}'
+    short = case_id.split('-', 1)[1]
     case_dir = ROOT / 'examples' / 'picorv32' / 'cases' / short
     safe_prog = re.sub(r'[^A-Za-z0-9_.-]+', '', str(program or '').strip())
     if safe_prog and case_dir.is_dir():
@@ -347,7 +395,8 @@ def replay_command_for_program(case_id: str, source_store: Path, program: str | 
         if (prog_dir / 'run.ys').is_file() and (prog_dir / 'pins.fst').is_file():
             return f'cd examples/picorv32/cases/{short}/{safe_prog} && yosys -q -s run.ys'
         if (case_dir / 'project.v').is_file():
-            return f'python3 pipeline/run_testcase.py --case {case_id} --name {safe_prog} --asm-file {safe_prog}.s'
+            asm_rel = write_probe_asm_file(case_id, safe_prog, probe_asm) if probe_asm else probe_asm_relpath(case_id, safe_prog)
+            return f'python3 pipeline/run_testcase.py --case {case_id} --name {safe_prog} --asm-file {asm_rel}'
     if case_dir.is_dir():
         for cand in ('p03_branches', 'p01_alu', 'p07_loop'):
             pdir = case_dir / cand
@@ -356,34 +405,48 @@ def replay_command_for_program(case_id: str, source_store: Path, program: str | 
         for pdir in sorted(case_dir.iterdir()):
             if pdir.is_dir() and (pdir / 'run.ys').is_file() and (pdir / 'pins.fst').is_file():
                 return f'cd examples/picorv32/cases/{short}/{pdir.name} && yosys -q -s run.ys'
-    return f'python3 agent/server.py --store {source_store}'
+    return f'python3 agent/server.py --store {src}'
 
 
-def dut_rtl_info(case_id: str, source_store: Path, program: str | None = None) -> dict:
-    short = case_id.split('-', 1)[1] if str(case_id).startswith('picorv32-') else case_id
-    dut = ROOT / 'examples' / 'picorv32' / 'cases' / short / 'project.v'
-    if dut.is_file():
+def dut_rtl_info(case_id: str, source_store: Path, program: str | None = None, is_probe: bool = False, probe_asm: str | None = None) -> dict:
+    src = Path(source_store).resolve()
+    if _is_shipped_bundled_store(case_id, src):
+        short = case_id.split('-', 1)[1]
+        dut = ROOT / 'examples' / 'picorv32' / 'cases' / short / 'project.v'
         rtl_sha = _sha256_file(dut) or ''
+        oracle_label = (
+            'Differential golden RTL (live Icarus Verilog closed-loop RV32I probe simulation)'
+            if is_probe
+            else 'Differential golden RTL (open-loop Yosys pin replay for archived programs)'
+        )
+        phase_label = (
+            'pre-posedge (live Icarus probe simulation)'
+            if is_probe
+            else 'pre-posedge (edge_ns + 9.999 ns)'
+        )
         return {
             'id': f"rev-{case_id}-{(rtl_sha or 'unknown')[:12]}",
             'case_id': case_id,
             'rtl_path': f'examples/picorv32/cases/{short}/project.v',
             'rtl_sha': rtl_sha,
             'label': f'{case_id} DUT revision',
-            'oracle': 'Differential golden RTL (open-loop Yosys pin replay for archived programs)',
-            'sample_phase': 'pre-posedge (edge_ns + 9.999 ns)',
-            'replay_command': replay_command_for_program(case_id, source_store, program),
+            'oracle': oracle_label,
+            'sample_phase': phase_label,
+            'replay_command': replay_command_for_program(case_id, src, program, probe_asm=probe_asm),
+            'is_custom': False,
         }
-    src_sha = _sha256_file(Path(source_store).resolve()) or ''
+    src_sha = _sha256_file(src) or ''
     return {
-        'id': f"rev-{case_id}-{(src_sha or 'unknown')[:12]}",
+        'id': f"rev-custom-{(src_sha or 'unknown')[:12]}",
         'case_id': case_id,
         'rtl_path': None,
         'rtl_sha': '',
-        'label': f'{case_id} store',
-        'oracle': 'Custom .rl store evidence',
-        'sample_phase': 'recorded sample phase',
-        'replay_command': f'python3 agent/server.py --store {source_store}',
+        'store_sha256': src_sha,
+        'label': f'{case_id} custom store (DUT RTL SHA unavailable)',
+        'oracle': 'Custom .rl store evidence (oracle unspecified)',
+        'sample_phase': 'recorded sample phase (custom store)',
+        'replay_command': f'python3 agent/server.py --store {src}',
+        'is_custom': True,
     }
 
 
@@ -482,6 +545,9 @@ def _compute_dv_clusters_in_db(db, case_id: str = '', source_store: Path | None 
         """, {'ids': obs_ids})
         rep = first_row[0] if first_row else {'id': obs_ids[0], 'edge': r.get('first_edge') or 0}
         rep_prog = str(rep.get('test') or (programs[0] if programs else ''))
+        probe_hits = _q(db, "MATCH (r:Run {kind: 'probe', test: $t}) RETURN r.asm AS asm LIMIT 1", {'t': rep_prog}) if rep_prog else []
+        is_probe_cl = bool(probe_hits)
+        cl_dut = dut_rtl_info(case_id, source_store, rep_prog, is_probe=is_probe_cl, probe_asm=(probe_hits[0].get('asm') if probe_hits else None)) if (case_id and source_store) else {}
         clusters.append({
             'cluster_id': f'cluster-{code}',
             'label': f'Shared upstream cause site {code}',
@@ -495,7 +561,9 @@ def _compute_dv_clusters_in_db(db, case_id: str = '', source_store: Path | None 
             'sample_out': rep.get('out') or (pins[0] if pins else ''),
             'sample_actual': rep.get('actual'),
             'sample_expected': rep.get('expected'),
-            'replay_command': replay_command_for_program(case_id, source_store, rep_prog) if (case_id and source_store) else '',
+            'oracle': cl_dut.get('oracle') or '',
+            'sample_phase': cl_dut.get('sample_phase') or '',
+            'replay_command': cl_dut.get('replay_command') or '',
         })
         if len(clusters) >= 8:
             break
@@ -514,12 +582,15 @@ def _compute_dv_clusters_in_db(db, case_id: str = '', source_store: Path | None 
             obs_ids = sorted(set(str(x) for x in (r.get('obs_ids') or []) if x))
             if not obs_ids:
                 continue
+            prog_s = str(r['prog'])
+            probe_hits = _q(db, "MATCH (r:Run {kind: 'probe', test: $t}) RETURN r.asm AS asm LIMIT 1", {'t': prog_s})
+            cl_dut = dut_rtl_info(case_id, source_store, prog_s, is_probe=bool(probe_hits), probe_asm=(probe_hits[0].get('asm') if probe_hits else None)) if (case_id and source_store) else {}
             clusters.append({
                 'cluster_id': f'cluster-{code}',
                 'label': f'Output mismatch group {code}',
                 'fail_count': len(obs_ids),
                 'first_edge': int(r.get('first_edge') or 0),
-                'programs': [str(r['prog'])],
+                'programs': [prog_s],
                 'pins': [str(r['pin'])],
                 'obs_ids': obs_ids,
                 'sample_obs_id': obs_ids[0],
@@ -527,7 +598,9 @@ def _compute_dv_clusters_in_db(db, case_id: str = '', source_store: Path | None 
                 'sample_out': str(r['pin']),
                 'sample_actual': None,
                 'sample_expected': None,
-                'replay_command': replay_command_for_program(case_id, source_store, str(r['prog'])) if (case_id and source_store) else '',
+                'oracle': cl_dut.get('oracle') or '',
+                'sample_phase': cl_dut.get('sample_phase') or '',
+                'replay_command': cl_dut.get('replay_command') or '',
             })
     return clusters
 
@@ -707,10 +780,16 @@ def append_probe_to_workspace(
             # Already persisted in workspace (idempotent retry): return the exact canonical persisted delta!
             stored_runs = _q(db, """
                 MATCH (run:Run {kind: 'probe', test: $t})
-                RETURN run.id AS id, run.description AS description, run.asm_sha256 AS asm_sha256,
+                RETURN run.id AS id, run.description AS description, run.asm AS asm, run.asm_sha256 AS asm_sha256,
                        run.run_digest AS run_digest, run.delta_json AS delta_json
                 ORDER BY run.created_at ASC LIMIT 1
             """, {'t': delta['test']})
+            asm_existing = (stored_runs[0].get('asm') if stored_runs else None) or (run_meta or {}).get('asm') or ''
+            if asm_existing:
+                try:
+                    write_probe_asm_file(case_id, delta['test'], str(asm_existing))
+                except OSError:
+                    pass
             canonical_delta = None
             if stored_runs and isinstance(stored_runs[0].get('delta_json'), str) and stored_runs[0]['delta_json']:
                 try:
@@ -870,6 +949,11 @@ def append_probe_to_workspace(
             'created_at': _now_iso(),
         })
 
+        if rm.get('asm'):
+            try:
+                write_probe_asm_file(case_id, safe['test'], str(rm.get('asm')))
+            except OSError:
+                pass
         return {
             'deduplicated': False,
             'workspace_path': str(ws_path),
@@ -1051,7 +1135,10 @@ def create_bug(case_id: str, source_store: Path, payload: dict) -> dict:
 
         rev = _ensure_revision_in_db(db, case_id, source_store)
         _ensure_baseline_run_in_db(db, case_id, rev)
-        dut_meta = dut_rtl_info(case_id, source_store, primary_program)
+        probe_rows = _q(db, "MATCH (r:Run {kind: 'probe', test: $t}) RETURN r.asm AS asm LIMIT 1", {'t': primary_program}) if primary_program else []
+        is_probe_bug = bool(probe_rows)
+        probe_asm_txt = str(probe_rows[0].get('asm') or '') if probe_rows else ''
+        dut_meta = dut_rtl_info(case_id, source_store, primary_program, is_probe=is_probe_bug, probe_asm=probe_asm_txt or None)
         existing_cnt = int(_q(db, 'MATCH (b:Bug) RETURN count(b) AS c')[0]['c'])
         bug_id = str(payload.get('id') or f'BUG-{existing_cnt + 1}').strip()
         while _q(db, 'MATCH (b:Bug {id: $id}) RETURN b.id AS id', {'id': bug_id}):
@@ -1065,14 +1152,19 @@ def create_bug(case_id: str, source_store: Path, payload: dict) -> dict:
         disposition = str(payload.get('disposition') or 'needs_rtl_review').strip()
         question = str(payload.get('question') or '').strip()[:1000]
         hypothesis = str(payload.get('hypothesis') or '').strip()[:1000]
-        oracle = str(payload.get('oracle') or dut_meta.get('oracle') or '').strip()[:300]
-        sample_phase = str(payload.get('sample_phase') or dut_meta.get('sample_phase') or '').strip()[:160]
-        raw_replay = str(payload.get('replay_command') or '').strip()
-        # E2.2: Always ensure an executable directory-aware replay command for the filed program (reject legacy case-root path).
-        if not raw_replay or re.match(r'^yosys\s+-s\s+examples/picorv32/cases/[^/]+/run\.ys$', raw_replay):
+        # E2.2 & E4.1: For generated probes and custom stores, bind oracle/phase/replay strictly to the artifact & program!
+        if is_probe_bug or dut_meta.get('is_custom'):
+            oracle = str(dut_meta.get('oracle') or '').strip()[:300]
+            sample_phase = str(dut_meta.get('sample_phase') or '').strip()[:160]
             replay_command = str(dut_meta.get('replay_command') or '').strip()[:400]
         else:
-            replay_command = raw_replay[:400]
+            oracle = str(payload.get('oracle') or dut_meta.get('oracle') or '').strip()[:300]
+            sample_phase = str(payload.get('sample_phase') or dut_meta.get('sample_phase') or '').strip()[:160]
+            raw_replay = str(payload.get('replay_command') or '').strip()
+            if not raw_replay or re.match(r'^yosys\s+-s\s+examples/picorv32/cases/[^/]+/run\.ys$', raw_replay):
+                replay_command = str(dut_meta.get('replay_command') or '').strip()[:400]
+            else:
+                replay_command = raw_replay[:400]
         owner_role = str(payload.get('owner_role') or 'RTL').strip()
 
         _q(db, """

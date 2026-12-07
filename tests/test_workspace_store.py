@@ -279,6 +279,39 @@ class TestWorkspaceStore(unittest.TestCase):
         dups = workspace_store.find_duplicate_bugs('picorv32-m01', self.src_m01, [clusters[0]['obs_ids'][0]])
         self.assertTrue(any(d['bug_id'] == bug['id'] for d in dups))
 
+    def test_custom_store_renamed_as_bundled_never_inherits_bundled_provenance(self):
+        import shutil
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmpd:
+            # Copy m01 store to an external path named picorv32-m06.rl (Codex E4.1 negative control!)
+            renamed = Path(tmpd) / 'picorv32-m06.rl'
+            shutil.copy2(self.src_m01, renamed)
+            try:
+                st = workspace_store.get_workflow_state('picorv32-m06', renamed)
+                rev = st['default_revision']
+                self.assertTrue(rev.get('is_custom'))
+                self.assertEqual(rev['rtl_sha'], '')
+                self.assertIn('Custom .rl store', rev['oracle'])
+                self.assertIn('--store', rev['replay_command'])
+                self.assertNotIn('78add3a1', rev['id'])
+                self.assertNotIn('run.ys', rev['replay_command'])
+
+                # Filing a bug against the renamed external store must also persist custom provenance
+                obs0 = st['dv_clusters'][0]['obs_ids'][0]
+                created = workspace_store.create_bug('picorv32-m06', renamed, {
+                    'title': 'Custom store test bug',
+                    'obs_ids': [obs0],
+                    'actor': 'dv_custom',
+                    'role': 'DV',
+                })
+                self.assertTrue(created['ok'])
+                self.assertIn('Custom .rl store', created['bug']['oracle'])
+                self.assertIn('--store', created['bug']['replay_command'])
+                st2 = workspace_store.get_workflow_state('picorv32-m06', renamed)
+                self.assertEqual(st2['revisions'][0]['rtl_sha'], '')
+            finally:
+                workspace_store.reset_workspace_store('picorv32-m06', renamed)
+
 
 if __name__ == '__main__':
     unittest.main()

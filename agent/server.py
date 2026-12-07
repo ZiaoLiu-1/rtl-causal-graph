@@ -488,14 +488,17 @@ def local_case_resources():
     if _custom_overlay is None and _local_resources_cache is not None:
         return _local_resources_cache
     base = ROOT / 'examples' / 'picorv32'
-    manifest_shas = {}
+    manifest_pairs = {}
     if _custom_overlay is None:
         try:
             for item in json.loads((ROOT / 'web' / 'cases.json').read_text()):
-                if isinstance(item, dict) and item.get('id') and item.get('dut_rtl_sha256'):
-                    manifest_shas[str(item['id'])] = str(item['dut_rtl_sha256']).strip().lower()
+                if isinstance(item, dict) and item.get('id') and item.get('dut_rtl_sha256') and item.get('export_gz_sha256'):
+                    manifest_pairs[str(item['id'])] = (
+                        str(item['dut_rtl_sha256']).strip().lower(),
+                        str(item['export_gz_sha256']).strip().lower(),
+                    )
         except (OSError, ValueError):
-            manifest_shas = {}
+            manifest_pairs = {}
     sources = {}
     for short in ('m06', 'm22', 'm01'):
         case_id = f'picorv32-{short}'
@@ -509,10 +512,12 @@ def local_case_resources():
         try:
             if not src.is_file() or not gz_path.is_file():
                 continue
-            want_sha = manifest_shas.get(case_id)
-            if want_sha and (_sha256_file(src) or '').lower() == want_sha:
-                sources[case_id] = str(src.resolve())
-                continue
+            pair = manifest_pairs.get(case_id)
+            if pair:
+                want_rtl_sha, want_gz_sha = pair
+                if (_sha256_file(src) or '').lower() == want_rtl_sha and (_sha256_file(gz_path) or '').lower() == want_gz_sha:
+                    sources[case_id] = str(src.resolve())
+                    continue
             lines = src.read_text().split('\n')  # Same indexing as build_graph, including the trailing empty line.
             with gzip.open(gz_path, 'rt') as f:
                 recorded = json.load(f)['lines']['rows']

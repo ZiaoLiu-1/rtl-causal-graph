@@ -384,7 +384,7 @@ export function buildInvestigationPacket({
     && prov.reproductionStatus === 'incomplete_local_files'
   );
   const replayCmd = probeRecord
-    ? `python3 pipeline/run_testcase.py --case ${activeCase.id} --name ${probeRecord.name} --asm-file ${probeRecord.name}.s`
+    ? `python3 pipeline/run_testcase.py --case ${activeCase.id} --name ${probeRecord.name} --asm-file ${store.agent?.local ? `workspace/probes/${activeCase.id}/${probeRecord.name}.s` : `${probeRecord.name}.s`}`
     : (localReplayIncomplete
         ? null
         : (stimulusInfo?.stimulus?.replay_command || (!activeCase.custom && obs

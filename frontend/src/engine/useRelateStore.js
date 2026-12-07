@@ -1605,7 +1605,7 @@ export function useRelateStore() {
       setReady(true);
       setLoader({ visible: false, title: '', steps: [], error: null });
       loadGeistFontsDeferred();
-      if (!hydratedWsState && !c.custom && !c.embedded && serverOnlineRef.current) {
+      if (!hydratedWsState && !c.embedded && serverOnlineRef.current) {
         refreshWorkflowState({ silent: true, force: true });
       }
       return { exportSha256: digest, failRows, fByN, fById };

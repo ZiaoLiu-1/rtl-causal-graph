@@ -106,11 +106,15 @@
   var wantCase = p.get('case');
   var preloadedDb = null;
   if ((!wantCase || wantCase === 'picorv32-m01') && !p.has('sha') && 'DecompressionStream' in window && globalThis.crypto && globalThis.crypto.subtle) {
-    var m01Gz = fetch(resUrl('data/picorv32-m01.json.gz'), { cache: 'no-store' });
+    var m01Gz = casesData.then(function (cb) {
+      var target = (cb.list || [])[0];
+      if (!target || target.id !== 'picorv32-m01' || target.custom) return null;
+      return fetch(resUrl('data/picorv32-m01.json.gz'), { cache: 'no-store' });
+    });
     preloadedDb = Promise.all([casesData, wasmReady, relateMod, graphMod, m01Gz]).then(async function (arr) {
       var cb = arr[0], rm = arr[2], gm = arr[3], gz = arr[4];
       var target = (cb.list || [])[0];
-      if (!target || target.id !== 'picorv32-m01' || target.custom || !gz.ok) return null;
+      if (!target || target.id !== 'picorv32-m01' || target.custom || !gz || !gz.ok) return null;
       var buf = await new Response(gz.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
       var bytes = new Uint8Array(buf);
       var rawText = new TextDecoder().decode(bytes);

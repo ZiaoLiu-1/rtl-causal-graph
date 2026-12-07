@@ -164,8 +164,8 @@ export function DvDesk({
         cluster_label: activeCluster.label,
         question: String(bugQuestion || '').trim(),
         hypothesis: `Clustered ${activeCluster.fail_count} failing checks under ${activeCluster.label}.`,
-        oracle: dutMeta.oracle || activeCase?.oracle || 'Differential golden RTL (open-loop Yosys pin replay for archived programs)',
-        sample_phase: dutMeta.sample_phase || activeCase?.sample_phase || 'pre-posedge',
+        oracle: activeCluster.oracle || dutMeta.oracle || activeCase?.oracle || 'Differential golden RTL (open-loop Yosys pin replay for archived programs)',
+        sample_phase: activeCluster.sample_phase || dutMeta.sample_phase || activeCase?.sample_phase || 'pre-posedge',
         replay_command: activeCluster.replay_command || dutMeta.replay_command || '',
         actor: cleanActor,
         role: 'DV',
@@ -288,7 +288,7 @@ export function DvDesk({
               </div>
               <div className="desk-meta-item">
                 <span className="desk-meta-k">RTL SHA-256</span>
-                <code className="mono">{dutRev?.rtl_sha ? String(dutRev.rtl_sha).slice(0, 16) : 'Unavailable (custom static store)'}</code>
+                <code className="mono">{dutRev?.rtl_sha ? String(dutRev.rtl_sha).slice(0, 16) : 'Unavailable (custom store)'}</code>
               </div>
               <div className="desk-meta-item">
                 <span className="desk-meta-k">Oracle</span>
