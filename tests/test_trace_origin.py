@@ -3,6 +3,9 @@ from collections import Counter
 from pathlib import Path
 import json
 import sys
+import shutil
+import tempfile
+from contextlib import closing
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'agent'))
@@ -26,6 +29,9 @@ class TraceOriginTests(unittest.TestCase):
                     traces = {obs['id']: tools.t_trace_value(obs['n']) for obs in fails}
                 finally:
                     graph.close()
+                print(f'PYTHON ENDPOINTS {case} ' + json.dumps({
+                    obs_id: [res['computed_at']['event'], res['verdict']] for obs_id, res in traces.items()
+                }, sort_keys=True), flush=True)
                 counts = Counter(res['verdict'] for res in traces.values())
                 print(f'PYTHON REPLAY {case} {count} {json.dumps(counts, sort_keys=True)}', flush=True)
                 for result in traces.values():
@@ -52,6 +58,48 @@ class TraceOriginTests(unittest.TestCase):
                     self.assertTrue(all(i['delta'] == 'same' and i['ref_value'] == '0x0' for i in matched))
                     self.assertFalse(any(r['verdict'] == 'reference_divergence_candidate'
                                          and r['computed_at']['line'] == 1950 for r in traces.values()))
+
+    def test_statement_input_completeness(self):
+        source = ROOT / 'stores/picorv32-m06.rl'
+        scenarios = [
+            ('full E121', [], 1, 'reference_divergence_candidate'),
+            ('missing decoded_imm', ['decoded_imm'], 1, 'divergent_dependency'),
+            ('missing reg_pc', ['reg_pc'], 1, 'divergent_dependency'),
+            ('missing cpu_state', ['cpu_state'], 1, 'divergent_dependency'),
+            ('control-only', ['decoded_imm', 'reg_pc'], 1, 'divergent_dependency'),
+            ('real event 1795', [], 1795, 'divergent_dependency'),
+        ]
+        for label, missing, event_n, expected in scenarios:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
+                path = source
+                if missing:
+                    path = Path(directory) / source.name
+                    shutil.copy2(source, path)
+                    with closing(claim_validator.ws._require_relate().connect(str(path))) as db:
+                        list(db.execute("""
+                            MATCH (:Event {n: 1})-[r:CAUSED_BY]->(p:Event)
+                            WHERE p.signal IN $signals DELETE r
+                        """, {'signals': missing}))
+                        db.commit()
+                graph = CaseGraph(path)
+                try:
+                    tools = Tools(graph, case_id='picorv32-m06')
+                    event = graph.events([event_n])[0]
+                    parents = tools.trace_inputs(event_n)
+                    self.assertFalse(set(missing) & {row['signal'] for row in parents})
+                    if event_n == 1795:
+                        self.assertEqual((event['signal'], event['edge'], event['line']), ('reg_next_pc', 144, 1560))
+                        self.assertTrue(parents)
+                        self.assertTrue(all(row['relation'] == 'control' for row in parents))
+                    verdict = tools.classify_trace_endpoint(event, parents)
+                    self.assertEqual(verdict, expected)
+                    if event_n == 1:
+                        trace = tools.t_trace_value(334)
+                        self.assertEqual(trace['computed_at']['event'], event_n)
+                        self.assertEqual(trace['verdict'], verdict)
+                    print(f'PYTHON MATRIX {label} {verdict}', flush=True)
+                finally:
+                    graph.close()
 
     def check_hold(self, case, source, result):
         self.assertEqual(result['verdict'], 'recorded_hold_dependency')

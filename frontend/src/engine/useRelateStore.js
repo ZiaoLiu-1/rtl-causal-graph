@@ -438,8 +438,20 @@ export function useRelateStore() {
       queryIndices.push(qlogRef.current.length);
       return runRef.current(label, query, { n });
     };
-    return { ...replayInputTrace(mods.Q, read, lookup, obsN), queryIndices };
+    return { ...replayInputTrace(mods.Q, read, lookup, obsN, snapRef.current.textMap), queryIndices };
   }, []);
+
+  const peekInputTrace = useCallback(obsN => {
+    const chain = peekObsChain(obsN);
+    const mods = modsRef.current;
+    if (!chain || !mods || !dbRef.current) return null;
+    const read = (_label, query, n) => {
+      const parsed = JSON.parse(dbRef.current.execute(query, JSON.stringify({ n })));
+      if (parsed?.error) throw new Error(parsed.error);
+      return parsed.rows || [];
+    };
+    return replayInputTrace(mods.Q, read, new Map(chain.map(e => [e.n, e])), obsN, snapRef.current.textMap);
+  }, [peekObsChain]);
 
   const selectObs = useCallback((obsN, { targetEventN = null, focusEventN = null, windowRange = null, omitInternalPath = false } = {}) => {
     const mods = modsRef.current;
@@ -2614,6 +2626,7 @@ export function useRelateStore() {
     askQuestion,
     runQuery,
     peekObsChain,
+    peekInputTrace,
     restoreCaseList,
     runCustomQuery,
     runGeneratedTestcase,

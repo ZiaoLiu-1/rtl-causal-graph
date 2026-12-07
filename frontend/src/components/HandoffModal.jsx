@@ -473,7 +473,7 @@ export function HandoffModal({
               <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', marginTop: 8, fontSize: 12 }}>
                 <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
                   <input type="checkbox" checked={includePath} onChange={e => setIncludePath(e.target.checked)} />
-                  Include selected internal causal path ({includePath ? packet.immutable_evidence.active_path.length : 0} events)
+                  Include internal causal evidence ({includePath ? packet.immutable_evidence.active_path.length : 0} selected path events plus trace endpoint inputs)
                 </label>
                 <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
                   <input type="checkbox" checked={embedBase} onChange={e => setEmbedBase(e.target.checked)} />

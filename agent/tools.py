@@ -5,6 +5,8 @@ testcase and pushes its graph delta into the live browser Relate WASM store.
 Each query is logged with its Cypher, parameters, row count and time, so the page can show exactly what the
 agent asked the graph."""
 import json
+from functools import cached_property
+from trace_evidence import complete_statement
 import re
 import sys
 import time
@@ -210,6 +212,32 @@ class Tools:
             RETURN count(DISTINCT e) - 1 AS events""", n=obs)[0]['events']
         return {'failure': r[0], 'direct_causes': causes, 'events_in_cause_tree': size}
 
+    @cached_property
+    def source_text(self):
+        return {row['no']: row['text'] for row in self.g.q(
+            'Read source context for statement evidence', 'MATCH (l:Line) RETURN l.no AS no, l.text AS text'
+        )}
+
+    def classify_trace_endpoint(self, event, inputs):
+        if event.get('kind') == 'hold':
+            return 'recorded_hold_dependency'
+        if event.get('kind') == 'pin_mismatch' and event.get('line') is not None:
+            return 'structural_pin_driver'
+        if event.get('delta') != 'different':
+            return 'unverified_dependency_boundary'
+        if (event.get('kind') in ('assign', 'mem_write') and event.get('line') is not None
+                and complete_statement(event, inputs, self.source_text)):
+            return 'reference_divergence_candidate'
+        return 'divergent_dependency'
+
+    def trace_inputs(self, event):
+        return self.g.q('Recorded inputs and guards at the trace endpoint', """
+            MATCH (e:Event {n: $n})-[c:CAUSED_BY]->(k:Event)
+            OPTIONAL MATCH (k)-[:AT]->(l:Line)
+            RETURN k.n AS event, k.signal AS signal, k.edge AS edge, k.value AS value,
+                   k.ref_value AS ref_value, k.delta AS delta, l.no AS line,
+                   c.via_kind AS relation, c.via_line AS guard ORDER BY c.via_kind, k.edge DESC, event ASC""", n=event)
+
     def t_trace_value(self, obs):
         cur = self.root(obs)
         chain = [cur]
@@ -224,12 +252,7 @@ class Tools:
             cur = nxt[0]['event']
             chain.append(cur)
         steps = self.g.events(chain)
-        inputs = self.g.q('Recorded inputs and guards at the trace endpoint', """
-            MATCH (e:Event {n: $n})-[c:CAUSED_BY]->(k:Event)
-            OPTIONAL MATCH (k)-[:AT]->(l:Line)
-            RETURN k.n AS event, k.signal AS signal, k.edge AS edge, k.value AS value,
-                   k.ref_value AS ref_value, k.delta AS delta, l.no AS line,
-                   c.via_kind AS relation, c.via_line AS guard ORDER BY c.via_kind, k.edge DESC, event ASC""", n=cur)
+        inputs = self.trace_inputs(cur)
         origin = steps[-1] if steps else None
         root = steps[0] if steps else {}
         pin_driver = root if root.get('kind') == 'pin_mismatch' and root.get('line') is not None else None
@@ -237,22 +260,14 @@ class Tools:
         reference_mode = 'internal_reference' if any(
             e.get('ref_value') is not None or e.get('delta') in ('same', 'different') for e in internal
         ) else 'no_internal_reference'
-        if origin and origin.get('kind') == 'hold':
-            verdict = 'recorded_hold_dependency'
-            note = 'Recorded hold with its data and control dependencies.'
-        elif origin and origin.get('delta') == 'different' and origin.get('kind') in ('assign', 'mem_write') \
-                and origin.get('line') is not None and inputs and all(x.get('delta') == 'same' for x in inputs):
-            verdict = 'reference_divergence_candidate'
-            note = 'The write differs from the internal reference. Its recorded data and control inputs match at their sampled values.'
-        elif origin and origin is pin_driver:
-            verdict = 'structural_pin_driver'
-            note = 'The root pin has a recorded source line. This locates the structural driver.'
-        elif origin and origin.get('delta') == 'different':
-            verdict = 'divergent_dependency'
-            note = 'Recorded divergence with unmatched, unknown, or missing inputs or source location.'
-        else:
-            verdict = 'unverified_dependency_boundary'
-            note = 'Recorded dependency boundary with insufficient reference evidence for a candidate.'
+        verdict = self.classify_trace_endpoint(origin or {}, inputs)
+        note = {
+            'recorded_hold_dependency': 'Recorded hold with its data and control dependencies.',
+            'reference_divergence_candidate': 'The write differs from the internal reference. Its RHS operands and nearest source guard have matching recorded inputs.',
+            'structural_pin_driver': 'The root pin has a recorded source line. This locates the structural driver.',
+            'divergent_dependency': 'Recorded divergence with unmatched, unknown, or incomplete statement inputs or source context.',
+            'unverified_dependency_boundary': 'Recorded dependency boundary with insufficient reference evidence for a candidate.',
+        }[verdict]
         return {'path_events': chain, 'steps': steps, 'verdict': verdict,
                 'computed_at': origin, 'inputs_of_that_write': inputs,
                 'structural_pin_driver': pin_driver, 'reference_mode': reference_mode, 'note': note}

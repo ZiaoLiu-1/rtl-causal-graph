@@ -162,7 +162,7 @@ export function SpotlightTour({
       id: 'origin',
       view: 'debug',
       selector: '[data-tour="debug-origin"]',
-      title: '6. Verify origin, pin impact & inspect Cypher',
+      title: '6. Inspect recorded evidence, pin impact & review Cypher',
       body: 'Review the reference-delta verdict and unified 4-metric line evidence. "Pin write impact" runs a reversible parameterized Relate query across every failing test — and "Queries" in the top bar shows every live Cypher statement.',
       callout: `${fmt(store.totalQueries)} live Relate queries executed in this tab. Zero black-box heuristics.`,
       prepare() {

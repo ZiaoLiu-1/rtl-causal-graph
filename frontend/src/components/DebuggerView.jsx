@@ -450,7 +450,7 @@ export function DebuggerView({
   const originVerdict = useMemo(() => {
     if (!originTarget) return null;
     const target = focusEv?.line != null ? focusEv : originTarget;
-    const verdict = classifyTraceEndpoint(target, originInputs);
+    const verdict = classifyTraceEndpoint(target, originInputs, textMap);
     const usesInternalReference = (target.kind !== 'pin_mismatch' && target.ref_value != null)
       || originInputs.some(input => input.ref_value != null || ['same', 'different'].includes(input.delta));
     return {
@@ -460,7 +460,7 @@ export function DebuggerView({
         ? 'Diagnostic mode uses internal reference values and delta for recorded samples.'
         : 'No internal reference comparison is available for this trace.',
     };
-  }, [focusEv, originTarget, originInputs]);
+  }, [focusEv, originTarget, originInputs, textMap]);
 
   // Build source annotations map for right-hand Verilog editor
   const sourceMarks = useMemo(() => {
@@ -749,7 +749,7 @@ export function DebuggerView({
                       )}
                       {guidedStep === 2 && guidedTrace && (
                         guidedTrace.rejectedSameInputs?.length
-                          ? `Stopped at ${guidedTrace.originEv?.signal} (L${guidedTrace.originEv?.line}) = ${hexv(guidedTrace.originEv?.value)} (differs from reference ${hexv(guidedTrace.originEv?.ref_value ?? f.expected)}). Rejected equal-value input ${guidedTrace.rejectedSameInputs.map(i => `${i.signal} = ${hexv(i.value)} at L${i.line}`).join(', ')} because it matched the reference run (delta = same), so it remains a matching recorded dependency.`
+                          ? `Stopped at ${guidedTrace.originEv?.signal} ${guidedTrace.originEv?.line != null ? `(L${guidedTrace.originEv.line})` : '(no source line recorded)'} = ${hexv(guidedTrace.originEv?.value)} (differs from reference ${hexv(guidedTrace.originEv?.ref_value ?? f.expected)}). Rejected equal-value input ${guidedTrace.rejectedSameInputs.map(i => `${i.signal} = ${hexv(i.value)}${i.line != null ? ` at L${i.line}` : ''}`).join(', ')} because it matched the reference run (delta = same), so it remains a matching recorded dependency.`
                           : guidedTrace.latestCause
                             ? `Direct ${guidedTrace.latestCause.relation} cause: ${guidedTrace.latestCause.signal} = ${hexv(guidedTrace.latestCause.value)} entering Edge ${guidedTrace.originEv?.edge}.`
                             : `The recorded value on ${f.out} traces to ${guidedTrace.originEv?.signal} = ${hexv(guidedTrace.originEv?.value)} at Edge ${guidedTrace.originEv?.edge}${guidedTrace.originEv?.line ? ` (L${guidedTrace.originEv.line})` : ''}.`
@@ -1011,7 +1011,7 @@ export function DebuggerView({
                           {e.line != null ? (
                             <><span className="eline">L{e.line}</span><code>{strip(textMap.get(e.line) || '')}</code></>
                           ) : (
-                            <span>{e.kind === 'pin_mismatch' ? 'Output checked by oracle' : 'Input / constant'}</span>
+                            <span>{e.kind === 'pin_mismatch' ? 'Output checked by oracle' : e.kind === 'hold' ? 'Held register (no write this cycle)' : 'Input or constant'}</span>
                           )}
                         </span>
                       </div>

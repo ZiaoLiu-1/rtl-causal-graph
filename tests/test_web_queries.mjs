@@ -11,6 +11,7 @@ import {
 } from '../web/js/graph.js';
 
 import { classifyTraceEndpoint, replayInputTrace } from '../frontend/src/engine/traceEvidence.js';
+import { buildInvestigationPacket, formatHandoffMarkdown } from '../frontend/src/engine/handoff.js';
 import { coneModel } from '../web/js/cone.js';
 import { computeLayout, eventModel, layout, suiteModel, neighborhood } from '../web/js/explorer.js';
 
@@ -132,12 +133,13 @@ for (const c of cases) {
     queryLog.push({ name, params, sampleRows }));
 
   const failures = run('failures', Q.failures);
+  const source = new Map(run('source', Q.source).map(line => [line.no, line.text]));
   const diagnosticCounts = {};
   const traces = new Map();
   for (const obs of failures) {
     const chain = run('Replay observation chain', Q.chain, { n: obs.n });
     const byN = new Map(chain.map(event => [event.n, event]));
-    const trace = replayInputTrace(Q, (label, query, n) => run(label, query, { n }), byN, obs.n);
+    const trace = replayInputTrace(Q, (label, query, n) => run(label, query, { n }), byN, obs.n, source);
     traces.set(obs.id, trace);
     diagnosticCounts[trace.verdict] = (diagnosticCounts[trace.verdict] || 0) + 1;
     if (trace.verdict === 'reference_divergence_candidate') {
@@ -154,6 +156,27 @@ for (const c of cases) {
     assert.deepEqual(trace.evIds, [89, 90]);
     assert.ok(trace.ctrlInputs.some(i => i.event === 92 && i.signal === 'trap'
       && i.edge === 173 && i.guard === 566 && i.delta === 'different'));
+    const obs = failures.find(f => f.id === 'p03_branches:mem_valid:174');
+    const chain = run('hold chain', Q.chain, { n: obs.n });
+    const selected = [89, 90, 91, 93, 94].map(n => chain.find(event => event.n === n));
+    const store = {
+      activeCase: c, generatedTests: new Map(), sel: obs.n, path: selected,
+      textMap: source, testSummary: [], peekInputTrace: () => trace,
+    };
+    const packet = buildInvestigationPacket({ store, observation: obs, actingRole: 'RTL' });
+    const { trace_endpoint: endpoint, active_path: path } = packet.immutable_evidence;
+    assert.equal(endpoint.verdict, 'recorded_hold_dependency');
+    assert.equal(endpoint.reference_mode, 'internal_reference');
+    assert.deepEqual(path.map(e => e.event_n), [89, 90, 91, 93, 94]);
+    const control = endpoint.direct_parents.find(p => p.role === 'control');
+    assert.deepEqual(control, { source_event_n: 90, target_event_n: 92, signal: 'trap', edge: 173,
+      role: 'control', guard: 566, line: null, value: '0x1', ref_value: '0x0', delta: 'different' });
+    const markdown = formatHandoffMarkdown(packet);
+    assert.match(markdown, /recorded_hold_dependency/);
+    assert.match(markdown, /90 -> 92 control \(trap@173, L566\)/);
+    assert.equal(buildInvestigationPacket({ store, observation: obs, includeInternalPath: false })
+      .immutable_evidence.trace_endpoint, null);
+    console.log('WASM EXPORT', JSON.stringify(endpoint));
     console.log('WASM M01 HOLD', JSON.stringify(trace));
   } else if (c.id === 'picorv32-m06') {
     const trace = traces.get('p03_branches:mem_addr:122');
@@ -166,6 +189,9 @@ for (const c of cases) {
     assert.ok(trace.inputs.some(i => i.line === 1950 && i.delta === 'same' && i.ref_value === '0x0'));
     assert.ok([...traces.values()].every(t => t.verdict !== 'reference_divergence_candidate' || t.originEv.line !== 1950));
   }
+  console.log(`WASM ENDPOINTS ${c.id} ${JSON.stringify(Object.fromEntries(
+    [...traces].map(([id, trace]) => [id, [trace.originEv.n, trace.verdict]]),
+  ))}`);
   console.log(`WASM REPLAY ${c.id} ${failures.length} ${JSON.stringify(diagnosticCounts)}`);
 
   for (const id of routingChecks[c.id] || []) {
@@ -552,6 +578,47 @@ for (const c of cases) {
   assert.equal(sidecar.has_ground_truth, true);
   assert.ok(sidecar.mutated_lines.includes(exp.bugLine));
 
+  if (c.id === 'picorv32-m06') {
+    const atlas = [
+      ['full E121', [], 1, 'reference_divergence_candidate'],
+      ['missing decoded_imm', ['decoded_imm'], 1, 'divergent_dependency'],
+      ['missing reg_pc', ['reg_pc'], 1, 'divergent_dependency'],
+      ['missing cpu_state', ['cpu_state'], 1, 'divergent_dependency'],
+      ['control-only', ['decoded_imm', 'reg_pc'], 1, 'divergent_dependency'],
+      ['real event 1795', [], 1795, 'divergent_dependency'],
+    ];
+    for (const [label, missing, n, expected] of atlas) {
+      const edges = run('fixture edge properties', `
+        MATCH (:Event {n: 1})-[r:CAUSED_BY]->(p:Event) WHERE p.signal IN $signals
+        RETURN p.n AS n, properties(r) AS props`, { signals: missing });
+      const execute = (query, params) => {
+        const res = JSON.parse(db.execute(query, JSON.stringify(params)));
+        assert.ok(!res.error, res.error);
+      };
+      if (edges.length) execute(`MATCH (:Event {n: 1})-[r:CAUSED_BY]->(p:Event)
+        WHERE p.signal IN $signals DELETE r`, { signals: missing });
+      const obs = failures.find(o => o.id === (n === 1 ? 'p03_branches:mem_addr:122' : 'p03_branches:mem_addr:148'));
+      const byN = new Map(run('fixture chain', Q.chain, { n: obs.n }).map(e => [e.n, e]));
+      const parents = run('fixture inputs', Q.writeInputs, { n });
+      const event = byN.get(n);
+      assert.ok(event);
+      assert.ok(parents.every(p => !missing.includes(p.signal)));
+      if (n === 1795) {
+        assert.deepEqual([event.signal, event.edge, event.line], ['reg_next_pc', 144, 1560]);
+        assert.ok(parents.length && parents.every(p => p.relation === 'control'));
+      }
+      // The Debugger focus card calls this classifier directly.
+      assert.equal(classifyTraceEndpoint(event, parents, source), expected, label);
+      if (n === 1) {
+        const trace = replayInputTrace(Q, (name, query, id) => run(name, query, { n: id }), byN, obs.n, source);
+        assert.equal(trace.originEv.n, n, label);
+        assert.equal(trace.verdict, expected, label);
+      }
+      console.log(`WASM MATRIX ${label} ${expected}`);
+      for (const edge of edges) execute(`MATCH (a:Event {n: 1}), (b:Event {n: $n})
+        CREATE (a)-[r:CAUSED_BY]->(b) SET r = $props`, edge);
+    }
+  }
   db.free();
   console.log(`PASS ${c.id}: ${passTests.length} pass / ${failTests.length} fail tests, L${exp.bugLine} explains ${sharedTotal}/${exp.failObs} failures`);
 }

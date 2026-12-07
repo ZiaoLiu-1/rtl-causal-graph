@@ -312,6 +312,35 @@ export function buildInvestigationPacket({
       })
     : [];
 
+  const trace = includeInternalPath && obs && store.pathSource !== 'omitted_by_handoff'
+    ? store.peekInputTrace?.(obs.n)
+    : null;
+  const endpoint = trace?.originEv;
+  const traceEndpoint = endpoint ? {
+    event_n: endpoint.n,
+    signal: endpoint.signal,
+    edge: endpoint.edge,
+    kind: endpoint.kind,
+    line: endpoint.line ?? null,
+    value: endpoint.value ?? null,
+    ref_value: endpoint.ref_value ?? null,
+    delta: endpoint.delta ?? null,
+    verdict: trace.verdict,
+    reference_mode: trace.referenceMode,
+    direct_parents: trace.inputs.map(input => ({
+      source_event_n: endpoint.n,
+      target_event_n: input.event,
+      signal: input.signal,
+      edge: input.edge,
+      role: input.relation,
+      guard: input.guard ?? null,
+      line: input.line ?? null,
+      value: input.value ?? null,
+      ref_value: input.ref_value ?? null,
+      delta: input.delta ?? null,
+    })),
+  } : null;
+
   const focusEv = (hasInternalPath && store.focus != null)
     ? store.byN.get(store.focus) || null
     : null;
@@ -466,6 +495,7 @@ export function buildInvestigationPacket({
       } : null,
       path_supplied_by_sender: hasInternalPath,
       active_path: activePath,
+      trace_endpoint: traceEndpoint,
       focus_event_n: focusEv?.n ?? null,
       focus_line: focusEv?.line ?? null,
       window: win ? { start_edge: win.start, end_edge: win.end } : null,
@@ -607,6 +637,19 @@ export function formatHandoffMarkdown(packet, shareUrl = null) {
   } else {
     lines.push('### Recorded Causal Path');
     lines.push('- DV filed this report at the output-observation level without selecting internal RTL signals.');
+    lines.push('');
+  }
+
+  if (ev.trace_endpoint) {
+    const endpoint = ev.trace_endpoint;
+    lines.push('### Trace Endpoint and All Recorded Direct Parents');
+    lines.push('');
+    lines.push(`- **Endpoint**: event \`${endpoint.event_n}\` \`${endpoint.signal}@E${endpoint.edge}\` · \`${endpoint.verdict}\` · reference mode \`${endpoint.reference_mode}\``);
+    lines.push('- These are the endpoint’s direct edges from the observation trace, including edges outside the selected path.');
+    for (const parent of endpoint.direct_parents) {
+      const guard = parent.guard != null ? `, L${parent.guard}` : '';
+      lines.push(`  - ${parent.source_event_n} -> ${parent.target_event_n} ${parent.role} (${parent.signal}@${parent.edge}${guard}): value \`${hexv(parent.value)}\`, reference \`${hexv(parent.ref_value)}\`, delta \`${parent.delta ?? 'unrecorded'}\``);
+    }
     lines.push('');
   }
 
