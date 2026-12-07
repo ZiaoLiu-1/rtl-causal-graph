@@ -137,7 +137,7 @@ curl -s 'http://127.0.0.1:8000/api/workflow/state?case=picorv32-m06&role=DV'
 "verdicts": [{"id": "VER-1", "bug_id": "BUG-1", "kind": "confirmed_rtl_bug", "actor": "RTL engineer", "role": "RTL", "created_at": "…"}]
 ```
 
-The DV view omits the verdict summary, claim receipt, line numbers and signal-level evidence. Here `role=DV` selects the DV view on a server started in the default RTL role. A server started with `--workflow-role DV` enforces that role and refuses the RTL endpoints (`/api/ask`, `/api/workflow/claim/validate`, `/api/workflow/verdict`) with `ROLE_FORBIDDEN` (see `agent/server.py`).
+The DV view omits the verdict summary, the claim receipt and RTL source line numbers. It keeps pin-level facts: cluster pins, sample observation, and actual and expected pin values. Here `role=DV` selects the DV view on a server started in the default RTL role. A server started with `--workflow-role DV` enforces that role and refuses the RTL endpoints (`/api/ask`, `/api/workflow/claim/validate`, `/api/workflow/verdict`) with `ROLE_FORBIDDEN` (see `agent/server.py`).
 
 ### Step 7. Check the shipped evidence and stop the server
 
@@ -182,7 +182,7 @@ The Claim Validator binds the native stores to these SHA-256 digests (`ARCHIVES`
 | Write events | Events group register bits by edge and statement. A memory read finds each bit's writer using its own write enable (`bit_mask`). | The Yosys RTLIL netlist path supplies inferred assignments, including same-value writes where `value` equals `pre_value`. These writes need not change the waveform. In the shipped stores, 64–72% of assignment events are same-value writes. |
 | X and unknown values | When a mux select or a write enable is X, or a memory address is unknown, the slicer keeps every candidate arm and tags the event with `uncertainty` (`unknown_select@L<n>`, `unknown_enable@L<n>`, `unknown_address@L<n>`) and its `input_ports`. A trace through such an event reports `uncertain_dependency` without naming a single source. A read of memory bits with no recorded write is tagged `unwritten_memory@L<read line>`. The slicer assigns no probabilities. | Memory preloaded before time 0 (for example by `$readmemh`) is also tagged unwritten. This is conservative and has not been tested. |
 | Where uncertainty tags exist | Stores built by `pipeline/build_graph.py` from commit `5a7b827` on and live probes (**+ Test**, Fork) from `fccb08b` on. The `unwritten_memory` tag dates from `6eb3760`. | The shipped frozen stores predate these tags. Readers treat the absent `uncertainty` field as empty, so traces from these stores never report `uncertain_dependency`. |
-| Frozen files and rebuilds | The three native stores and three web exports are frozen. The native stores are hash-checkable against the digests above. | A from-scratch rebuild may pick a different primary `CAUSED_BY` parent among equally short candidates. On m06, changing only the Python hash seed changed the primary parent of 3,531 of 26,902 non-root events (13.1%). Edge endpoint pairs, event step values and all 68 failure trace verdicts stayed the same. A rebuild with the current slicer also differs in content, keeping more candidate lines under unknown selects. With the same commit, image and `PYTHONHASHSEED`, two rebuilds of m06 produced a byte-identical web JSON export, but the native `.rl` files still differed byte for byte; the cause is not yet determined. |
+| Frozen files and rebuilds | The three native stores and three web exports are frozen. The native stores are hash-checkable against the digests above. | A from-scratch rebuild may pick a different primary `CAUSED_BY` parent among equally short candidates. On m06, with the pipeline at `5a7b827` (whose rebuilds match `6eb3760` after renumbering), changing only the Python hash seed changed the primary parent of 3,531 of 26,902 non-root events (13.1%), while edge endpoint pairs, event step values and all 68 failure trace verdicts stayed the same. A rebuild with the current slicer also differs in content, keeping more candidate lines under unknown selects. With the same commit, image and `PYTHONHASHSEED`, two rebuilds of m06 produced a byte-identical web JSON export, but the native `.rl` files still differed byte for byte; the cause is not yet determined. A different hash seed also changes the web JSON export. |
 | Claim Validator | Supports `event_value` and `upstream_path`. The run, revision SHA and observation must resolve to an archived store bound by digest. Values are compared at the recorded bit width. | Probes, other revisions or unprovable membership return `SCOPE_UNVERIFIED`. X/Z values or a missing reference cannot support a determinate bit claim. `supported` means the cited fact matches recorded evidence. Causal interpretation remains separate. |
 | Oracle | Differential golden RTL uses the unmodified `examples/picorv32/src/picorv32.v`. Archived programs use open-loop Yosys pin replay, sampled just before the next rising edge. | A check passes when actual and expected strings match. Each shipped store counts 21 X-equals-X observations as passing and includes them in the pass counts used by Ochiai. |
 | Ranking | Ochiai suspiciousness over the lines each observation's slice touches is shown as a hint. | Slice containment cannot establish causation. Shipped ranks come from the frozen stores. A rebuild with the current slicer ranks lines differently. How ranking should treat candidate arms under unknown selects is an open decision. |
@@ -222,7 +222,7 @@ For Codex or Claude Code workflows via MCP, see [`skills/codex-rtl-testcase/SKIL
 
 ## MCP access and what it hides
 
-`rtl-graph mcp <store.rl>` starts Relate's read-only stdio MCP server (`relate serve --mcp stdio`) on a disposable snapshot of the store. Add `--print-config` to print the client configuration. The snapshot reduces `CaseMeta` to public fields, dropping `mutated_lines`, `mutant_note` and `has_ground_truth`. A case name containing an `at L<n>` line hint is replaced by the case ID (see <code>pipeline/mcp_&#98;lind.py</code> and `pipeline/case_metadata.py`).
+`rtl-graph mcp <store.rl>` starts Relate's read-only stdio MCP server (`relate serve --mcp stdio`) on a disposable snapshot of the store. Add `--print-config` to print the client configuration. The snapshot reduces `CaseMeta` to public fields, dropping `mutated_lines`, `mutant_note` and `has_ground_truth`. A case name containing an `at L<n>` line hint is replaced by the case ID (see `pipeline/mcp_blind.py` and `pipeline/case_metadata.py`).
 
 Event values, `ref_value` and `delta` remain queryable. The internal reference run determines `delta`, so an agent can use the reference in this diagnostic mode. The project makes no blind-evaluation claim: isolation of agent tools, HTTP, files and generated client configs has not been verified.
 
@@ -237,14 +237,14 @@ Event values, `ref_value` and `delta` remain queryable. The internal reference r
 
 The browser imports a compact export into a fresh **in-memory Relate WASM graph**. The export retains observation and event numbers, failing-check relationships and waveform samples. Passing reads are aggregated into `Line.passing_reads`. Browser WASM does not directly open `.rl` here. Relate WASM supports persistence through OPFS, which this application leaves unused. [Relate storage and bindings](https://neo4j.com/labs/genai-ecosystem/relate/)
 
-| Capability | Hosted static demo | Local CLI / server |
-|---|---|---|
-| Overview, waveform, causal graph, guided trace and Cypher console | In-tab WASM | In-tab WASM |
-| Load a custom native store | Bundled exports only | `rtl-graph open <store.rl>` exports it for the browser |
-| Copy the focused file and line | Yes | Yes, with a VS Code link for verified local source |
-| Run RV32I probes and append results | Requires local runner | Supported bundled cases with Icarus Verilog and Yosys |
-| Open-ended agent and AI-drafted probes | Guided questions only | Optional, server-side `OPENAI_API_KEY` (section 7) |
-| Native MCP access | Requires local CLI | `rtl-graph mcp <store.rl>` with the Relate CLI |
+| Capability | Local CLI / server |
+|---|---|
+| Overview, waveform, causal graph, guided trace and Cypher console | In-tab WASM |
+| Load a custom native store | `rtl-graph open <store.rl>` exports it for the browser |
+| Copy the focused file and line | Yes, with a VS Code link for verified local source |
+| Run RV32I probes and append results | Supported bundled cases with Icarus Verilog and Yosys |
+| Open-ended agent and AI-drafted probes | Optional, server-side `OPENAI_API_KEY` (see AI model: what judges need) |
+| Native MCP access | `rtl-graph mcp <store.rl>` with the Relate CLI |
 
 Select **Causal graph** for recorded dependencies within two `CAUSED_BY` relationships of a failed pin (`*0..2`). Arrows point from driver to consumer. The slicer's separate budget allows two **control** hops plus intervening data dependencies. The waveform and datapath can follow these longer paths.
 
