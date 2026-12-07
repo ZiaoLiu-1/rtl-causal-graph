@@ -1453,7 +1453,7 @@ export function DebuggerView({
                               : 'Citation checked locally against the browser WASM graph.'}{' '}
                             The recovery arm forces <code>{cfReceipt.signal}[{cfReceipt.bit}]</code> at E{cfReceipt.write_edge} ({cfReceipt.write_ns} ns, L{cfReceipt.line})
                             and recovers <code>{cfReceipt.expected_addr}</code> from <code>{cfReceipt.actual_addr}</code>.
-                            E{cfReceipt.decoy_edge} ({cfReceipt.decoy_ns} ns) is the earlier recorded write negative control in this observation slice and had no effect.
+                            E{cfReceipt.earlier_write_negative_control_edge ?? cfReceipt.decoy_edge} ({cfReceipt.earlier_write_negative_control_ns ?? cfReceipt.decoy_ns} ns) is the earlier recorded write negative control in this observation slice and had no effect.
                           </p>
                         </div>
                         <span className="status-pill pass">{cfReceipt.arms.length}/{cfReceipt.arms.length} recorded arms</span>

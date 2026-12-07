@@ -258,16 +258,16 @@ def check_counterfactual_m06(write_receipt=False):
         base_gold = _run_cf_arm(gold_vvp, hex_path, [])
         base_mut = _run_cf_arm(mut_vvp, hex_path, [])
         arm_target = _run_cf_arm(mut_vvp, hex_path, ['+INJ_BIT=4', '+INJ_VAL=1', '+INJ_NS=1200.001'])
-        arm_wrong_tick = _run_cf_arm(mut_vvp, hex_path, ['+INJ_BIT=4', '+INJ_VAL=1', '+INJ_NS=1190.001'])
-        arm_wrong_bit = _run_cf_arm(mut_vvp, hex_path, ['+INJ_BIT=0', '+INJ_VAL=1', '+INJ_NS=1200.001'])
-        arm_reverse = _run_cf_arm(gold_vvp, hex_path, ['+INJ_BIT=4', '+INJ_VAL=0', '+INJ_NS=1200.001'])
+        earlier_write_negative_control = _run_cf_arm(mut_vvp, hex_path, ['+INJ_BIT=4', '+INJ_VAL=1', '+INJ_NS=1190.001'])
+        same_edge_other_bit_negative_control = _run_cf_arm(mut_vvp, hex_path, ['+INJ_BIT=0', '+INJ_VAL=1', '+INJ_NS=1200.001'])
+        golden_bit_reproduces_failure = _run_cf_arm(gold_vvp, hex_path, ['+INJ_BIT=4', '+INJ_VAL=0', '+INJ_NS=1200.001'])
 
         assert base_gold['mem_addr'] == '0x00000014', f'unexpected golden mem_addr: {base_gold}'
         assert base_mut['mem_addr'] == '0x00000004', f'unexpected mutant mem_addr: {base_mut}'
         assert arm_target['mem_addr'] == '0x00000014', f'target intervention failed: {arm_target}'
-        assert arm_wrong_tick['mem_addr'] == '0x00000004', f'wrong-tick decoy unexpectedly changed output: {arm_wrong_tick}'
-        assert arm_wrong_bit['mem_addr'] == '0x00000004', f'wrong-bit decoy unexpectedly changed output: {arm_wrong_bit}'
-        assert arm_reverse['mem_addr'] == '0x00000004', f'reverse golden injection failed: {arm_reverse}'
+        assert earlier_write_negative_control['mem_addr'] == '0x00000004', f'earlier-write negative control unexpectedly changed output: {earlier_write_negative_control}'
+        assert same_edge_other_bit_negative_control['mem_addr'] == '0x00000004', f'same-edge other-bit negative control unexpectedly changed output: {same_edge_other_bit_negative_control}'
+        assert golden_bit_reproduces_failure['mem_addr'] == '0x00000004', f'golden-bit failure reproduction failed: {golden_bit_reproduces_failure}'
 
         receipt = {
             'picorv32-m06': {
@@ -276,8 +276,8 @@ def check_counterfactual_m06(write_receipt=False):
                 'line': 1806,
                 'write_edge': 121,
                 'write_ns': 1200.0,
-                'decoy_edge': 120,
-                'decoy_ns': 1190.0,
+                'earlier_write_negative_control_edge': 120,
+                'earlier_write_negative_control_ns': 1190.0,
                 'bit': 4,
                 'sample_ns': 1219.999,
                 'expected_addr': base_gold['mem_addr'],
@@ -286,9 +286,9 @@ def check_counterfactual_m06(write_receipt=False):
                 'repro_cmd': 'python3 tests/witness_gate.py counterfactual',
                 'arms': [
                     {'id': 'target', 'label': 'Correct bit & write instance (reg_out[4]=1 @ 1200.001 ns)', 'design': 'mutant', 'result': arm_target['mem_addr'], 'verdict': 'recovered_expected'},
-                    {'id': 'wrong_tick', 'label': 'Earlier recorded write negative control (reg_out[4]=1 @ 1190.001 ns)', 'design': 'mutant', 'result': arm_wrong_tick['mem_addr'], 'verdict': 'no_effect'},
-                    {'id': 'wrong_bit', 'label': 'Unrelated bit control (reg_out[0]=1 @ 1200.001 ns)', 'design': 'mutant', 'result': arm_wrong_bit['mem_addr'], 'verdict': 'no_effect'},
-                    {'id': 'reverse', 'label': 'Reverse golden injection (reg_out[4]=0 @ 1200.001 ns)', 'design': 'golden', 'result': arm_reverse['mem_addr'], 'verdict': 'reproduced_bug'},
+                    {'id': 'earlier_write_negative_control', 'label': 'Earlier-write negative control (reg_out[4]=1 @ 1190.001 ns)', 'design': 'mutant', 'result': earlier_write_negative_control['mem_addr'], 'verdict': 'no_effect'},
+                    {'id': 'same_edge_other_bit_negative_control', 'label': 'Same-edge other-bit negative control (reg_out[0]=1 @ 1200.001 ns)', 'design': 'mutant', 'result': same_edge_other_bit_negative_control['mem_addr'], 'verdict': 'no_effect'},
+                    {'id': 'golden_bit_reproduces_failure', 'label': 'Golden-bit failure reproduction (reg_out[4]=0 @ 1200.001 ns)', 'design': 'golden', 'result': golden_bit_reproduces_failure['mem_addr'], 'verdict': 'reproduced_bug'},
                 ],
             },
             'picorv32-m22': {
@@ -306,8 +306,8 @@ def check_counterfactual_m06(write_receipt=False):
             out_path = ROOT / 'web' / 'data' / 'counterfactual_receipts.json'
             out_path.write_text(json.dumps(receipt, indent=2) + '\n')
         print('PASS counterfactual_m06 (independent Icarus 4-way): '
-              '1200.001ns bit4 -> 0x14 (FIXED), 1190.001ns bit4 -> 0x04 (decoy), '
-              '1200.001ns bit0 -> 0x04 (decoy), golden bit4=0 -> 0x04 (reproduced)')
+              '1200.001ns bit4 -> 0x14 (FIXED), 1190.001ns bit4 -> 0x04 (earlier-write negative control), '
+              '1200.001ns bit0 -> 0x04 (same-edge other-bit negative control), golden bit4=0 -> 0x04 (reproduced)')
 
 
 def check_mcp_stdio():

@@ -779,7 +779,7 @@ export function RtlDesk({
                 </p>
                 <p className="desk-hint">
                   Recovery arm tests {cfReceipt.signal}[{cfReceipt.bit}] at E{cfReceipt.write_edge} ({cfReceipt.write_ns} ns).
-                  E{cfReceipt.decoy_edge} ({cfReceipt.decoy_ns} ns) is the earlier recorded write negative control in this observation slice and had no effect.
+                  E{cfReceipt.earlier_write_negative_control_edge ?? cfReceipt.decoy_edge} ({cfReceipt.earlier_write_negative_control_ns ?? cfReceipt.decoy_ns} ns) is the earlier recorded write negative control in this observation slice and had no effect.
                 </p>
                 <table className="desk-table" aria-label="Recorded Icarus intervention arms">
                   <thead>
