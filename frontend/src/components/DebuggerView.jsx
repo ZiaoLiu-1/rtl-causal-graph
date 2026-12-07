@@ -1,5 +1,5 @@
 import { ModelClaim } from './ModelClaim.jsx';
-import { classifyTraceEndpoint } from '../engine/traceEvidence.js';
+import { auditedGuardReceipt, classifyTraceEndpoint, formatAuditedGuard, traceArchiveContext } from '../engine/traceEvidence.js';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
@@ -450,17 +450,21 @@ export function DebuggerView({
   const originVerdict = useMemo(() => {
     if (!originTarget) return null;
     const target = focusEv?.line != null ? focusEv : originTarget;
-    const verdict = classifyTraceEndpoint(target, originInputs, textMap);
+    const context = traceArchiveContext(store.snapRef.current, f);
+    const verdict = classifyTraceEndpoint(target, originInputs, textMap, context);
+    const audit = verdict === 'reference_divergence_candidate'
+      ? auditedGuardReceipt(target, originInputs, textMap, context) : null;
     const usesInternalReference = (target.kind !== 'pin_mismatch' && target.ref_value != null)
       || originInputs.some(input => input.ref_value != null || ['same', 'different'].includes(input.delta));
     return {
       cls: 'info',
+      audit,
       label: verdict.replaceAll('_', ' '),
       detail: usesInternalReference
         ? 'Diagnostic mode uses internal reference values and delta for recorded samples.'
         : 'No internal reference comparison is available for this trace.',
     };
-  }, [focusEv, originTarget, originInputs, textMap]);
+  }, [focusEv, originTarget, originInputs, textMap, f, store.exportSha256, store.sessionTainted]);
 
   // Build source annotations map for right-hand Verilog editor
   const sourceMarks = useMemo(() => {
@@ -1300,7 +1304,7 @@ export function DebuggerView({
                 {originVerdict && (
                   <div className={`verdict-row ${originVerdict.cls}`}>
                     <span className={`verdict-badge ${originVerdict.cls}`}>{originVerdict.label}</span>
-                    <span style={{ color: 'var(--ink-2)', flex: '1 1 220px' }}>{originVerdict.detail}</span>
+                    <span style={{ color: 'var(--ink-2)', flex: '1 1 220px' }}>{originVerdict.detail}{originVerdict.audit && <> {formatAuditedGuard(originVerdict.audit)}</>}</span>
                   </div>
                 )}
 

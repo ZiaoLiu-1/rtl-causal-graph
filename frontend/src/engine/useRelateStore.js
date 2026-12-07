@@ -1,4 +1,4 @@
-import { replayInputTrace } from './traceEvidence.js';
+import { formatAuditedGuard, replayInputTrace, traceArchiveContext } from './traceEvidence.js';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   classifyEventDelta, fmt, hexv, isValidFullSha256, loadGeistFontsDeferred, loadRuntimeModules, normalizeAsm, plural, resolveAsset, sha256Hex, sha256HexSync, strip,
@@ -439,7 +439,8 @@ export function useRelateStore() {
       queryIndices.push(qlogRef.current.length);
       return runRef.current(label, query, { n });
     };
-    return { ...replayInputTrace(mods.Q, read, lookup, obsN, snapRef.current.textMap), queryIndices };
+    return { ...replayInputTrace(mods.Q, read, lookup, obsN, snapRef.current.textMap,
+      traceArchiveContext(snapRef.current, snapRef.current.failByN.get(obsN))), queryIndices };
   }, []);
 
   const peekInputTrace = useCallback(obsN => {
@@ -451,7 +452,8 @@ export function useRelateStore() {
       if (parsed?.error) throw new Error(parsed.error);
       return parsed.rows || [];
     };
-    return replayInputTrace(mods.Q, read, new Map(chain.map(e => [e.n, e])), obsN, snapRef.current.textMap);
+    return replayInputTrace(mods.Q, read, new Map(chain.map(e => [e.n, e])), obsN, snapRef.current.textMap,
+      traceArchiveContext(snapRef.current, snapRef.current.failByN.get(obsN)));
   }, [peekObsChain]);
 
   const selectObs = useCallback((obsN, { targetEventN = null, focusEventN = null, windowRange = null, omitInternalPath = false } = {}) => {
@@ -1829,7 +1831,7 @@ export function useRelateStore() {
       };
     }
 
-    const { evIds, originEv, inputs, rejectedSameInputs, latestCause, verdict, referenceMode } = computeInputTrace(f.n);
+    const { evIds, originEv, inputs, rejectedSameInputs, latestCause, verdict, referenceMode, audited_guard_receipt } = computeInputTrace(f.n);
     const shared = originEv?.line != null
       ? runRef.current(`Count failures sharing L${originEv.line}`, mods.Q.failuresSharingLine, { line: originEv.line })
       : [];
@@ -1863,6 +1865,7 @@ export function useRelateStore() {
           : 'No internal reference comparison is available for this trace.',
         originEv ? `**${verdict.replaceAll('_', ' ')}** at \`${originEv.signal}\` E${originEv.edge}${originEv.line != null ? ` (L${originEv.line})` : ''}.`
           : 'No recorded input for this check.',
+        audited_guard_receipt ? formatAuditedGuard(audited_guard_receipt) : '',
         bullets.join('\n'),
         sameNote,
         inputSummary,

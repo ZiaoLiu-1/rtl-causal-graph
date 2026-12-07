@@ -1,0 +1,24 @@
+{
+  "source": "paired_vcd_replay",
+  "case_id": "picorv32-m06",
+  "obs_id": "p03_branches:mem_addr:122",
+  "store_sha256": "1cd50ac127a1664cccb740c57f0bf473038bba4a15ca223596035ef86335472c",
+  "export_sha256": "4f19d374791ce386cc20d649057b756d934367776d7d443d6c20c07cadfd1577",
+  "edge_time_ps": 1200000,
+  "pre_edge_sample_ps": 1199999,
+  "post_edge_sample_ps": 1209999,
+  "event": {"kind":"assign","signal":"reg_out","edge":121,"line":1806,"value":"0x00000004","ref_value":"0x00000014","delta":"different"},
+  "source_lines": {"1457":"if (!resetn) begin","1486":"case (cpu_state)","1805":"cpu_state_exec: begin","1806":"reg_out <= reg_pc - decoded_imm;"},
+  "supplemental_guard": {"line":1457,"branch":"else","signal":"resetn","value":"0x1","ref_value":"0x1","delta":"same"},
+  "recorded_inputs": [
+    {"signal":"reg_pc","relation":"data","guard":null,"edge":118,"value":"0x0000000c","ref_value":"0x0000000c","delta":"same"},
+    {"signal":"decoded_imm","relation":"data","guard":null,"edge":118,"value":"0x00000008","ref_value":"0x00000008","delta":"same"},
+    {"signal":"cpu_state","relation":"control","guard":1486,"edge":119,"value":"0x08","ref_value":"0x08","delta":"same"}
+  ],
+  "paired_vcd_pre_edge": {"resetn":["0x1","0x1"],"cpu_state":["0x08","0x08"],"reg_pc":["0x0000000c","0x0000000c"],"decoded_imm":["0x00000008","0x00000008"]},
+  "paired_vcd_post_edge": {"reg_out":["0x00000004","0x00000014"]},
+  "paired_vcd": {
+    "dut": {"path":"examples/picorv32/cases/m06/p03_branches/full.vcd","sha256":"d741561649209e927afa0626ad18e4df21615e421544e43de502cb81fbc0c043"},
+    "reference": {"path":"examples/picorv32/golden/p03_branches/full.vcd","sha256":"89a89ad11e3614746c566145294dfc7cadd02b157475dfe4790a3facd9e3700e"}
+  }
+}

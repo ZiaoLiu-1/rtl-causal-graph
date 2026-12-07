@@ -1,3 +1,4 @@
+import { formatAuditedGuard } from '../engine/traceEvidence.js';
 import { ModelClaim } from './ModelClaim.jsx';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, CheckCircle2, FlaskConical, RefreshCw, Sparkles } from 'lucide-react';
@@ -679,6 +680,9 @@ export function RtlDesk({
                         : 'No internal reference comparison is available for this trace.'}
                     </span>
                     {originDelta && <span className="desk-hint">{originDelta.label}</span>}
+                    {traceEvidence.audited_guard_receipt && (
+                      <span className="desk-hint">{formatAuditedGuard(traceEvidence.audited_guard_receipt)}</span>
+                    )}
                     {traceEvidence.ctrlInputs.map(input => (
                       <span key={`${input.event}:${input.guard}`} className="desk-hint">
                         Control input {input.signal} at E{input.edge}{input.guard != null && ` via L${input.guard}`}

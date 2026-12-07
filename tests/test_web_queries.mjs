@@ -40,6 +40,23 @@ for (const delta of ['different', 'unknown', 'no_ref', null]) {
   ]), 'divergent_dependency');
 }
 
+for (const [lines, ...parents] of [
+  [['always @(posedge clk) begin', '  if (outer_en) begin', '    if (inner_en) begin', '      out <= d;'],
+    ['d', 'data', null], ['inner_en', 'control', 3], ['outer_en', 'control', 2]],
+  [['always @(posedge clk) begin', '  out <= a ^ B;'], ['a', 'data', null], ['B', 'data', null]],
+  [['always @(posedge clk) begin', '  if (first) begin', '    out <= a;', '  end',
+    '  else if (second) begin', '    out <= a;', '  end else begin', '    out <= a;'],
+    ['a', 'data', null], ['second', 'control', 5], ['first', 'control', 2]],
+  [['always @(posedge clk) begin', '  case (sel)', '    B: begin', '      out <= a;'],
+    ['a', 'data', null], ['sel', 'control', 2], ['B', 'control', 2]],
+]) {
+  const event = { ...divergentWrite, line: lines.length, signal: 'out' };
+  const source = new Map(lines.map((line, index) => [index + 1, line]));
+  const rows = parents.map(([signal, relation, guard]) => ({ signal, relation, guard, delta: 'same' }));
+  assert.equal(classifyTraceEndpoint(event, rows.slice(0, -1), source), 'divergent_dependency');
+  assert.equal(classifyTraceEndpoint(event, rows, source), 'reference_divergence_candidate');
+}
+
 const routingChecks = {
   'picorv32-m06': ['p03_branches:mem_addr:122', 'p03_branches:mem_addr:204'],
   'picorv32-m01': ['p03_branches:trap:172'],
@@ -125,7 +142,10 @@ function assertEventTracks(obs, rows) {
 for (const c of cases) {
   const exp = EXPECTED[c.id];
   const gzPath = path.join(ROOT, 'web', c.file + '.gz');
-  const data = JSON.parse(zlib.gunzipSync(fs.readFileSync(gzPath)).toString('utf8'));
+  const decoded = zlib.gunzipSync(fs.readFileSync(gzPath));
+  const data = JSON.parse(decoded.toString('utf8'));
+  const archiveDigest = createHash('sha256').update(decoded).digest('hex');
+  const archiveContext = obs => ({ case_id: c.id, export_sha256: archiveDigest, obs_id: obs.id });
 
   const db = new RelateDb();
   await loadCore(db, data);
@@ -209,7 +229,7 @@ for (const c of cases) {
   for (const obs of failures) {
     const chain = run('Replay observation chain', Q.chain, { n: obs.n });
     const byN = new Map(chain.map(event => [event.n, event]));
-    const trace = replayInputTrace(Q, (label, query, n) => run(label, query, { n }), byN, obs.n, source);
+    const trace = replayInputTrace(Q, (label, query, n) => run(label, query, { n }), byN, obs.n, source, archiveContext(obs));
     traces.set(obs.id, trace);
     diagnosticCounts[trace.verdict] = (diagnosticCounts[trace.verdict] || 0) + 1;
     if (trace.verdict === 'reference_divergence_candidate') {
@@ -249,6 +269,8 @@ for (const c of cases) {
     console.log('WASM EXPORT', JSON.stringify(endpoint));
     console.log('WASM M01 HOLD', JSON.stringify(trace));
   } else if (c.id === 'picorv32-m06') {
+    assert.equal(diagnosticCounts.reference_divergence_candidate, 1);
+    assert.equal(traces.get('p07_loop:mem_addr:138').verdict, 'divergent_dependency');
     const trace = traces.get('p03_branches:mem_addr:122');
     assert.equal(trace.verdict, 'reference_divergence_candidate');
     assert.deepEqual([trace.originEv.edge, trace.originEv.line], [121, 1806]);
@@ -678,11 +700,48 @@ for (const c of cases) {
         assert.ok(parents.length && parents.every(p => p.relation === 'control'));
       }
       // The Debugger focus card calls this classifier directly.
-      assert.equal(classifyTraceEndpoint(event, parents, source), expected, label);
+      assert.equal(classifyTraceEndpoint(event, parents, source, archiveContext(obs)), expected, label);
       if (n === 1) {
-        const trace = replayInputTrace(Q, (name, query, id) => run(name, query, { n: id }), byN, obs.n, source);
+        const trace = replayInputTrace(Q, (name, query, id) => run(name, query, { n: id }), byN, obs.n, source, archiveContext(obs));
         assert.equal(trace.originEv.n, n, label);
         assert.equal(trace.verdict, expected, label);
+        if (!missing.length) {
+          const audit = trace.audited_guard_receipt;
+          assert.deepEqual(audit.supplemental_guard, {
+            line: 1457, branch: 'else', signal: 'resetn', value: '0x1', ref_value: '0x1', delta: 'same',
+          });
+          assert.equal(audit.edge_time_ps, 1200000);
+          assert.deepEqual(audit.paired_vcd_pre_edge, {
+            resetn: ['0x1', '0x1'], cpu_state: ['0x08', '0x08'],
+            reg_pc: ['0x0000000c', '0x0000000c'], decoded_imm: ['0x00000008', '0x00000008'],
+          });
+          const context = archiveContext(obs);
+          for (const wrong of [null, { ...context, obs_id: 'p07_loop:mem_addr:138' },
+            { ...context, case_id: 'picorv32-m22' }, { ...context, export_sha256: '0'.repeat(64) }]) {
+            assert.equal(classifyTraceEndpoint(event, parents, source, wrong), 'divergent_dependency');
+          }
+          for (const field of ['value', 'ref_value']) {
+            assert.equal(classifyTraceEndpoint({ ...event, [field]: '0x00000000' }, parents, source, context), 'divergent_dependency');
+          }
+          const store = { activeCase: c, generatedTests: new Map(), sel: obs.n,
+            path: [], textMap: source, testSummary: [], peekInputTrace: () => trace };
+          const packet = buildInvestigationPacket({ store, observation: obs, actingRole: 'RTL' });
+          assert.deepEqual(packet.immutable_evidence.trace_endpoint.audited_guard_receipt, audit);
+          const markdown = formatHandoffMarkdown(packet);
+          assert.match(markdown, /Paired VCD replay, 1200000 ps · L1457 else branch · pre-edge resetn DUT 0x1 \/ ref 0x1/);
+          assert.match(markdown, /reg_pc@E118.+decoded_imm@E118.+cpu_state@E119/);
+          for (const trimmed of [{ actingRole: 'DV' }, { includeInternalPath: false },
+            { store: { ...store, agent: { workflowRole: 'DV' } } }]) {
+            const dv = buildInvestigationPacket({ store, observation: obs, actingRole: 'RTL', ...trimmed });
+            assert.ok(!JSON.stringify(dv).includes('audited_guard_receipt'));
+            assert.ok(!formatHandoffMarkdown(dv).includes('L1457'));
+          }
+          console.log('WASM AUDITED GUARD', JSON.stringify(audit));
+          console.log(markdown.split('\n').filter(line => /Audited supplemental guard|Recorded inputs|Paired traces/.test(line)).join('\n'));
+        } else {
+          assert.equal(trace.audited_guard_receipt, null);
+        }
+
       }
       console.log(`WASM MATRIX ${label} ${expected}`);
       for (const edge of edges) execute(`MATCH (a:Event {n: 1}), (b:Event {n: $n})

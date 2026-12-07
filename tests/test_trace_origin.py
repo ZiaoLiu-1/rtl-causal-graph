@@ -2,6 +2,7 @@
 from collections import Counter
 from pathlib import Path
 import json
+import hashlib
 import sys
 import shutil
 import tempfile
@@ -11,6 +12,8 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'agent'))
 import claim_validator
 from tools import CaseGraph, Tools
+from trace_evidence import complete_statement
+from tracer import Design
 from workspace_store import ROOT
 
 
@@ -46,6 +49,8 @@ class TraceOriginTests(unittest.TestCase):
                     self.assertEqual(counts['recorded_hold_dependency'], 36)
                     self.check_hold(case, source, traces['p03_branches:mem_valid:174'])
                 elif short == 'm06':
+                    self.assertEqual(counts['reference_divergence_candidate'], 1)
+                    self.assertEqual(traces['p07_loop:mem_addr:138']['verdict'], 'divergent_dependency')
                     result = traces['p03_branches:mem_addr:122']
                     self.assertEqual(result['verdict'], 'reference_divergence_candidate')
                     self.assertEqual((result['computed_at']['edge'], result['computed_at']['line']), (121, 1806))
@@ -58,6 +63,54 @@ class TraceOriginTests(unittest.TestCase):
                     self.assertTrue(all(i['delta'] == 'same' and i['ref_value'] == '0x0' for i in matched))
                     self.assertFalse(any(r['verdict'] == 'reference_divergence_candidate'
                                          and r['computed_at']['line'] == 1950 for r in traces.values()))
+
+    def test_missing_outer_guard_and_uppercase_operand(self):
+        scenarios = [
+            (['always @(posedge clk) begin', '  if (outer_en) begin', '    if (inner_en) begin',
+              '      out <= d;'], ('d', 'data', None), ('inner_en', 'control', 3), ('outer_en', 'control', 2)),
+            (['always @(posedge clk) begin', '  out <= a ^ B;'],
+             ('a', 'data', None), ('B', 'data', None)),
+            (['always @(posedge clk) begin', '  if (first) begin', '    out <= a;', '  end',
+              '  else if (second) begin', '    out <= a;', '  end else begin', '    out <= a;'],
+             ('a', 'data', None), ('second', 'control', 5), ('first', 'control', 2)),
+            (['always @(posedge clk) begin', '  case (sel)', '    B: begin', '      out <= a;'],
+             ('a', 'data', None), ('sel', 'control', 2), ('B', 'control', 2)),
+        ]
+        for lines, *parents in scenarios:
+            event = {'line': len(lines), 'signal': 'out'}
+            rows = [dict(signal=name, relation=role, guard=guard, delta='same') for name, role, guard in parents]
+            source = dict(enumerate(lines, 1))
+            self.assertFalse(complete_statement(event, rows[:-1], source))
+            self.assertTrue(complete_statement(event, rows, source))
+
+    def check_audited_receipt(self, tools, event, parents, context, receipt):
+        self.assertEqual(receipt['supplemental_guard'],
+                         {'line': 1457, 'branch': 'else', 'signal': 'resetn',
+                          'value': '0x1', 'ref_value': '0x1', 'delta': 'same'})
+        self.assertEqual(receipt['source'], 'paired_vcd_replay')
+        self.assertEqual(receipt['edge_time_ps'], 1200000)
+        self.assertEqual({row['signal'] for row in receipt['recorded_inputs']}, {'reg_pc', 'decoded_imm', 'cpu_state'})
+        for trace in receipt['paired_vcd'].values():
+            with (ROOT / trace['path']).open('rb') as raw:
+                self.assertEqual(hashlib.file_digest(raw, 'sha256').hexdigest(), trace['sha256'])
+        dut, ref = [Design((ROOT / receipt['paired_vcd'][role]['path']).parent)
+                    for role in ('dut', 'reference')]
+        self.assertEqual(dut.edges[120], receipt['edge_time_ps'])
+        self.assertEqual(ref.edges[120], receipt['edge_time_ps'])
+        for phase in ('pre_edge', 'post_edge'):
+            for signal, expected in receipt['paired_vcd_' + phase].items():
+                values = [int(design.val(signal, receipt[phase + '_sample_ps']), 2) for design in (dut, ref)]
+                self.assertEqual(values, [int(value, 16) for value in expected])
+        for wrong in (None, {**context, 'obs_id': 'p07_loop:mem_addr:138'},
+                      {**context, 'case_id': 'picorv32-m22'}, {**context, 'store_sha256': '0' * 64}):
+            self.assertEqual(tools.classify_trace_endpoint(event, parents, wrong), 'divergent_dependency')
+        for field in ('value', 'ref_value'):
+            self.assertEqual(tools.classify_trace_endpoint({**event, field: '0x00000000'}, parents, context),
+                             'divergent_dependency')
+        for signal in ('reg_pc', 'decoded_imm', 'cpu_state'):
+            filtered = [row for row in parents if row['signal'] != signal]
+            self.assertEqual(tools.classify_trace_endpoint(event, filtered, context), 'divergent_dependency')
+        print('PYTHON AUDITED GUARD', json.dumps(receipt, separators=(',', ':')), flush=True)
 
     def test_statement_input_completeness(self):
         source = ROOT / 'stores/picorv32-m06.rl'
@@ -91,12 +144,20 @@ class TraceOriginTests(unittest.TestCase):
                         self.assertEqual((event['signal'], event['edge'], event['line']), ('reg_next_pc', 144, 1560))
                         self.assertTrue(parents)
                         self.assertTrue(all(row['relation'] == 'control' for row in parents))
-                    verdict = tools.classify_trace_endpoint(event, parents)
+                    obs_n = 334 if event_n == 1 else graph.q(
+                        'Resolve event fixture observation',
+                        "MATCH (o:Obs {id: 'p03_branches:mem_addr:148'}) RETURN o.n AS n")[0]['n']
+                    context = tools.trace_archive_context(obs_n)
+                    verdict = tools.classify_trace_endpoint(event, parents, context)
                     self.assertEqual(verdict, expected)
                     if event_n == 1:
                         trace = tools.t_trace_value(334)
                         self.assertEqual(trace['computed_at']['event'], event_n)
                         self.assertEqual(trace['verdict'], verdict)
+                        if not missing:
+                            self.check_audited_receipt(tools, event, parents, context, trace['audited_guard_receipt'])
+                        else:
+                            self.assertNotIn('audited_guard_receipt', trace)
                     print(f'PYTHON MATRIX {label} {verdict}', flush=True)
                 finally:
                     graph.close()

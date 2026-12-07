@@ -3,6 +3,7 @@
 
 import { bare, classifyEventDelta, fmt, formatSamplePhase, hexv, isValidFullSha256, sha256HexSync, strip } from './runtime.js';
 
+import { formatAuditedGuard } from './traceEvidence.js';
 import { trimWorkflowProvenance } from './portableVerdict.js';
 
 export const HANDOFF_SCHEMA_VERSION = 'rtl-causal-handoff/v1';
@@ -331,6 +332,7 @@ export function buildInvestigationPacket({
     delta: endpoint.delta ?? null,
     verdict: trace.verdict,
     reference_mode: trace.referenceMode,
+    ...(trace.audited_guard_receipt ? { audited_guard_receipt: trace.audited_guard_receipt } : {}),
     direct_parents: trace.inputs.map(input => ({
       source_event_n: endpoint.n,
       target_event_n: input.event,
@@ -648,6 +650,12 @@ export function formatHandoffMarkdown(packet, shareUrl = null) {
     lines.push('### Trace Endpoint and All Recorded Direct Parents');
     lines.push('');
     lines.push(`- **Endpoint**: event \`${endpoint.event_n}\` \`${endpoint.signal}@E${endpoint.edge}\` · \`${endpoint.verdict}\` · reference mode \`${endpoint.reference_mode}\``);
+    if (endpoint.audited_guard_receipt) {
+      const audit = endpoint.audited_guard_receipt;
+      lines.push(`- **Audited supplemental guard** — ${formatAuditedGuard(audit)}`);
+      lines.push(`  - **Recorded inputs** — ${audit.recorded_inputs.map(input => `${input.signal}@E${input.edge} ${input.relation}${input.guard != null ? ` L${input.guard}` : ''} DUT ${hexv(input.value)} / ref ${hexv(input.ref_value)} (${input.delta})`).join(', ')}`);
+      lines.push(`  - **Paired traces** — DUT \`${audit.paired_vcd.dut.path}\` and golden \`${audit.paired_vcd.reference.path}\`. Pre-edge ${audit.pre_edge_sample_ps} ps, post-edge ${audit.post_edge_sample_ps} ps.`);
+    }
     lines.push('- These are the endpoint’s direct edges from the observation trace, including edges outside the selected path.');
     for (const parent of endpoint.direct_parents) {
       const guard = parent.guard != null ? `, L${parent.guard}` : '';

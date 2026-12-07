@@ -4,9 +4,10 @@ testcase and pushes its graph delta into the live browser Relate WASM store.
 
 Each query is logged with its Cypher, parameters, row count and time, so the page can show exactly what the
 agent asked the graph."""
+import hashlib
 import json
 from functools import cached_property
-from trace_evidence import complete_statement
+from trace_evidence import audited_guard_receipt, complete_statement
 import re
 import sys
 import time
@@ -54,6 +55,10 @@ class CaseGraph:
         if relate is None:
             raise RuntimeError('The Python relate-db package is required for native graph queries.')
         self.path = str(path)
+        self.archive_digest = None
+        if Path(path).resolve() == (ROOT / 'stores/picorv32-m06.rl').resolve():
+            with open(path, 'rb') as raw:
+                self.archive_digest = hashlib.file_digest(raw, 'sha256').hexdigest()
         with ExitStack() as resources:
             snapshot = resources.enter_context(blind_snapshot(path))
             self.db = relate.connect(str(snapshot), read_only=True)
@@ -218,7 +223,16 @@ class Tools:
             'Read source context for statement evidence', 'MATCH (l:Line) RETURN l.no AS no, l.text AS text'
         )}
 
-    def classify_trace_endpoint(self, event, inputs):
+    def trace_archive_context(self, obs):
+        if self.case_id != 'picorv32-m06' or not self.g.archive_digest:
+            return None
+        rows = self.g.q('Audited trace observation identity',
+                        'MATCH (o:Obs {n: $n}) RETURN o.id AS id', n=obs)
+        if len(rows) == 1:
+            return {'case_id': self.case_id, 'store_sha256': self.g.archive_digest, 'obs_id': rows[0]['id']}
+        return None
+
+    def classify_trace_endpoint(self, event, inputs, context=None):
         if event.get('kind') == 'hold':
             return 'recorded_hold_dependency'
         if event.get('kind') == 'pin_mismatch' and event.get('line') is not None:
@@ -226,7 +240,7 @@ class Tools:
         if event.get('delta') != 'different':
             return 'unverified_dependency_boundary'
         if (event.get('kind') in ('assign', 'mem_write') and event.get('line') is not None
-                and complete_statement(event, inputs, self.source_text)):
+                and complete_statement(event, inputs, self.source_text, context)):
             return 'reference_divergence_candidate'
         return 'divergent_dependency'
 
@@ -260,16 +274,20 @@ class Tools:
         reference_mode = 'internal_reference' if any(
             e.get('ref_value') is not None or e.get('delta') in ('same', 'different') for e in internal
         ) else 'no_internal_reference'
-        verdict = self.classify_trace_endpoint(origin or {}, inputs)
+        context = self.trace_archive_context(obs)
+        verdict = self.classify_trace_endpoint(origin or {}, inputs, context)
+        audit = (audited_guard_receipt(origin, inputs, self.source_text, context)
+                 if verdict == 'reference_divergence_candidate' else None)
         note = {
             'recorded_hold_dependency': 'Recorded hold with its data and control dependencies.',
-            'reference_divergence_candidate': 'The write differs from the internal reference. Its RHS operands and nearest source guard have matching recorded inputs.',
+            'reference_divergence_candidate': 'The write differs from the internal reference. Its RHS operands and enclosing guards have matching evidence.',
             'structural_pin_driver': 'The root pin has a recorded source line. This locates the structural driver.',
             'divergent_dependency': 'Recorded divergence with unmatched, unknown, or incomplete statement inputs or source context.',
             'unverified_dependency_boundary': 'Recorded dependency boundary with insufficient reference evidence for a candidate.',
         }[verdict]
         return {'path_events': chain, 'steps': steps, 'verdict': verdict,
                 'computed_at': origin, 'inputs_of_that_write': inputs,
+                **({'audited_guard_receipt': audit} if audit else {}),
                 'structural_pin_driver': pin_driver, 'reference_mode': reference_mode, 'note': note}
 
     def t_find_cause_paths(self, obs, to_line=None, to_signal=None, data_only=False, limit=3):

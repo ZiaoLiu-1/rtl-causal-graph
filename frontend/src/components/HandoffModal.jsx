@@ -482,6 +482,11 @@ export function HandoffModal({
                 </label>
               </div>
 
+              <p className="desk-hint">
+                {store.agent?.workflowRole === 'DV'
+                  ? 'This server enforces DV-only mode (--workflow-role DV). Internal RTL endpoints, source, and causal evidence are blocked server-side and omitted from exports.'
+                  : 'On this full server or static host, Acting role = DV trims internal causal evidence from the packet and report. Server-side DV isolation requires starting the server with --workflow-role DV.'}
+              </p>
               {workflowProvenance?.provenance_origin === 'sender_declared' && (
                 <p>Imported workflow provenance. The report labels sender declarations and receiver checks separately.</p>
               )}
