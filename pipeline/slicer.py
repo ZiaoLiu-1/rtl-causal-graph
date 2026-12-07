@@ -677,23 +677,31 @@ class Slicer:
                         if record: G['nodes'][nid]['address_unresolved'] = True
                         continue  # matching two unknown bit strings does not establish a location
                     ports = self.memwr.get(c['parameters'].get('MEMID'), [])
-                    done = False
-                    for e in reversed(D.edges[:bisect.bisect_right(D.edges, t)]):
-                        s_ = e - 1
+                    remaining = set(idx)
+                    for k in range(bisect.bisect_right(D.edges, t) - 1, -1, -1):
+                        s_ = D.edges[k] - 1
                         for wr in ports:
                             wc = D.cells[wr]['connections']
-                            if D.word(wc['ADDR'], s_) == addr and all(D.bit(wc['EN'][i], s_) == '1' for i in idx):
-                                key = ('mem', wr, tuple(idx), s_)
-                                mid_ = node(key, nid, 'data', kind='mem', cell=wr, bits=idx, t=s_, addr=addr,
-                                            k=bisect.bisect_right(D.edges, s_), hops=hops)
-                                if expand_event(key, hops, mid_):
-                                    if self.rng.get(wr): touch(mid_, self.rng[wr][0], 'mem_write')
-                                    if hops > 0:
-                                        stack.append(([wc['EN'][idx[0]]], s_, hops - 1, False, mid_, 'control'))
-                                        stack.append((list(wc['ADDR']), s_, hops - 1, False, mid_, 'control'))
-                                    stack.append(([wc['DATA'][i] for i in idx], s_, hops, False, mid_, 'data'))
-                                done = True; break
-                        if done: break
+                            if D.word(wc['ADDR'], s_) != addr:
+                                continue
+                            written = sorted(i for i in remaining if D.bit(wc['EN'][i], s_) == '1')
+                            if not written:
+                                continue
+                            remaining.difference_update(written)
+                            key = ('mem', wr, tuple(written), s_)
+                            mid_ = node(key, nid, 'data', kind='mem', cell=wr, bits=written, t=s_,
+                                        addr=addr, k=k, hops=hops)
+                            if expand_event(key, hops, mid_):
+                                if self.rng.get(wr): touch(mid_, self.rng[wr][0], 'mem_write')
+                                if hops > 0:
+                                    stack.append(([wc['EN'][i] for i in written], s_, hops - 1, False, mid_, 'control'))
+                                    stack.append((list(wc['ADDR']), s_, hops - 1, False, mid_, 'control'))
+                                stack.append(([wc['DATA'][i] for i in written], s_, hops, False, mid_, 'data'))
+                        if not remaining:
+                            break
+                    if record and remaining:
+                        # Requested bits with no definite write in the recorded history.
+                        G['nodes'][nid]['unwritten_bits'] = sorted(remaining)
                 elif ty == '$shiftx' and c['parameters'].get('B_SIGNED', 0) in (0, '0', '00000000000000000000000000000000'):
                     # variable bit-select x[i]: only the selected bits are data, the index is a control decision
                     if r: touch(nid, r[0], 'index')
