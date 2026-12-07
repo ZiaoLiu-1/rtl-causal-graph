@@ -136,13 +136,14 @@ def _reconstruct_probe_delta_from_db(db, test_name: str, run_row: dict | None = 
         RETURN e.n AS n, e.obs AS obs, e.kind AS kind, e.signal AS signal, e.edge AS edge,
                e.time_ns AS time_ns, e.rel_edge AS rel_edge, e.value AS value,
                e.pre_value AS pre_value, e.expected_value AS expected_value,
-               e.step AS step, e.bit_mask AS bit_mask, e.ref_value AS ref_value, e.delta AS delta
+               e.step AS step, e.bit_mask AS bit_mask, e.ref_value AS ref_value, e.delta AS delta,
+               e.uncertainty AS uncertainty, e.input_ports AS input_ports
         ORDER BY e.n ASC
     """, {'obs_ns': obs_ns}) if obs_ns else []
     ev_rows = [[
         r['n'], r['obs'], r['kind'], r['signal'], r['edge'], r['time_ns'], r['rel_edge'],
         r['value'], r['pre_value'], r['expected_value'], r['step'],
-        r['bit_mask'], r['ref_value'], r['delta'],
+        r['bit_mask'], r['ref_value'], r['delta'], r['uncertainty'], r['input_ports'],
     ] for r in ev_q]
     ev_ns = [r[0] for r in ev_rows]
     root_q = _q(db, """
@@ -900,9 +901,9 @@ def append_probe_to_workspace(
                         n: r[0], obs: r[1], kind: r[2], signal: r[3], edge: r[4],
                         time_ns: r[5], rel_edge: r[6], value: r[7], pre_value: r[8],
                         expected_value: r[9], step: r[10], bit_mask: r[11],
-                        ref_value: r[12], delta: r[13]
+                        ref_value: r[12], delta: r[13], uncertainty: r[14], input_ports: r[15]
                     })
-                """, {'rows': ev_rows})
+                """, {'rows': [row + [None] * (16 - len(row)) for row in ev_rows]})
             else:
                 _q(db, """
                     UNWIND $rows AS r

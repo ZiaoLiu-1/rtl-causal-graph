@@ -302,6 +302,37 @@ class UncertaintyTests(unittest.TestCase):
 
                 self.deletion_control(s.G, check)
 
+    def test_probe_trace_reports_uncertain_mux(self):
+        from contextlib import closing
+        from unittest.mock import patch
+
+        import workspace_store as ws
+        from tools import CaseGraph, Tools
+
+        cycles = [dict(sel=0, a=5, b=10), dict(sel="1'bx", a=5, b=10), dict(sel=0, a=5, b=10)]
+        reference = PORT_MUX.replace('sel ? a : b', 'a')
+        base, web = self.pipeline(PORT_MUX, reference, dict(sel=1, a=4, b=4), cycles, 'q')
+        event, = [e for e in table_rows(web, 'events') if e['kind'] == 'pin_mismatch' and e['edge'] == 2]
+        delta = {
+            'test': 'probe_mux',
+            'obs': [[0, 'probe_mux:q:2', 'probe_mux', 'run', 'q', event['bit_mask'], 2, 2, 1,
+                     event['time_ns'], event['expected_value'], event['value'], True]],
+            'events': [[0, 0, *[event[key] for key in (
+                'kind', 'signal', 'edge', 'time_ns', 'rel_edge', 'value', 'pre_value', 'expected_value', 'step',
+                'bit_mask', 'ref_value', 'delta', 'uncertainty', 'input_ports')]]],
+            'root': [[0, 0]],
+            'at': [[0, 2]],
+        }
+        self.enterContext(patch.object(ws, 'WORKSPACE_DIR', self.directory()))
+        case = 'xx'
+        appended = ws.append_probe_to_workspace(case, base, delta)
+        obs_n = appended['delta']['obs'][0][0]
+        with closing(CaseGraph(ws.workspace_store_path(case, base), custom=True)) as graph:
+            trace = Tools(graph, case_id=case).t_trace_value(obs_n)
+        self.assertEqual(trace['verdict'], 'uncertain_dependency')
+        self.assertEqual(trace['uncertainty'], ['unknown_select@L2'])
+        self.assertEqual(trace['input_ports'], ['a', 'b', 'sel'])
+
     def test_register_mux_candidates(self):
         for source, reference, sel, width, line, arms in [
             (X_MUX, X_MUX.replace('q <= sel ? ra : rb;', 'q <= ra;'), "1'bx", 1, 8, {'ra', 'rb'}),

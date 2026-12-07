@@ -74,6 +74,28 @@ const EXPECTED = {
   assert.equal(trace().verdict, 'divergent_dependency');
 }
 
+for (const withEvidence of [false, true]) {
+  const db = new RelateDb();
+  db.execute("CREATE (:Line {no: 2}), (:CaseMeta {tests: [], total_tests: 0, total_obs: 0, fail_obs: 0, pass_obs: 0})");
+  const test = 'probe_evidence';
+  const event = [0, 0, 'pin_mismatch', 'q', 2, 10, 0, '0xx', '0x0', '0x1', 0, '0x1', '0x1', 'different'];
+  if (withEvidence) event.push(['unknown_select@L2'], ['a', 'sel']);
+  appendTestcaseToGraph(db, {
+    test,
+    obs: [[0, `${test}:q:2`, test, 'run', 'q', '0x1', 2, 2, 0, 10, '0x1', '0xx', true]],
+    events: [event],
+    root: [[0, 0]],
+    at: [[0, 2]],
+  });
+  const run = makeRunner(db);
+  const lookup = new Map(run('probe chain', Q.chain, { n: 0 }).map(row => [row.n, row]));
+  const trace = replayInputTrace(Q, (name, query, n) => run(name, query, { n }), lookup, 0, null);
+  assert.equal(trace.verdict, withEvidence ? 'uncertain_dependency' : 'structural_pin_driver');
+  assert.deepEqual(trace.uncertainty, withEvidence ? ['unknown_select@L2'] : []);
+  assert.deepEqual(trace.input_ports, withEvidence ? ['a', 'sel'] : []);
+  db.free();
+}
+
 {
   const eventCols = ['n', 'obs', 'kind', 'signal', 'edge', 'time_ns', 'rel_edge', 'value', 'pre_value',
     'expected_value', 'step', 'bit_mask', 'ref_value', 'delta', 'uncertainty', 'input_ports'];

@@ -516,7 +516,7 @@ export function appendTestcaseToGraph(db, delta, log = () => {}, opts = {}) {
                     'time_ns', 'expected', 'actual', 'fail'];
   const evNames = (evRows[0]?.length >= 14)
     ? ['n', 'obs', 'kind', 'signal', 'edge', 'time_ns', 'rel_edge', 'value', 'pre_value',
-       'expected_value', 'step', 'bit_mask', 'ref_value', 'delta']
+       'expected_value', 'step', 'bit_mask', 'ref_value', 'delta', 'uncertainty', 'input_ports'].slice(0, evRows[0].length)
     : ['n', 'obs', 'kind', 'signal', 'edge', 'time_ns', 'rel_edge', 'value', 'pre_value',
        'expected_value', 'step'];
 

@@ -23,6 +23,7 @@ ROOT = PIPELINE_DIR.parent
 if str(PIPELINE_DIR) not in sys.path:
     sys.path.insert(0, str(PIPELINE_DIR))
 
+from event_contraction import contract_events  # noqa: E402
 from rv32_asm import assemble, to_hex_lines  # noqa: E402
 from slicer import Slicer  # noqa: E402
 from tracer import Design  # noqa: E402
@@ -297,110 +298,8 @@ def run_pico_testcase(
                         post = hexv(Dm.word(ob_, n['t']), len(ob_)) if ob_ else None
                 touch_rows.append([obs_n, ln, e1, -nh, role, sig, post])
 
-            # Contract combinational nodes into register/memory causal events (identical to build_graph.py)
-            nodes = G['nodes']
-            adj = {}
-            for u, v, dep in G['edges']:
-                adj.setdefault(u, []).append((v, dep))
-
-            def is_ev(key):
-                return key == 0 or nodes[key]['kind'] in ('assign', 'hold', 'mem')
-
-            def first_line(key, roles):
-                return next((ln for ln, rl in nodes[key]['lines'] if rl in roles), None)
-
-            contracted = {}
-            for ev in [key for key in nodes if is_ev(key)]:
-                dist = {ev: (0, None)}
-                dq = [ev]
-                reached = {}
-                while dq:
-                    u = dq.pop(0)
-                    du, vl = dist[u]
-                    for v, dep in adj.get(u, ()):
-                        w = 1 if dep == 'control' else 0
-                        nvl = vl if (vl is not None or dep != 'control') else first_line(u, ('decision', 'select', 'read', 'index'))
-                        cand = (du + w, nvl)
-                        if is_ev(v):
-                            if v != ev and (v not in reached or cand[0] < reached[v][0]):
-                                reached[v] = cand
-                            continue
-                        if v not in dist or cand[0] < dist[v][0]:
-                            dist[v] = cand
-                            (dq.insert(0, v) if w == 0 else dq.append(v))
-                contracted[ev] = reached
-
-            def canon(key):
-                return key if key == 0 else (nodes[key]['kind'], nodes[key]['cell'], nodes[key]['k'])
-
-            rep_of, merged = {}, {}
-            for u, reached in contracted.items():
-                cu = canon(u)
-                rep_of.setdefault(cu, u)
-                for v, (hop, vl) in reached.items():
-                    cv = canon(v)
-                    rep_of.setdefault(cv, v)
-                    if cu == cv:
-                        continue
-                    cur = merged.setdefault(cu, {})
-                    if cv not in cur or hop < cur[cv][0]:
-                        cur[cv] = (hop, vl)
-
-            def write_line(key):
-                l_ = first_line(key, ('assign', 'mem_write'))
-                if l_:
-                    return l_
-                seen, dq = {key}, [key]
-                while dq:
-                    u = dq.pop(0)
-                    for v, dep in adj.get(u, ()):
-                        if dep != 'data' or v in seen or is_ev(v):
-                            continue
-                        seen.add(v)
-                        l2 = first_line(v, ('assign', 'expr', 'mem_write'))
-                        if l2:
-                            return l2
-                        dq.append(v)
-                return None
-
-            ev_lines = {}
-            for key in nodes:
-                if is_ev(key) and key != 0:
-                    l_ = write_line(key)
-                    if l_:
-                        ev_lines.setdefault(canon(key), l_)
-
-            contracted = merged
-            nodes = dict(nodes)
-            nodes.update({cu: nodes[rv] for cu, rv in rep_of.items() if cu != 0})
-
-            step, parent = {0: 0}, {}
-            frontier = [0]
-            while frontier:
-                nxt_f = []
-                for u in frontier:
-                    for v, (hop, vl) in sorted(contracted.get(u, {}).items(),
-                                               key=lambda kv: (kv[1][0], -nodes[kv[0]].get('k', 0))):
-                        if v not in step:
-                            step[v] = step[u] + 1
-                            parent[v] = (u, hop, vl)
-                            nxt_f.append(v)
-                frontier = nxt_f
-
-            fold = None
-            kids0 = [v for v, (pu, _, _) in parent.items() if pu == 0]
-            if len(kids0) == 1:
-                c0 = kids0[0]
-                n0 = nodes[c0]
-                if n0['kind'] == 'assign' and n0.get('reg') == out and n0['k'] + 1 == k and parent[c0][1] == 0:
-                    fold = c0
-                    for v, (pu, hop, vl) in list(parent.items()):
-                        if pu == fold:
-                            parent[v] = (0, hop, vl)
-                    del parent[fold], step[fold]
-                    for v in step:
-                        if v != 0:
-                            step[v] -= 1
+            contraction = contract_events(G, Dm.cells, out, k)
+            step = contraction.steps
 
             ev_num_of = {}
             for key in step:
@@ -411,13 +310,15 @@ def run_pico_testcase(
                            if re.match(r'\s*assign\s+' + re.escape(out) + r'\b', line)), None)
 
             for key in step:
-                n = nodes[key]
+                n = contraction.nodes[key]
                 en = ev_num_of[key]
+                evidence = contraction.evidence[key]
+                evidence_fields = [evidence['uncertainty'], evidence['input_ports']]
                 if key == 0:
                     pre_pin = hexv(Dm.word(mb, E[k - 1] - 1), len(mb)) if k >= 1 else None
-                    ev_rows.append([en, obs_n, 'pin_mismatch', out, k, tns(k), r, act_h, pre_pin, exp_h, 0, diff_h, exp_h, 'different'])
+                    ev_rows.append([en, obs_n, 'pin_mismatch', out, k, tns(k), r, act_h, pre_pin, exp_h, 0, diff_h, exp_h, 'different', *evidence_fields])
                     root_rows.append([obs_n, en])
-                    root_line = at_out or (ev_lines.get(fold) if fold is not None else None)
+                    root_line = at_out or (contraction.lines.get(contraction.folded_write))
                     if root_line:
                         at_rows.append([en, root_line])
                     continue
@@ -442,10 +343,10 @@ def run_pico_testcase(
                         ref_val = hexv(Dg.word(g_regbits, gtp), len(g_regbits))
                 delta_kind = 'no_ref' if ref_val is None else ('unknown' if (val is None or any(ch in str(val).lower().removeprefix('0x') for ch in 'xz') or any(ch in str(ref_val).lower().removeprefix('0x') for ch in 'xz')) else ('same' if str(val).lower() == str(ref_val).lower() else 'different'))
                 kind_str = {'assign': 'assign', 'hold': 'hold', 'mem': 'mem_write'}[n['kind']]
-                ev_rows.append([en, obs_n, kind_str, sig, e1, tns(e1), rel(e1)[0], val, pre, None, step[key], None, ref_val, delta_kind])
-                pu, hop, vl = parent[key]
+                ev_rows.append([en, obs_n, kind_str, sig, e1, tns(e1), rel(e1)[0], val, pre, None, step[key], None, ref_val, delta_kind, *evidence_fields])
+                pu, hop, vl = contraction.parents[key]
                 caused_rows.append([ev_num_of[pu], en, hop, 'data' if hop == 0 else 'control', vl, True, f'{oid}:{ev_num_of[pu]}->{en}:{hop}:{vl or 0}'])
-                ln = ev_lines.get(key)
+                ln = contraction.lines.get(key)
                 if ln:
                     at_rows.append([en, ln])
 
