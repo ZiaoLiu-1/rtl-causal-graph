@@ -665,6 +665,21 @@ export function DebuggerView({
                 <strong>DV Working Hypothesis (editable / unverified):</strong> {activeHandoffBrief.hypothesis}
               </p>
             )}
+            {store.importedWorkflowByScope?.[store.currentScopeKey]?.verdicts.map((verdict, index) => (
+              <div key={`${verdict.id}:${index}`} className="desk-notice" style={{ display: 'grid' }}>
+                <strong>Sender-declared verdict {verdict.id}</strong>
+                {verdict.claim_receipt && (
+                  <span>Sender claim receipt {verdict.claim_receipt.status} / {verdict.claim_receipt.reason}
+                    {' · '}{verdict.claim_receipt.input_source}{verdict.claim_receipt.model && ` · ${verdict.claim_receipt.model}`}
+                  </span>
+                )}
+                {verdict.local_recheck && (
+                  <span>Receiver local re-check {verdict.local_recheck.status} / {verdict.local_recheck.reason}
+                    {' · '}{verdict.local_recheck.query_id}
+                  </span>
+                )}
+              </div>
+            ))}
             <details style={{ marginTop: 6, fontSize: 12 }}>
               <summary style={{ cursor: 'pointer', color: 'var(--ink-3)', fontWeight: 500 }}>
                 Expand harness, oracle &amp; checks performed

@@ -3,6 +3,7 @@ import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { useRelateStore } from './engine/useRelateStore.js';
 import { classifyEventDelta, fmt, isValidFullSha256, normalizeAsm, resolveAsset, sha256Hex, sha256HexSync } from './engine/runtime.js';
 import { b64urlDecode, computeNamedQueryDigest, evidenceScopeKey, HANDOFF_SCHEMA_VERSION } from './engine/handoff.js';
+import { restoreWorkflowProvenance } from './engine/portableVerdict.js';
 import { Header } from './components/Header.jsx';
 import { RolePicker } from './components/RolePicker.jsx';
 import { DvDesk, DV_STEPS } from './components/DvDesk.jsx';
@@ -1233,6 +1234,13 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
     const activeCaseNow = store.snapRef.current.cases[store.snapRef.current.ci];
     const probeRecNow = selectedObs ? store.snapRef.current.generatedTests?.get(selectedObs.test) : null;
     const scopeKey = evidenceScopeKey(activeCaseNow, expectedSha, selectedObs, probeRecNow);
+    const archiveOnly = !store.snapRef.current.sessionTainted && !store.snapRef.current.generatedTests?.size;
+    const restoredWorkflow = restoreWorkflowProvenance(
+      packet.workflow_provenance, activeCaseNow, archiveOnly ? expectedSha : null,
+      (query, params) => store.runQuery('Receiver local citation check', query, params),
+      store.agent?.workflowRole !== 'DV',
+    );
+    store.setImportedWorkflowByScope(previous => ({ ...previous, [scopeKey]: restoredWorkflow }));
     store.setRuledBranches(restoredJudgments);
     store.setHandoffNotesForScope(scopeKey, {
       disposition: notes.disposition || 'needs_rtl_review',
@@ -1561,6 +1569,7 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
           actingRole={desk === 'rtl' ? 'RTL' : desk === 'dv' ? 'DV' : actingRole}
           actingActor={(desk === 'rtl' || (desk === 'classic' && actingRole === 'RTL')) ? rtlActor : dvActor}
           selectedBugId={selectedBugId}
+          restrictToDv={desk === 'dv' || store.agent?.workflowRole === 'DV'}
         />
 
         <SpotlightTour

@@ -3,6 +3,8 @@
 
 import { bare, classifyEventDelta, fmt, formatSamplePhase, hexv, isValidFullSha256, sha256HexSync, strip } from './runtime.js';
 
+import { trimWorkflowProvenance } from './portableVerdict.js';
+
 export const HANDOFF_SCHEMA_VERSION = 'rtl-causal-handoff/v1';
 export const HANDOFF_QUERY_CONTRACT_VERSION = 2;
 
@@ -279,8 +281,10 @@ export function buildInvestigationPacket({
     || (obs && obs.n === store.sel ? store.waveWindow : null)
     || (obs ? { start: Math.max(1, obs.edge - 2), end: obs.edge + 1 } : null);
 
+  const resolvedRole = String(actingRole || notes.role || 'DV').trim().toUpperCase();
+  const includeInternal = includeInternalPath && resolvedRole === 'RTL' && store.agent?.workflowRole !== 'DV';
   const hasInternalPath = Boolean(
-    includeInternalPath
+    includeInternal
     && obs
     && obs.n === store.sel
     && store.pathSource !== 'omitted_by_handoff'
@@ -312,7 +316,7 @@ export function buildInvestigationPacket({
       })
     : [];
 
-  const trace = includeInternalPath && obs && store.pathSource !== 'omitted_by_handoff'
+  const trace = includeInternal && obs && store.pathSource !== 'omitted_by_handoff'
     ? store.peekInputTrace?.(obs.n)
     : null;
   const endpoint = trace?.originEv;
@@ -358,7 +362,7 @@ export function buildInvestigationPacket({
       result_sha256: suiteMatchesPacket ? computeNamedQueryDigest('testcaseSummary', store.testSummary) : null,
     });
   }
-  if (obs && mods?.Q?.chain) {
+  if (includeInternal && obs && mods?.Q?.chain) {
     const chainRowsForObs = obs.n === store.sel
       ? store.chain
       : (store.peekObsChain ? store.peekObsChain(obs.n) : null);
@@ -371,7 +375,7 @@ export function buildInvestigationPacket({
       result_sha256: Array.isArray(chainRowsForObs) ? computeNamedQueryDigest('chain', chainRowsForObs) : null,
     });
   }
-  if (mods?.Q?.sharedWriteBreakdown) {
+  if (includeInternal && mods?.Q?.sharedWriteBreakdown) {
     defaultNamedQueries.push({
       name: 'Shared RTL write sites across failing checks',
       query_key: 'sharedWriteBreakdown',
@@ -382,9 +386,9 @@ export function buildInvestigationPacket({
     });
   }
 
-  const allNamedQueries = [...defaultNamedQueries, ...(namedQueries || [])];
+  const allNamedQueries = [...defaultNamedQueries, ...(includeInternal ? namedQueries || [] : [])];
 
-  const scopedJudgments = (store.ruledBranches || []).map(j => ({
+  const scopedJudgments = (includeInternal ? store.ruledBranches || [] : []).map(j => ({
     obs_id: j.obsId,
     event_n: j.eventN,
     effect_event_n: j.effectEventN ?? null,
@@ -425,9 +429,8 @@ export function buildInvestigationPacket({
 
   const rawBaseText = store.baseExportTextRef?.current || store.baseExportText || null;
   const isCustomOrigin = Boolean(activeCase.custom || store.agent?.customStore);
-  const embeddedActive = Boolean(embedBaseExport && rawBaseText);
+  const embeddedActive = Boolean(includeInternal && embedBaseExport && rawBaseText);
 
-  const resolvedRole = String(actingRole || notes.role || 'DV').trim().toUpperCase();
   const resolvedActor = String(actingActor || notes.actor || '').trim() || null;
 
   const packet = {
@@ -512,9 +515,9 @@ export function buildInvestigationPacket({
       asm: probeRecord.asm,
       qualifiers: probeRecord.qualifiers,
       summary: probeRecord.summary,
-      delta: probeRecord.delta,
+      ...(includeInternal ? { delta: probeRecord.delta } : {}),
     } : null,
-    workflow_provenance: workflowProvenance || null,
+    workflow_provenance: trimWorkflowProvenance(workflowProvenance, includeInternal),
     investigator_notes: {
       role: resolvedRole,
       actor: resolvedActor,
@@ -683,7 +686,23 @@ export function formatHandoffMarkdown(packet, shareUrl = null) {
   }
   if (packet.workflow_provenance?.verdicts?.length) {
     for (const v of packet.workflow_provenance.verdicts) {
-      lines.push(`- **Recorded Verdict (\`${v.id}\`)**: \`${v.kind}\` by \`${v.actor}\` (\`${v.role}\`) — ${v.summary}`);
+      const sender = packet.workflow_provenance.provenance_origin === 'sender_declared';
+      const provenance = sender ? 'Sender-declared verdict' : 'Recorded verdict';
+      lines.push(`- **${provenance} (\`${v.id}\`)**: \`${v.kind}\` by \`${v.actor}\` (\`${v.role}\`)${v.summary ? ` — ${v.summary}` : ''}`);
+      if (v.claim_receipt) {
+        const receipt = v.claim_receipt;
+        const bind = receipt.bindings || {};
+        const citation = sender ? 'Sender-declared claim receipt' : 'Local workspace claim receipt';
+        lines.push(`  - **${citation}**: \`${receipt.status}\` / \`${receipt.reason}\` · query_id \`${receipt.query_id}\` · input_source \`${receipt.input_source}\`${receipt.model ? ` · model \`${receipt.model}\`` : ''}`);
+        lines.push(`  - **Bindings**: Bug \`${bind.bug_id}\` · Verdict \`${bind.verdict_id}\` · Run \`${bind.run_id}\` · Revision \`${bind.revision_id}\` (SHA \`${bind.revision_sha}\`) · Obs \`${bind.obs_id}\``);
+        lines.push(`  - **Original claim**: \`${JSON.stringify(receipt.claim)}\``);
+        lines.push(`  - **Receipt evidence_rows**: \`${JSON.stringify(receipt.evidence_rows)}\``);
+      }
+      if (v.local_recheck) {
+        const check = v.local_recheck;
+        lines.push(`  - **Receiver local re-check**: \`${check.status}\` / \`${check.reason}\` · query_id \`${check.query_id}\` · checked_by \`${check.checked_by}\``);
+        lines.push(`  - **Receiver evidence_rows**: \`${JSON.stringify(check.evidence_rows)}\``);
+      }
     }
   }
   lines.push(`- **Disposition**: \`${n.disposition || 'needs_rtl_review'}\``);

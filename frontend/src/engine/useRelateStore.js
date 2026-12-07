@@ -215,6 +215,7 @@ export function useRelateStore() {
   // Scoped investigator judgments & evidence-scoped DV->RTL handoff notes (strictly separated from immutable facts; empty until recorded!)
   const [ruledBranches, setRuledBranches] = useState([]);
   const [dvHandoffByScope, setDvHandoffByScope] = useState(() => ({}));
+  const [importedWorkflowByScope, setImportedWorkflowByScope] = useState({});
   const [activeHandoffBrief, setActiveHandoffBrief] = useState(null);
   const [handoffError, setHandoffError] = useState(null);
   const [sessionTainted, setSessionTainted] = useState(false);
@@ -1697,6 +1698,7 @@ export function useRelateStore() {
               runner: !!info.runner,
               draft: !!info.draft,
               local: true,
+              workflowRole: info.workflow_role,
               sources: info.local_sources || {},
               supportedCases: info.supported_runner_cases || [],
               customStore: info.custom_store || null,
@@ -2615,6 +2617,9 @@ export function useRelateStore() {
     setDvHandoff,
     getHandoffNotes,
     setHandoffNotesForScope,
+    currentScopeKey,
+    importedWorkflowByScope,
+    setImportedWorkflowByScope,
     activeHandoffBrief,
     setActiveHandoffBrief,
     handoffError,

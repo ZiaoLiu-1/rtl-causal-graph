@@ -797,6 +797,7 @@ class Handler(SimpleHTTPRequestHandler):
             dv_session = self.workflow_role == 'DV'
             sources, supported = ({}, []) if dv_session else local_case_resources()
             return self.send_json(200, {
+                'workflow_role': self.workflow_role,
                 'agent': not dv_session and (bool(os.environ.get('OPENAI_API_KEY')) or self.scripted),
                 'draft': not dv_session and bool(os.environ.get('OPENAI_API_KEY')),
                 'model': 'scripted test sequence' if self.scripted else MODEL,

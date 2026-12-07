@@ -6,6 +6,8 @@ import {
   formatHandoffMarkdown, HANDOFF_SCHEMA_VERSION,
 } from '../engine/handoff.js';
 
+import { workspaceWorkflowProvenance } from '../engine/portableVerdict.js';
+
 export function HandoffModal({
   open,
   mode = 'export', // 'export' | 'import'
@@ -19,6 +21,7 @@ export function HandoffModal({
   actingRole = 'DV',
   actingActor = '',
   selectedBugId = '',
+  restrictToDv = false,
 }) {
   const [tab, setTab] = useState(mode);
   const [includePath, setIncludePath] = useState(includeInternalPathDefault);
@@ -52,40 +55,11 @@ export function HandoffModal({
     return ws.bugs.filter(b => Array.isArray(b.obs_ids) && b.obs_ids.includes(obs.id));
   }, [store.workflowState, obs?.id]);
 
+  const importedWorkflow = store.importedWorkflowByScope?.[scopeKey] || null;
   const workflowProvenance = useMemo(() => {
-    const ws = store.workflowState;
-    if (!matchingBugs.length || !exportBugId) return null;
-    const matchedBug = matchingBugs.find(b => b.id === exportBugId) || null;
-    if (!matchedBug) return null;
-    const verdicts = (ws.verdicts || [])
-      .filter(v => v.bug_id === matchedBug.id)
-      .map(v => ({
-        id: v.id,
-        kind: v.kind,
-        actor: v.actor,
-        role: v.role,
-        summary: v.summary,
-        created_at: v.created_at,
-      }));
-    const fixes = (ws.fixes || [])
-      .filter(fx => fx.bug_id === matchedBug.id)
-      .map(fx => ({
-        id: fx.id,
-        actor: fx.actor,
-        role: fx.role,
-        rtl_sha: fx.rtl_sha,
-        description: fx.description,
-        created_at: fx.created_at,
-      }));
-    return {
-      bug_id: matchedBug.id,
-      status: matchedBug.status,
-      title: matchedBug.title,
-      filed_by: { actor: matchedBug.actor, role: matchedBug.role },
-      verdicts,
-      fixes,
-    };
-  }, [store.workflowState, matchingBugs, exportBugId]);
+    const matchedBug = matchingBugs.find(b => b.id === exportBugId);
+    return matchedBug ? workspaceWorkflowProvenance(store.workflowState, matchedBug) : importedWorkflow;
+  }, [store.workflowState, matchingBugs, exportBugId, importedWorkflow]);
 
   // Reset modal transient state ONLY when the modal opens or initial mode changes (NEVER on background workflowState polls!).
   const openSnapshotRef = useRef({ actingRole, actingActor, selectedBugId, matchingBugs, workflowState: store.workflowState });
@@ -103,7 +77,7 @@ export function HandoffModal({
 
     const snap = openSnapshotRef.current;
     setTab(mode);
-    setIncludePath(Boolean(includeInternalPathDefault && store.snapRef.current.pathSource !== 'omitted_by_handoff'));
+    setIncludePath(Boolean(includeInternalPathDefault && (importedWorkflow || store.snapRef.current.pathSource !== 'omitted_by_handoff')));
     setEmbedBase(Boolean(store.activeCase?.custom));
     setImportStatus({ kind: '', text: '' });
     setQueryChecks([]);
@@ -129,7 +103,7 @@ export function HandoffModal({
     const inferredActor = inferredRole === 'RTL'
       ? (cleanActingActor || latestVerdict?.actor || 'rtl_designer')
       : (cleanActingActor || initialBug?.actor || 'dv_engineer');
-    setExportRole(inferredRole);
+    setExportRole(restrictToDv ? 'DV' : inferredRole);
     setExportActor(inferredActor);
   }, [open, mode, includeInternalPathDefault]);
 
@@ -253,14 +227,14 @@ export function HandoffModal({
         provenanceStatus: provInfo,
         investigatorNotes: notes,
         embedBaseExport: embedBase,
-        actingRole: exportRole,
+        actingRole: restrictToDv ? 'DV' : exportRole,
         actingActor: exportActor,
         workflowProvenance,
       });
     } catch {
       return null;
     }
-  }, [open, tab, store, obs, includePath, displayMode, showEdgeContext, stimulusInfo, stimulusLoadedKey, wantStimulusKey, effectiveStimulusStatus, provInfo, notes, embedBase, exportRole, exportActor, workflowProvenance]);
+  }, [open, tab, store, obs, includePath, displayMode, showEdgeContext, stimulusInfo, stimulusLoadedKey, wantStimulusKey, effectiveStimulusStatus, provInfo, notes, embedBase, exportRole, exportActor, workflowProvenance, restrictToDv]);
 
   const shareUrl = useMemo(() => (packet ? buildHandoffUrl(packet) : ''), [packet]);
   const markdown = useMemo(() => (packet ? formatHandoffMarkdown(packet, shareUrl) : ''), [packet, shareUrl]);
@@ -472,11 +446,11 @@ export function HandoffModal({
 
               <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', marginTop: 8, fontSize: 12 }}>
                 <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
-                  <input type="checkbox" checked={includePath} onChange={e => setIncludePath(e.target.checked)} />
+                  <input type="checkbox" checked={includePath && exportRole === 'RTL' && !restrictToDv} disabled={exportRole !== 'RTL' || restrictToDv} onChange={e => setIncludePath(e.target.checked)} />
                   Include internal causal evidence ({includePath ? packet.immutable_evidence.active_path.length : 0} selected path events plus trace endpoint inputs)
                 </label>
                 <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
-                  <input type="checkbox" checked={embedBase} onChange={e => setEmbedBase(e.target.checked)} />
+                  <input type="checkbox" checked={embedBase && includePath && exportRole === 'RTL' && !restrictToDv} disabled={!includePath || exportRole !== 'RTL' || restrictToDv} onChange={e => setEmbedBase(e.target.checked)} />
                   Embed neutral base export (for offline custom-store portability)
                 </label>
               </div>
@@ -492,7 +466,7 @@ export function HandoffModal({
               <div className="handoff-form-grid">
                 <label>
                   Acting role
-                  <select value={exportRole} onChange={e => setExportRole(e.target.value)}>
+                  <select value={restrictToDv ? 'DV' : exportRole} disabled={restrictToDv} onChange={e => setExportRole(e.target.value)}>
                     <option value="DV">DV Engineer (DV)</option>
                     <option value="RTL">RTL Designer (RTL)</option>
                   </select>
@@ -508,6 +482,9 @@ export function HandoffModal({
                 </label>
               </div>
 
+              {workflowProvenance?.provenance_origin === 'sender_declared' && (
+                <p>Imported workflow provenance. The report labels sender declarations and receiver checks separately.</p>
+              )}
               {matchingBugs.length > 1 && (
                 <label style={{ display: 'grid', gap: 4, fontSize: 12, fontWeight: 500 }}>
                   Linked workflow bug provenance ({matchingBugs.length} bugs cite this observation)

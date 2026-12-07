@@ -12,6 +12,8 @@ import {
 
 import { classifyTraceEndpoint, replayInputTrace } from '../frontend/src/engine/traceEvidence.js';
 import { buildInvestigationPacket, formatHandoffMarkdown } from '../frontend/src/engine/handoff.js';
+import { restoreWorkflowProvenance, workspaceWorkflowProvenance } from '../frontend/src/engine/portableVerdict.js';
+import { createHash } from 'node:crypto';
 import { coneModel } from '../web/js/cone.js';
 import { computeLayout, eventModel, layout, suiteModel, neighborhood } from '../web/js/explorer.js';
 
@@ -134,6 +136,74 @@ for (const c of cases) {
 
   const failures = run('failures', Q.failures);
   const source = new Map(run('source', Q.source).map(line => [line.no, line.text]));
+  if (c.id === 'picorv32-m06') {
+    const observation = failures.find(row => row.id === 'p03_branches:mem_addr:122');
+    const original = {
+      kind: 'event_value', case_id: c.id, revision_sha: c.dut_rtl_sha256,
+      run_id: `run-archived-${c.id}`, obs_id: observation.id, event_n: 1,
+      field: 'value', value: '0x00000004',
+    };
+    const receipt = {
+      claim: original, input_source: 'scripted_model', model: 'scripted test sequence',
+      status: 'supported', reason: 'VALUE_MATCH', query_id: 'claim.event_value.v1',
+      evidence_rows: [{ obs_id: observation.id, event_n: 1, signal: 'reg_out', line: 1806, value: '0x00000004' }],
+    };
+    const bug = { id: 'BUG-1', revision_id: `rev-${c.id}-${c.dut_rtl_sha256.slice(0, 12)}`, status: 'confirmed' };
+    const verdict = { id: 'VER-1', bug_id: bug.id, kind: 'confirmed_rtl_bug', actor: 'rtl', role: 'RTL',
+      created_at: '2026-12-07T00:00:00Z', claim_receipt: JSON.stringify(receipt) };
+    const workflow = workspaceWorkflowProvenance({ verdicts: [verdict] }, bug);
+    const sha = createHash('sha256').update(zlib.gunzipSync(fs.readFileSync(gzPath))).digest('hex');
+    const store = { activeCase: c, generatedTests: new Map(), sel: observation.n, path: [],
+      exportSha256: sha, textMap: source, testSummary: [] };
+    const options = { store, observation, actingRole: 'RTL' };
+    const sender = buildInvestigationPacket({ ...options, workflowProvenance: workflow });
+    const read = (query, params) => run('Receiver claim query', query, params);
+    const receive = packet => restoreWorkflowProvenance(packet.workflow_provenance, c, sha, read);
+    const restored = receive(JSON.parse(JSON.stringify(sender)));
+    const reexport = buildInvestigationPacket({ ...options, workflowProvenance: restored });
+    const received = reexport.workflow_provenance.verdicts[0];
+    assert.equal(reexport.workflow_provenance.provenance_origin, 'sender_declared');
+    assert.deepEqual(received.claim_receipt, {
+      ...receipt, bindings: { bug_id: 'BUG-1', verdict_id: 'VER-1',
+        run_id: original.run_id, revision_id: bug.revision_id, revision_sha: original.revision_sha,
+        obs_id: original.obs_id },
+    });
+    assert.equal(received.local_recheck.status, 'supported');
+    assert.equal(received.local_recheck.reason, 'VALUE_MATCH');
+    assert.equal(received.local_recheck.query_id, 'claim.event_value.v1');
+    assert.equal(received.local_recheck.checked_by, 'receiver_wasm');
+    assert.equal(received.local_recheck.evidence_rows[0].line, 1806);
+    const md = formatHandoffMarkdown(reexport);
+    for (const needle of ['Sender-declared claim receipt', 'Receiver local re-check', 'claim.event_value.v1',
+      'scripted_model', 'Revision', 'Original claim', 'Receiver evidence_rows', '1806']) {
+      assert.ok(md.includes(needle), needle);
+    }
+
+    const tampered = structuredClone(reexport);
+    tampered.workflow_provenance.verdicts[0].claim_receipt.claim.value = '0x00000014';
+    const rejected = receive(tampered).verdicts[0];
+    assert.equal(rejected.claim_receipt.status, 'supported');
+    assert.equal(rejected.claim_receipt.claim.value, '0x00000014');
+    assert.equal(rejected.local_recheck.status, 'contradicted');
+    assert.equal(rejected.local_recheck.reason, 'VALUE_MISMATCH');
+
+    const legacy = structuredClone(sender);
+    const { claim_receipt: _omitted, ...sixFields } = verdict;
+    legacy.workflow_provenance.verdicts = [sixFields];
+    delete legacy.immutable_evidence.trace_endpoint;
+    assert.deepEqual(buildInvestigationPacket({ ...options, workflowProvenance: receive(legacy) })
+      .workflow_provenance.verdicts, [sixFields]);
+
+    for (const trimmed of [{ actingRole: 'DV' }, { includeInternalPath: false }]) {
+      const packet = buildInvestigationPacket({ ...options, ...trimmed, workflowProvenance: restored });
+      const json = JSON.stringify(packet);
+      assert.ok(!/claim_receipt|evidence_rows|local_recheck|reg_out/.test(json));
+      assert.deepEqual(packet.immutable_evidence.active_path, []);
+      assert.equal(packet.immutable_evidence.trace_endpoint, null);
+      assert.ok(!/claim.event_value.v1|reg_out/.test(formatHandoffMarkdown(packet)));
+    }
+    console.log('PASS portable verdict: fresh WASM re-check, tamper rejection, legacy round-trip, DV/output-only trimming');
+  }
   const diagnosticCounts = {};
   const traces = new Map();
   for (const obs of failures) {
