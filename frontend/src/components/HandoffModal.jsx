@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, Download, FileJson, FileText, Link2, Play, ShieldAlert, Upload, X } from 'lucide-react';
 import { copyToClipboard, fmt, formatSamplePhase, hexv, resolveAsset } from '../engine/runtime.js';
 import {
@@ -87,37 +87,61 @@ export function HandoffModal({
     };
   }, [store.workflowState, matchingBugs, exportBugId]);
 
-  // Reset modal transient state ONLY when the modal opens or switches initial mode (NEVER wipe import errors when clearSelection clears obs/pathSource!)
-  useEffect(() => {
-    if (!open) return;
+  // Reset modal transient state ONLY when the modal opens or initial mode changes (NEVER on background workflowState polls!).
+  const openSnapshotRef = useRef({ actingRole, actingActor, selectedBugId, matchingBugs, workflowState: store.workflowState });
+  openSnapshotRef.current = { actingRole, actingActor, selectedBugId, matchingBugs, workflowState: store.workflowState };
+  const wasOpenRef = useRef(false);
+
+  useLayoutEffect(() => {
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    const justOpened = !wasOpenRef.current;
+    wasOpenRef.current = true;
+    if (!justOpened) return;
+
+    const snap = openSnapshotRef.current;
     setTab(mode);
     setIncludePath(Boolean(includeInternalPathDefault && store.snapRef.current.pathSource !== 'omitted_by_handoff'));
     setEmbedBase(Boolean(store.activeCase?.custom));
     setImportStatus({ kind: '', text: '' });
     setQueryChecks([]);
+
     // E2.3: Bind strictly to selectedBugId when it evidences this obs; single match binds automatically;
     // multiple bugs with no selectedBugId default to observation-only (none) so wrong bug provenance is never attached.
     let initialBugId = '';
-    if (selectedBugId && matchingBugs.some(b => b.id === selectedBugId)) {
-      initialBugId = selectedBugId;
-    } else if (matchingBugs.length === 1) {
-      initialBugId = matchingBugs[0].id;
+    if (snap.selectedBugId && snap.matchingBugs.some(b => b.id === snap.selectedBugId)) {
+      initialBugId = snap.selectedBugId;
+    } else if (snap.matchingBugs.length === 1) {
+      initialBugId = snap.matchingBugs[0].id;
     }
     setExportBugId(initialBugId);
-    const initialBug = initialBugId ? matchingBugs.find(b => b.id === initialBugId) : null;
-    const ws = store.workflowState;
+    const initialBug = initialBugId ? snap.matchingBugs.find(b => b.id === initialBugId) : null;
     const initialVerdicts = initialBug
-      ? (ws?.verdicts || []).filter(v => v.bug_id === initialBug.id)
+      ? (snap.workflowState?.verdicts || []).filter(v => v.bug_id === initialBug.id)
       : [];
     const latestVerdict = initialVerdicts.length ? initialVerdicts[initialVerdicts.length - 1] : null;
-    const inferredRole = actingRole === 'RTL' ? 'RTL' : (actingRole === 'DV' ? 'DV' : (latestVerdict?.role === 'RTL' ? 'RTL' : 'DV'));
-    const cleanActingActor = String(actingActor || '').trim();
+    const inferredRole = snap.actingRole === 'RTL'
+      ? 'RTL'
+      : (snap.actingRole === 'DV' ? 'DV' : (latestVerdict?.role === 'RTL' ? 'RTL' : 'DV'));
+    const cleanActingActor = String(snap.actingActor || '').trim();
     const inferredActor = inferredRole === 'RTL'
       ? (cleanActingActor || latestVerdict?.actor || 'rtl_designer')
       : (cleanActingActor || initialBug?.actor || 'dv_engineer');
     setExportRole(inferredRole);
     setExportActor(inferredActor);
-  }, [open, mode, includeInternalPathDefault, actingRole, actingActor, selectedBugId, matchingBugs, store.workflowState]);
+  }, [open, mode, includeInternalPathDefault]);
+
+  // While open, background polls MUST preserve tab, actor, role, and any still-valid exportBugId;
+  // only clear exportBugId if that bug no longer cites the active observation.
+  useEffect(() => {
+    if (!open) return;
+    setExportBugId(prev => {
+      if (!prev) return prev;
+      return matchingBugs.some(b => b.id === prev) ? prev : '';
+    });
+  }, [open, matchingBugs]);
 
   const wantStimulusKey = (
     open

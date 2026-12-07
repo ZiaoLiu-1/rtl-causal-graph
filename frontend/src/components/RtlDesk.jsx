@@ -59,6 +59,7 @@ export function RtlDesk({
   } = store;
 
   const [coneExpanded, setConeExpanded] = useState(() => new Set());
+  const [conePage, setConePage] = useState(-1);
   const [refreshBusy, setRefreshBusy] = useState(false);
   const [seedBusy, setSeedBusy] = useState(false);
   const [seedError, setSeedError] = useState('');
@@ -134,6 +135,11 @@ export function RtlDesk({
       );
     }
   }, [step, originTarget?.n]);
+
+  // Reset cone pagination when switching observation or case
+  useEffect(() => {
+    setConePage(-1);
+  }, [sel, store.ci]);
 
   // Render unmodified diagram.js / cone.js into dedicated isolated DOM refs (zero new visualizations!)
   useEffect(() => {
@@ -226,9 +232,11 @@ export function RtlDesk({
         }),
         canSelect: n => byN.has(n),
         rovingFocus: true,
+        pageIndex: conePage,
+        onPageChange: setConePage,
       });
     }
-  }, [step, timingMode, path, f, wave, focus, coneExpanded, store.ci]);
+  }, [step, timingMode, path, f, wave, focus, coneExpanded, conePage, store.ci]);
 
   // Auto-scroll synced Verilog source pane to focused line
   useEffect(() => {

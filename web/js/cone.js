@@ -7,7 +7,7 @@ function svg(tag, attrs, text) {
   return el;
 }
 
-export function coneModel(rows, pathIds, expanded, { maxInitialNodes = 15, singleDisclosure = false } = {}) {
+export function coneModel(rows, pathIds, expanded, { maxInitialNodes = 15, singleDisclosure = false, pageIndex = -1 } = {}) {
   const events = new Map(), links = new Map();
   for (const r of rows.slice(0, 128)) {
     if (!events.has(r.event)) events.set(r.event, r);
@@ -35,23 +35,39 @@ export function coneModel(rows, pathIds, expanded, { maxInitialNodes = 15, singl
     if (visible.size + missing.length <= effectiveCap) missing.forEach(id => visible.add(id));
   }
   const disclosures = [];
+  let pages = [];
   if (singleDisclosure) {
+    // Build deterministic 2-driver-per-page slices grouped by effect so every rendered page has <= 3 nodes
+    // (1 effect + 1..2 causes), keeping total visible hit targets <= 12 and 0 off-screen boxes even when expanded!
+    const byEffect = new Map();
     const allHidden = new Set();
     let sampleRow = null;
-    for (const group of groups) {
-      if (!visible.has(group.row.effect)) continue;
-      for (const id of group.ids) {
-        if (!visible.has(id)) {
-          allHidden.add(id);
-          if (!sampleRow) sampleRow = group.row;
-        }
+    for (const r of links.values()) {
+      if (!events.has(r.effect) || !events.has(r.event)) continue;
+      if (!visible.has(r.event)) {
+        allHidden.add(r.event);
+        if (!sampleRow) sampleRow = r;
       }
+      if (!byEffect.has(r.effect)) byEffect.set(r.effect, new Set());
+      byEffect.get(r.effect).add(r.event);
     }
     if (allHidden.size > 0 && sampleRow) {
+      const effectIds = [...byEffect.keys()].sort((a, b) => (events.get(a)?.depth ?? 0) - (events.get(b)?.depth ?? 0) || a - b);
+      for (const eff of effectIds) {
+        const drivers = [...byEffect.get(eff)].sort((a, b) => a - b);
+        for (let i = 0; i < drivers.length; i += 2) {
+          pages.push({ effect: eff, drivers: drivers.slice(i, i + 2) });
+        }
+      }
       const hidden = [...allHidden];
       const key = '__all__';
-      disclosures.push({ key, row: sampleRow, ids: allHidden, hidden });
-      if (expanded.has(key)) hidden.forEach(id => visible.add(id));
+      disclosures.push({ key, row: sampleRow, ids: allHidden, hidden, pageCount: pages.length, pageIndex });
+      if (pageIndex >= 0 && pages.length > 0) {
+        const activePage = pages[pageIndex % pages.length];
+        visible.clear();
+        visible.add(activePage.effect);
+        for (const d of activePage.drivers) visible.add(d);
+      }
     }
   } else {
     for (const group of groups) {
@@ -62,7 +78,7 @@ export function coneModel(rows, pathIds, expanded, { maxInitialNodes = 15, singl
       if (expanded.has(group.key)) hidden.forEach(id => visible.add(id));
     }
   }
-  return { events, visible, disclosures, links: [...links.values()].filter(r => visible.has(r.event) && visible.has(r.effect)) };
+  return { events, visible, disclosures, pages, links: [...links.values()].filter(r => visible.has(r.event) && visible.has(r.effect)) };
 }
 
 function disclosureLabel(group, events, expanded) {
@@ -70,17 +86,21 @@ function disclosureLabel(group, events, expanded) {
   const edges = hidden.map(id => events.get(id).edge);
   const a = Math.min(...edges), b = Math.max(...edges);
   if (group.key === '__all__') {
-    return (expanded ? '−' : '+') + hidden.length + ' additional causes · ' + (a === b ? 'Edge ' + a : 'Edges ' + a + '–' + b);
+    if (group.pageIndex != null && group.pageIndex >= 0 && group.pageCount > 0) {
+      return `Next causes (page ${group.pageIndex + 1}/${group.pageCount} · ${events.size} events)`;
+    }
+    return '+' + hidden.length + ' additional causes · ' + (a === b ? 'Edge ' + a : 'Edges ' + a + '–' + b);
   }
   return (expanded ? '−' : '+') + hidden.length + ' ' + (row.kind === 'control' ? 'ctrl' : row.kind) +
     (row.guard != null ? ' @ L' + row.guard : '') + ' · ' + (a === b ? 'Edge ' + a : 'Edges ' + a + '–' + b);
 }
 
-export function renderCone(host, rows, { pathIds, focus, expanded, caption, onSelect, onExpand, canSelect, rovingFocus = false }) {
+export function renderCone(host, rows, { pathIds, focus, expanded, caption, onSelect, onExpand, canSelect, rovingFocus = false, pageIndex = -1, onPageChange = null } = {}) {
   const oldScroll = host.querySelector('.cone-scroll');
   const pathKey = [...pathIds].join(',');
-  const scrollLeft = oldScroll?.scrollLeft;
-  const scrollTop = oldScroll?.dataset.path === pathKey ? oldScroll.scrollTop : 0;
+  const sameView = oldScroll?.dataset.path === pathKey && oldScroll?.dataset.page === String(pageIndex);
+  const scrollLeft = sameView ? oldScroll?.scrollLeft : undefined;
+  const scrollTop = sameView ? oldScroll.scrollTop : 0;
   const previous = host.contains(document.activeElement) ? document.activeElement.dataset : null;
   const scrollerHadFocus = Boolean(
     rovingFocus
@@ -102,11 +122,11 @@ export function renderCone(host, rows, { pathIds, focus, expanded, caption, onSe
     return;
   }
 
-  const { events, visible, links, disclosures } = coneModel(
+  const { events, visible, links, disclosures, pages } = coneModel(
     rows,
     pathIds,
     expanded,
-    rovingFocus ? { maxInitialNodes: 4, singleDisclosure: true } : {}
+    rovingFocus ? { maxInitialNodes: 4, singleDisclosure: true, pageIndex } : {}
   );
   const nodes = [...visible].map(id => events.get(id));
   const columns = [...new Set(nodes.map(r => r.edge))].sort((a, b) => a - b);
@@ -130,7 +150,7 @@ export function renderCone(host, rows, { pathIds, focus, expanded, caption, onSe
   const pathRank = new Map([...pathIds].map((id, i) => [id, i]));
   const signals = new Set();
   for (const id of pathRank.keys()) {
-    if (events.has(id)) signals.add(events.get(id).signal);
+    if (visible.has(id)) signals.add(events.get(id).signal);
   }
   const laneDepth = new Map();
   for (const r of events.values()) {
@@ -141,6 +161,7 @@ export function renderCone(host, rows, { pathIds, focus, expanded, caption, onSe
   for (const signal of branches) signals.add(signal);
   for (const signal of signals) {
     const cells = lanes.get(signal);
+    if (!cells) continue;
     for (const [edge, bucket] of cells) {
       bucket.sort((a, b) => (pathRank.get(a.event) ?? Infinity) - (pathRank.get(b.event) ?? Infinity) ||
         a.event - b.event).forEach((r, i) =>
@@ -152,6 +173,7 @@ export function renderCone(host, rows, { pathIds, focus, expanded, caption, onSe
   const scroller = document.createElement('div');
   scroller.className = 'cone-scroll';
   scroller.dataset.path = pathKey;
+  scroller.dataset.page = String(pageIndex);
   if (rovingFocus) {
     scroller.setAttribute('tabindex', '0');
     scroller.setAttribute('role', 'group');
@@ -221,12 +243,29 @@ export function renderCone(host, rows, { pathIds, focus, expanded, caption, onSe
 
   if (rovingFocus) {
     scroller.addEventListener('keydown', e => {
+      if (e.key === 'PageDown' && pages.length > 0 && onPageChange) {
+        e.preventDefault();
+        onPageChange(pageIndex + 1 >= pages.length ? -1 : pageIndex + 1);
+        return;
+      }
+      if (e.key === 'PageUp' && pages.length > 0 && onPageChange) {
+        e.preventDefault();
+        onPageChange(pageIndex <= 0 ? (pageIndex < 0 ? pages.length - 1 : -1) : pageIndex - 1);
+        return;
+      }
+      if (e.key === 'Escape' && pageIndex >= 0 && onPageChange) {
+        e.preventDefault();
+        onPageChange(-1);
+        return;
+      }
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
       const selectable = nodes.filter(r => canSelect(r.event)).sort((a, b) => a.event - b.event);
       if (!selectable.length) return;
       e.preventDefault();
-      const curIdx = Math.max(0, selectable.findIndex(r => r.event === focus));
-      const next = selectable[(curIdx + (e.key === 'ArrowRight' ? 1 : -1) + selectable.length) % selectable.length];
+      const found = selectable.findIndex(r => r.event === focus);
+      const next = found < 0
+        ? (e.key === 'ArrowRight' ? selectable[0] : selectable[selectable.length - 1])
+        : selectable[(found + (e.key === 'ArrowRight' ? 1 : -1) + selectable.length) % selectable.length];
       if (next) onSelect(next.event);
     });
   }
@@ -239,10 +278,18 @@ export function renderCone(host, rows, { pathIds, focus, expanded, caption, onSe
       const btn = document.createElement('button');
       btn.type = 'button'; btn.className = 'btn xs'; btn.dataset.group = g.key;
       btn.textContent = disclosureLabel(g, events, expanded.has(g.key));
-      btn.title = 'Drivers of ' + events.get(g.row.effect).signal + ' at Edge ' + events.get(g.row.effect).edge;
+      btn.title = g.key === '__all__'
+        ? 'Cycle paginated additional causes (PageUp/PageDown or click; Escape returns to path)'
+        : 'Drivers of ' + events.get(g.row.effect).signal + ' at Edge ' + events.get(g.row.effect).edge;
       btn.setAttribute('aria-label', btn.title + ', ' + btn.textContent);
-      btn.setAttribute('aria-expanded', String(expanded.has(g.key)));
-      btn.onclick = () => onExpand(g.key);
+      btn.setAttribute('aria-expanded', String(g.key === '__all__' ? pageIndex >= 0 : expanded.has(g.key)));
+      btn.onclick = () => {
+        if (g.key === '__all__' && onPageChange) {
+          onPageChange(pageIndex + 1 >= (g.pageCount || 1) ? -1 : pageIndex + 1);
+        } else {
+          onExpand(g.key);
+        }
+      };
       strip.append(btn);
     }
     host.append(strip);
