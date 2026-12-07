@@ -47,7 +47,7 @@ touch = q("MATCH (o:Obs {fail: true})-[t:TOUCHES]->(l:Line) RETURN o.n AS o, l.n
 events = q("MATCH (e:Event) MATCH (o:Obs {id: e.obs}) RETURN e.n AS n, o.n AS obs, e.kind AS kind, e.signal AS signal, "
            "e.edge AS edge, e.time_ns AS time_ns, e.rel_edge AS rel_edge, e.value AS value, e.pre_value AS pre_value, "
            "e.expected_value AS expected_value, e.step AS step, e.bit_mask AS bit_mask, "
-           "e.ref_value AS ref_value, e.delta AS delta ORDER BY n")
+           "e.ref_value AS ref_value, e.delta AS delta, e.uncertainty AS uncertainty, e.input_ports AS input_ports ORDER BY n")
 caused = q("MATCH (a:Event)-[c:CAUSED_BY]->(b:Event) RETURN a.n AS a, b.n AS b, c.hop AS hop, c.via_kind AS vk, "
            "c.via_line AS vl, coalesce(c.is_primary, true) AS pri, c.edge_uid AS uid")
 root = q("MATCH (o:Obs)-[:ROOT_EVENT]->(e:Event) RETURN o.n AS o, e.n AS e")
@@ -77,7 +77,7 @@ data = {
     'touch': table(touch, ['o', 'l', 'fe', 'hop', 'role', 'sig', 'post']),
     'touch_fail_rows': sum(1 for r in touch if r['o'] in fail_n),
     'events': table(events, ['n', 'obs', 'kind', 'signal', 'edge', 'time_ns', 'rel_edge', 'value', 'pre_value',
-                             'expected_value', 'step', 'bit_mask', 'ref_value', 'delta']),
+                             'expected_value', 'step', 'bit_mask', 'ref_value', 'delta', 'uncertainty', 'input_ports']),
     'caused': table(caused, ['a', 'b', 'hop', 'vk', 'vl', 'pri', 'uid']),
     'root': table(root, ['o', 'e']),
     'at': table(at, ['e', 'l']),

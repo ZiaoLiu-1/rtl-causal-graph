@@ -186,7 +186,8 @@ export async function loadCore(db, data, onStep = () => {}, log = () => {}, opts
                        'time_ns', 'expected', 'actual', 'fail']],
     ['Event', data.events, data.events.cols.length >= 14
       ? ['n', 'obs', 'kind', 'signal', 'edge', 'time_ns', 'rel_edge', 'value', 'pre_value',
-         'expected_value', 'step', 'bit_mask', 'ref_value', 'delta']
+         'expected_value', 'step', 'bit_mask', 'ref_value', 'delta',
+         ...data.events.cols.slice(14).map(name => ['uncertainty', 'input_ports'].includes(name) ? name : null)]
       : ['n', 'obs', 'kind', 'signal', 'edge', 'time_ns', 'rel_edge', 'value', 'pre_value',
          'expected_value', 'step']],
   ];
@@ -1085,6 +1086,7 @@ ORDER BY fail_edge ASC LIMIT 12`,
     RETURN e.n AS n, e.kind AS kind, e.signal AS signal, e.edge AS edge, e.time_ns AS time_ns,
       e.rel_edge AS rel_edge, e.value AS value, e.pre_value AS pre_value, e.expected_value AS expected_value,
       e.ref_value AS ref_value, e.delta AS delta, e.bit_mask AS bit_mask,
+      e.uncertainty AS uncertainty, e.input_ports AS input_ports,
       e.step AS step, p.n AS parent, c.hop AS hop, c.via_kind AS via_kind, c.via_line AS via_line,
       CASE WHEN c IS NULL THEN null ELSE coalesce(c.edge_uid, toString(id(c))) END AS edge_uid,
       l.no AS line, l.text AS code

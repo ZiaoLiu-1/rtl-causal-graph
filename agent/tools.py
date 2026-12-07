@@ -134,7 +134,8 @@ class CaseGraph:
             OPTIONAL MATCH (:Event)-[c:CAUSED_BY]->(e) WHERE coalesce(c.is_primary, true)
             RETURN e.n AS event, e.kind AS kind, e.signal AS signal, e.edge AS edge, e.pre_value AS before,
                    e.value AS value, e.expected_value AS expected, e.ref_value AS ref_value, e.delta AS delta,
-                   e.bit_mask AS bit_mask, l.no AS line, trim(l.text) AS code,
+                   e.bit_mask AS bit_mask, e.uncertainty AS uncertainty, e.input_ports AS input_ports,
+                   l.no AS line, trim(l.text) AS code,
                    c.via_kind AS relation, c.via_line AS decided_at""", ns=list(ns))
         by = {r['event']: r for r in rows}
         return [by[n] for n in ns if n in by]
@@ -237,6 +238,7 @@ class Tools:
             OPTIONAL MATCH (r)-[:AT]->(rl:Line)
             RETURN o.test AS test, o.out AS output, o.start_edge AS edge, o.time_ns AS time_ns, o.actual AS got,
                    o.expected AS expected, o.diff_mask AS wrong_bits, r.n AS root_event, r.pre_value AS before,
+                   coalesce(r.uncertainty, []) AS uncertainty, coalesce(r.input_ports, []) AS input_ports,
                    rl.no AS written_at_line, trim(rl.text) AS written_by""", n=obs)
         if not r:
             return {'error': f'no failing check {obs}'}
@@ -280,6 +282,8 @@ class Tools:
         return None
 
     def classify_trace_endpoint(self, event, inputs, context=None):
+        if event.get('uncertainty'):
+            return 'uncertain_dependency'
         if event.get('kind') == 'hold':
             return 'recorded_hold_dependency'
         if event.get('kind') == 'pin_mismatch' and event.get('line') is not None:
@@ -322,10 +326,18 @@ class Tools:
             e.get('ref_value') is not None or e.get('delta') in ('same', 'different') for e in internal
         ) else 'no_internal_reference'
         context = self.trace_archive_context(obs)
-        verdict = self.classify_trace_endpoint(origin or {}, inputs, context)
+        uncertainty = sorted({item for event in steps for item in event.get('uncertainty') or []})
+        input_ports = sorted({port for event in steps for port in event.get('input_ports') or []})
+        verdict = ('uncertain_dependency' if uncertainty
+                   else self.classify_trace_endpoint(origin or {}, inputs, context))
         audit = (audited_guard_receipt(origin, inputs, self.source_text, context)
                  if verdict == 'reference_divergence_candidate' else None)
+        decisions = ', '.join(item.replace('_', ' ').replace('@', ' at ') for item in uncertainty)
         note = {
+            'uncertain_dependency': (
+                f"The recorded path passes {decisions}. "
+                "The graph keeps candidates and names no single source."
+            ),
             'recorded_hold_dependency': 'Recorded hold with its data and control dependencies.',
             'reference_divergence_candidate': _AUDITED['scope_note'],
             'structural_pin_driver': 'The root pin has a recorded source line. This locates the structural driver.',
@@ -334,6 +346,7 @@ class Tools:
         }[verdict]
         return {'path_events': chain, 'steps': steps, 'verdict': verdict,
                 'computed_at': origin, 'inputs_of_that_write': inputs,
+                'uncertainty': uncertainty, 'input_ports': input_ports,
                 **({'audited_guard_receipt': audit} if audit else {}),
                 'structural_pin_driver': pin_driver, 'reference_mode': reference_mode, 'note': note}
 

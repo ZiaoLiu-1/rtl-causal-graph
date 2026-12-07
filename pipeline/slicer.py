@@ -445,10 +445,10 @@ class Slicer:
                 s, case, _ = self.taken(cn, t); inner = (cn, s)
                 if s not in ('0', '1'):
                     ba, bb = conn['A'][i], conn['B'][i]
-                    if self.D.bit(ba, t) != self.D.bit(bb, t):
-                        break  # ambiguous X/Z selector with differing arms: do not misattribute to A
-                    b = ba
-                    continue
+                    # Equal arms can establish a held value while leaving its source ambiguous.
+                    q = D.cells[cn_dff]['connections']['Q'][i0]
+                    own = q in (ba, bb) and D.bit(ba, t) == D.bit(bb, t)
+                    break
                 if self.sw_of.get(cn) is None: expr = True
                 else: path.append(case)
                 b = conn['B' if s == '1' else 'A'][i]
@@ -480,7 +480,10 @@ class Slicer:
             return k, dec, own
         while k >= 0:                                          # last assignment, loop-compressed
             dec, own = self.walk(cn, dbit, self.D.edges[k] - 1, i)
-            if not own:
+            inner = dec[2]
+            ambiguous_hold = (own and inner is not None and inner[1] not in ('0', '1')
+                              and self.D.cells[inner[0]]['type'] == '$mux')
+            if not own or ambiguous_hold:
                 if self.compress == 'instance' and (cn, i, k) in self.expanded:
                     # The caller can attach the edge to the existing event
                     # even when its dependencies need no further expansion.
@@ -654,13 +657,8 @@ class Slicer:
                         if s in ('0', '1'):
                             stack.append(([conn['B' if s == '1' else 'A'][i] for i in idx], t, hops, root, nid, 'data'))
                         else:
-                            amb = []
-                            for i in idx:
-                                ba, bb = conn['A'][i], conn['B'][i]
-                                amb.append(ba)
-                                if self.D.bit(ba, t) != self.D.bit(bb, t):
-                                    amb.append(bb)
-                            stack.append((amb, t, hops, root, nid, 'data'))
+                            arms = [conn[port][i] for port in ('A', 'B') for i in idx]
+                            stack.append((arms, t, hops, root, nid, 'data'))
                     else:
                         W = self.width(c)
                         if hops > 0:
@@ -682,21 +680,38 @@ class Slicer:
                         s_ = D.edges[k] - 1
                         for wr in ports:
                             wc = D.cells[wr]['connections']
-                            if D.word(wc['ADDR'], s_) != addr:
+                            write_addr = D.word(wc['ADDR'], s_)
+                            unknown_address = isinstance(write_addr, str)
+                            if unknown_address:
+                                target = f'{addr:0{len(write_addr)}b}'
+                                if len(target) != len(write_addr) or any(
+                                    c in '01' and c != bit for c, bit in zip(write_addr, target)
+                                ):
+                                    continue
+                            elif write_addr != addr:
                                 continue
-                            written = sorted(i for i in remaining if D.bit(wc['EN'][i], s_) == '1')
-                            if not written:
-                                continue
-                            remaining.difference_update(written)
-                            key = ('mem', wr, tuple(written), s_)
-                            mid_ = node(key, nid, 'data', kind='mem', cell=wr, bits=written, t=s_,
-                                        addr=addr, k=k, hops=hops)
-                            if expand_event(key, hops, mid_):
-                                if self.rng.get(wr): touch(mid_, self.rng[wr][0], 'mem_write')
-                                if hops > 0:
-                                    stack.append(([wc['EN'][i] for i in written], s_, hops - 1, False, mid_, 'control'))
-                                    stack.append((list(wc['ADDR']), s_, hops - 1, False, mid_, 'control'))
-                                stack.append(([wc['DATA'][i] for i in written], s_, hops, False, mid_, 'data'))
+                            writers = {}
+                            for i in sorted(remaining):
+                                enable = D.bit(wc['EN'][i], s_)
+                                if enable == '0':
+                                    continue
+                                ambiguity = ('unknown_address' if unknown_address else
+                                             'unknown_enable' if enable != '1' else None)
+                                writers.setdefault(ambiguity, []).append(i)
+                            for ambiguity, written in writers.items():
+                                if ambiguity is None:
+                                    remaining.difference_update(written)
+                                key = ('mem', wr, tuple(written), s_)
+                                mid_ = node(key, nid, 'data', kind='mem', cell=wr, bits=written, t=s_,
+                                            addr=addr, k=k, hops=hops)
+                                if record and ambiguity:
+                                    G['nodes'][mid_]['ambiguous_write'] = ambiguity
+                                if expand_event(key, hops, mid_):
+                                    if self.rng.get(wr): touch(mid_, self.rng[wr][0], 'mem_write')
+                                    if hops > 0:
+                                        stack.append(([wc['EN'][i] for i in written], s_, hops - 1, False, mid_, 'control'))
+                                        stack.append((list(wc['ADDR']), s_, hops - 1, False, mid_, 'control'))
+                                    stack.append(([wc['DATA'][i] for i in written], s_, hops, False, mid_, 'data'))
                         if not remaining:
                             break
                     if record and remaining:

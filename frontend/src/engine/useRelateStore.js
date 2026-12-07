@@ -1857,7 +1857,7 @@ export function useRelateStore(initialWorkflowRole = 'DV') {
       };
     }
 
-    const { evIds, originEv, inputs, rejectedSameInputs, latestCause, verdict, referenceMode, audited_guard_receipt } = computeInputTrace(f.n);
+    const { evIds, originEv, inputs, rejectedSameInputs, latestCause, verdict, referenceMode, audited_guard_receipt, note, input_ports } = computeInputTrace(f.n);
     const shared = originEv?.line != null
       ? runRef.current(`Count failures sharing L${originEv.line}`, mods.Q.failuresSharingLine, { line: originEv.line })
       : [];
@@ -1891,6 +1891,8 @@ export function useRelateStore(initialWorkflowRole = 'DV') {
           : 'No internal reference comparison is available for this trace.',
         originEv ? `**${verdict.replaceAll('_', ' ')}** at \`${originEv.signal}\` E${originEv.edge}${originEv.line != null ? ` (L${originEv.line})` : ''}.`
           : 'No recorded input for this check.',
+        note,
+        input_ports?.length ? `Input ports ${input_ports.join(', ')}.` : '',
         audited_guard_receipt ? formatAuditedGuard(audited_guard_receipt) : '',
         bullets.join('\n'),
         sameNote,

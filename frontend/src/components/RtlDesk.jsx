@@ -679,6 +679,10 @@ export function RtlDesk({
                         ? 'Diagnostic mode uses internal reference values and delta.'
                         : 'No internal reference comparison is available for this trace.'}
                     </span>
+                    {traceEvidence.note && <span className="desk-hint">{traceEvidence.note}</span>}
+                    {traceEvidence.input_ports?.length > 0 && (
+                      <span className="desk-hint">Input ports {traceEvidence.input_ports.join(', ')}</span>
+                    )}
                     {originDelta && <span className="desk-hint">{originDelta.label}</span>}
                     {traceEvidence.audited_guard_receipt && (
                       <span className="desk-hint">{formatAuditedGuard(traceEvidence.audited_guard_receipt)}</span>

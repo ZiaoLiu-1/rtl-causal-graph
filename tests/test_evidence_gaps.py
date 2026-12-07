@@ -7,8 +7,9 @@ import subprocess
 import tempfile
 import unittest
 
-from tests.test_slicer_semantics import build, bits, input_edge, only, required_edge, value
+from tests.test_slicer_semantics import ENABLE, MEMORY, X_MUX, X_PMUX, build, bits, input_edge, only, required_edge, value
 from vcdlib import read_vcd
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
 
 
 SHARED_BUS = """module t(input clk, hi, lo, p, n, output [2:0] observed);
@@ -218,3 +219,187 @@ endmodule
 """
 MIXED = MASKED.replace('input [3:0] wdata', 'input [7:0] wdata').replace('+: 4]', '+: 8]')
 MASK_WIDTHS = dict(we=1, upper=1, waddr=2, raddr=2)
+
+
+PORT_MUX = """module t(input clk, sel, input [3:0] a,b, output reg [3:0] q);
+  always @(posedge clk) q <= sel ? a : b;
+endmodule
+"""
+MEM_WIDTHS = dict(we=1, waddr=2, raddr=2, wdata=8)
+
+
+class UncertaintyTests(unittest.TestCase):
+    directory = EvidenceGapsTests.directory
+    pipeline = EvidenceGapsTests.pipeline
+    deletion_control = EvidenceGapsTests.deletion_control
+
+    def evidence(self, source, reference, widths, cycles, output, edge):
+        from contextlib import closing
+        import relate
+        from tools import CaseGraph, Tools
+
+        store, web = self.pipeline(source, reference, widths, cycles, output)
+        with closing(relate.connect(str(store), read_only=True)) as db:
+            obs, = db.execute("MATCH (o:Obs {id:$id, fail:true}) RETURN o.n AS n",
+                              {'id': f'stim:{output}:{edge}'})
+            events = [dict(row) for row in db.execute("""
+                MATCH (o:Obs {n:$n}) MATCH (e:Event {obs:o.id})
+                RETURN e.n AS n, e.kind AS kind, e.signal AS signal, e.edge AS edge,
+                       e.uncertainty AS uncertainty, e.input_ports AS input_ports ORDER BY n
+            """, {'n': obs['n']})]
+            edges = [dict(row) for row in db.execute("""
+                MATCH (o:Obs {n:$n}) MATCH (a:Event {obs:o.id})-[c:CAUSED_BY]->(b:Event)
+                RETURN a.n AS a, b.n AS b, c.via_kind AS vk
+            """, {'n': obs['n']})]
+        with closing(CaseGraph(str(store))) as graph:
+            tools = Tools(graph, case_id='xx')
+            root = tools.root(obs['n'])
+            trace = tools.t_trace_value(obs['n'])
+            description = tools.t_describe_failure(obs['n'])['failure']
+        self.assertEqual(next(r['e'] for r in table_rows(web, 'root') if r['o'] == obs['n']), root)
+        web_events = [row for row in table_rows(web, 'events') if row['obs'] == obs['n']]
+        event_ids = {row['n'] for row in events}
+        self.assertCountEqual(edges, [{key: row[key] for key in ('a', 'b', 'vk')}
+                                     for row in table_rows(web, 'caused') if row['a'] in event_ids])
+        return {r['n']: r for r in events}, root, trace, description, web_events, web
+
+    def check_root(self, evidence, uncertainty, ports, verdict):
+        events, root, trace, description, web_events, web = evidence
+        row = events[root]
+        with self.subTest(check='trace verdict'):
+            self.assertEqual(trace['verdict'], verdict)
+        self.assertEqual(row['uncertainty'] or [], uncertainty)
+        self.assertEqual(row['input_ports'] or [], ports)
+        self.assertEqual(description['uncertainty'], uncertainty)
+        self.assertEqual(description['input_ports'], ports)
+        if uncertainty:
+            self.assertEqual(trace['uncertainty'], uncertainty)
+            self.assertEqual(trace['input_ports'], ports)
+            self.assertIn('keeps candidates', trace['note'])
+        self.assertEqual(web['events']['cols'][-2:], ['uncertainty', 'input_ports'])
+        for row in web_events:
+            self.assertEqual({key: row[key] for key in events[row['n']]}, events[row['n']])
+
+    def test_port_mux_unknown_and_known(self):
+        widths = dict(sel=1, a=4, b=4)
+        for selector, a, b in [("1'bx", 3, 12), ("1'bx", 3, 3), (1, 3, 12)]:
+            with self.subTest(sel=selector, a=a, b=b):
+                cycles = [dict(sel=1, a=0, b=0), *[dict(sel=selector, a=a, b=b)] * 2]
+                unknown = isinstance(selector, str)
+                ev = self.evidence(PORT_MUX, PORT_MUX.replace('sel ? a : b', "4'hf"), widths, cycles, 'q', 2)
+                self.check_root(ev, ['unknown_select@L2'] if unknown else [],
+                                ['a', 'b', 'sel'] if unknown else ['a', 'sel'],
+                                'uncertain_dependency' if unknown else 'structural_pin_driver')
+                d, s = build(self.directory(), PORT_MUX, widths, cycles)
+                s.slice(bits(d, 'q'), d.edges[2] - 1, record=True)
+
+                def check(graph):
+                    q = only(graph, 'q@1', kind='assign', reg='q', k=1)
+                    if unknown:
+                        input_edge(graph, 'b', d.edges[1] - 1, 'data', q, 'q -> b')
+                    input_edge(graph, 'sel', d.edges[1] - 1, 'control', q, 'q -> sel')
+                    return input_edge(graph, 'a', d.edges[1] - 1, 'data', q, 'q -> a')
+
+                self.deletion_control(s.G, check)
+
+    def test_register_mux_candidates(self):
+        for source, reference, sel, width, line, arms in [
+            (X_MUX, X_MUX.replace('q <= sel ? ra : rb;', 'q <= ra;'), "1'bx", 1, 8, {'ra', 'rb'}),
+            (X_PMUX, X_PMUX.replace('case (sel)', "case (2'd0)"), "2'b0x", 2, 9, {'ra', 'rb', 'rc'}),
+        ]:
+            with self.subTest(selector=sel):
+                cycles = [dict(load=1, sel=0), dict(load=0, sel=sel), dict(load=0, sel=sel)]
+                ev = self.evidence(source, reference, dict(load=1, sel=width), cycles, 'q', 2)
+                events, root, _, _, _, web = ev
+                def check(edges):
+                    self.assertEqual({events[r['b']]['signal'] for r in edges if r['vk'] == 'data'}, arms)
+                outgoing = [r for r in table_rows(web, 'caused') if r['a'] == root]
+                check(outgoing)
+                with self.assertRaises(AssertionError):
+                    check(outgoing[1:])
+                self.check_root(ev, [f'unknown_select@L{line}'], ['sel'],
+                                'uncertain_dependency')
+
+    def test_unknown_read_address(self):
+        cycles = [dict(we=1, waddr=1, raddr=1, wdata=0xA5),
+                  dict(we=1, waddr=2, raddr=2, wdata=0x3C),
+                  dict(we=0, waddr=0, raddr=1, wdata=0),
+                  dict(we=0, waddr=0, raddr="2'bxx", wdata=0)]
+        ev = self.evidence(MEMORY, MEMORY.replace('rd = mem[raddr]', "rd = mem[2'd1]"),
+                           MEM_WIDTHS, cycles, 'rd', 3)
+        self.check_root(ev, ['unknown_address@L7'], ['raddr'], 'uncertain_dependency')
+        d, s = build(self.directory(), MEMORY, MEM_WIDTHS, cycles)
+        time = d.edges[3] - 1
+        s.slice(bits(d, 'rd'), time, record=True)
+
+        def check(graph):
+            read = only(graph, 'unresolved read', kind='comb', address_unresolved=True)
+            return input_edge(graph, 'raddr', time, 'control', read, 'unresolved read -> raddr')
+
+        self.deletion_control(s.G, check)
+
+    def test_unknown_enable_and_known_control(self):
+        reference = ENABLE.replace('  always', "  reg first = 1;\n  always").replace(
+            'if (en) q <= d;', "q <= first ? 4'd5 : 4'd6; first <= 0;")
+        for en, data in [("1'bx", 5), ("1'bx", 10), (1, 5)]:
+            with self.subTest(en=en, data=data):
+                cycles = [dict(en=1, d=5), dict(en=en, d=data), dict(en=0, d=0)]
+                ev = self.evidence(ENABLE, reference, dict(en=1, d=4), cycles, 'q', 2)
+                unknown = isinstance(en, str)
+                self.check_root(ev, ['unknown_enable@L3'] if unknown else [], ['d', 'en'],
+                                'uncertain_dependency' if unknown else 'structural_pin_driver')
+                d, s = build(self.directory(), ENABLE, dict(en=1, d=4), cycles)
+                s.slice(bits(d, 'q'), d.edges[2] - 1, record=True)
+
+                def check(graph):
+                    q, = [key for key, row in graph['nodes'].items()
+                          if row.get('reg') == 'q' and row['k'] == 1]
+                    input_edge(graph, 'en', d.edges[1] - 1, 'control', q, 'q -> en')
+                    return input_edge(graph, 'd', d.edges[1] - 1, 'data', q, 'q -> d')
+
+                self.deletion_control(s.G, check)
+
+    def test_unknown_write_address(self):
+        self.check_uncertain_write(MEMORY, MEM_WIDTHS, [
+            dict(we=1, waddr=1, raddr=2, wdata=0xA5),
+            dict(we=1, waddr="2'bx1", raddr=1, wdata=0x3C),
+            dict(we=0, waddr=0, raddr=1, wdata=0),
+        ], 'unknown_address')
+
+    def test_unknown_write_enable(self):
+        self.check_uncertain_write(MIXED, dict(MASK_WIDTHS, wdata=8), [
+            dict(we=1, waddr=1, raddr=2, upper=0, wdata=0xA5),
+            dict(we=1, waddr=1, raddr=1, upper="1'bx", wdata=0x3C),
+            dict(we=0, waddr=0, raddr=1, upper=0, wdata=0),
+        ], 'unknown_enable')
+
+    def check_uncertain_write(self, source, widths, cycles, kind):
+        reference = source.replace('  assign rd', '  reg [1:0] sampled;\n'
+                                   '  always @(posedge clk) sampled <= raddr;\n'
+                                   '  assign rd').replace('rd = mem[raddr]', "rd = sampled == 2 ? 8'ha5 : 8'h5a")
+        ev = self.evidence(source, reference, widths, cycles, 'rd', 2)
+        events, root, _, _, web_events, web = ev
+        def check(edges):
+            self.assertCountEqual([(events[r['b']]['edge'], events[r['b']]['uncertainty'], r['vk'])
+                                   for r in edges], [(1, None, 'data'), (2, [f'{kind}@L5'], 'data')])
+
+        edges = [r for r in table_rows(web, 'caused') if r['a'] == root]
+        check(edges)
+        with self.assertRaises(AssertionError):
+            check(edges[1:])
+        for row in web_events:
+            self.assertEqual({key: row[key] for key in events[row['n']]}, events[row['n']])
+        d, s = build(self.directory(), source, widths, cycles)
+        time = d.edges[2] - 1
+        self.assertEqual(value(d, 'rd', time), 0xA5)
+        s.slice(bits(d, 'rd'), time, record=True)
+
+        def check_slice(graph):
+            read = only(graph, 'read port', kind='comb', t=time)
+            definite = only(graph, 'definite write', kind='mem', k=0, bits=list(range(8)))
+            candidate = only(graph, 'candidate write', kind='mem', k=1, bits=list(range(8)),
+                             ambiguous_write=kind)
+            required_edge(graph, read, definite, 'data', 'read -> definite')
+            return required_edge(graph, read, candidate, 'data', 'read -> candidate')
+
+        self.deletion_control(s.G, check_slice)

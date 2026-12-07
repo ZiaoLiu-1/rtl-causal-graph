@@ -1,5 +1,5 @@
 import { ModelClaim } from './ModelClaim.jsx';
-import { auditedGuardReceipt, classifyTraceEndpoint, formatAuditedGuard, traceArchiveContext } from '../engine/traceEvidence.js';
+import { auditedGuardReceipt, classifyTraceEndpoint, formatAuditedGuard, formatTraceUncertainty, traceArchiveContext } from '../engine/traceEvidence.js';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
@@ -451,7 +451,11 @@ export function DebuggerView({
     if (!originTarget) return null;
     const target = focusEv?.line != null ? focusEv : originTarget;
     const context = traceArchiveContext(store.snapRef.current, f);
-    const verdict = classifyTraceEndpoint(target, originInputs, textMap, context);
+    const targetIndex = path.findIndex(e => e.n === target.n);
+    const trail = targetIndex < 0 ? [target] : path.slice(0, targetIndex + 1);
+    const uncertainty = [...new Set(trail.flatMap(e => e.uncertainty ?? []))].sort();
+    const verdict = uncertainty.length ? 'uncertain_dependency'
+      : classifyTraceEndpoint(target, originInputs, textMap, context);
     const audit = verdict === 'reference_divergence_candidate'
       ? auditedGuardReceipt(target, originInputs, textMap, context) : null;
     const usesInternalReference = (target.kind !== 'pin_mismatch' && target.ref_value != null)
@@ -460,11 +464,11 @@ export function DebuggerView({
       cls: 'info',
       audit,
       label: verdict.replaceAll('_', ' '),
-      detail: usesInternalReference
+      detail: uncertainty.length ? formatTraceUncertainty(uncertainty) : usesInternalReference
         ? 'Diagnostic mode uses internal reference values and delta for recorded samples.'
         : 'No internal reference comparison is available for this trace.',
     };
-  }, [focusEv, originTarget, originInputs, textMap, f, store.exportSha256, store.sessionTainted]);
+  }, [focusEv, originTarget, originInputs, path, textMap, f, store.exportSha256, store.sessionTainted]);
 
   // Build source annotations map for right-hand Verilog editor
   const sourceMarks = useMemo(() => {

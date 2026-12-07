@@ -31,6 +31,54 @@ const EXPECTED = {
   'picorv32-m01': { tests: 7, failTests: 1, passTests: 6, failObs: 37, bugLine: 1042 },
 };
 
+
+{
+  const path = [10, 11];
+  const rows = new Map([
+    [10, { n: 10, kind: 'pin_mismatch', line: 2, uncertainty: ['unknown_select@L2'], input_ports: ['sel'] }],
+    [11, { n: 11, kind: 'assign', line: 1, delta: 'different', input_ports: ['a'] }],
+  ]);
+  const queries = { rootEvent: 'root', traceValueStep: 'step', writeInputs: 'inputs' };
+  const read = (_, query, n) => query === 'root' ? [{ root: 10 }]
+    : query === 'step' && n === 10 ? [{ event: 11 }] : [];
+  const trace = () => replayInputTrace(queries, read, rows, 0, null);
+  assert.deepEqual(trace().evIds, path);
+  assert.equal(trace().verdict, 'uncertain_dependency');
+  assert.deepEqual(trace().uncertainty, ['unknown_select@L2']);
+  assert.deepEqual(trace().input_ports, ['a', 'sel']);
+  assert.equal(classifyTraceEndpoint(rows.get(10), []), 'uncertain_dependency');
+  rows.set(10, { n: 10, kind: 'pin_mismatch', line: 2 });
+  assert.equal(classifyTraceEndpoint(rows.get(10), []), 'structural_pin_driver');
+  assert.equal(trace().verdict, 'divergent_dependency');
+}
+
+{
+  const eventCols = ['n', 'obs', 'kind', 'signal', 'edge', 'time_ns', 'rel_edge', 'value', 'pre_value',
+    'expected_value', 'step', 'bit_mask', 'ref_value', 'delta', 'uncertainty', 'input_ports'];
+  const eventRow = [0, 0, 'pin_mismatch', 'q', 2, 10, 0, '0xx', '0x0', '0x1', 0, '0x1', '0x1',
+    'different', ['unknown_select@L2'], ['a', 'b', 'sel']];
+  for (const withEvidence of [true, false]) {
+    const db = new RelateDb();
+    const cols = withEvidence ? eventCols : eventCols.slice(0, 14);
+    await loadCore(db, {
+      case: { id: 'fixture' },
+      lines: { rows: [[1, 'module t;', false, 1, 1, 0], [2, 'q <= sel ? a : b;', false, 2, 2, 0]] },
+      obs: { rows: [[0, 'stim:q:2', 'stim', 'run', 'q', '0x1', 2, 2, 0, 10, '0x1', '0xx', true]] },
+      events: { cols, rows: [eventRow.slice(0, cols.length)] },
+      root: { rows: [[0, 0]] }, at: { rows: [[0, 2]] },
+      caused: { rows: [] }, touch: { rows: [] }, touch_fail_rows: 0,
+    }, undefined, undefined, { noYield: true });
+    const run = makeRunner(db);
+    const lookup = new Map(run('fixture chain', Q.chain, { n: 0 }).map(e => [e.n, e]));
+    const trace = replayInputTrace(Q, (name, query, n) => run(name, query, { n }), lookup, 0, null);
+    assert.equal(trace.verdict, withEvidence ? 'uncertain_dependency' : 'structural_pin_driver');
+    assert.deepEqual(trace.uncertainty, withEvidence ? ['unknown_select@L2'] : []);
+    assert.deepEqual(trace.input_ports, withEvidence ? ['a', 'b', 'sel'] : []);
+    db.free();
+  }
+}
+
+
 const divergentWrite = { kind: 'assign', line: 1, delta: 'different' };
 assert.equal(classifyTraceEndpoint(divergentWrite, []), 'divergent_dependency');
 assert.equal(classifyTraceEndpoint({ ...divergentWrite, line: null }, [{ delta: 'same' }]), 'divergent_dependency');

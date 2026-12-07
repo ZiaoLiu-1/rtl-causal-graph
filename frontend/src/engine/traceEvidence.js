@@ -22,6 +22,7 @@ function completeStatement(event, inputs, source, context) {
 }
 
 export function classifyTraceEndpoint(event, inputs, source, context = null) {
+  if (event?.uncertainty?.length) return 'uncertain_dependency';
   if (event?.kind === 'hold') return 'recorded_hold_dependency';
   if (event?.kind === 'pin_mismatch' && event.line != null) return 'structural_pin_driver';
   if (event?.delta !== 'different') return 'unverified_dependency_boundary';
@@ -49,7 +50,11 @@ export function replayInputTrace(queries, read, lookup, obsN, source, context = 
   const rejectedSameInputs = dataInputs.filter(i => originEv && i.value === originEv.value && i.delta === 'same');
   const root = lookup.get(evIds[0]);
   const structuralPinDriver = root?.kind === 'pin_mismatch' && root.line != null ? root : null;
-  const verdict = classifyTraceEndpoint(originEv, inputs, source, context);
+  const steps = evIds.map(n => lookup.get(n));
+  const uncertainty = [...new Set(steps.flatMap(e => e?.uncertainty ?? []))].sort();
+  const input_ports = [...new Set(steps.flatMap(e => e?.input_ports ?? []))].sort();
+  const verdict = uncertainty.length ? 'uncertain_dependency' : classifyTraceEndpoint(originEv, inputs, source, context);
+  const note = uncertainty.length ? formatTraceUncertainty(uncertainty) : null;
   const referenceMode = [...evIds.slice(1).map(n => lookup.get(n)), ...inputs].some(
     e => e?.ref_value != null || ['same', 'different'].includes(e?.delta),
   ) ? 'internal_reference' : 'no_internal_reference';
@@ -59,7 +64,13 @@ export function replayInputTrace(queries, read, lookup, obsN, source, context = 
   const latestCause = singleEvent && verdict === 'divergent_dependency' && !rejectedSameInputs.length && latest.length === 1 ? latest[0] : null;
   const audited_guard_receipt = verdict === 'reference_divergence_candidate'
     ? auditedGuardReceipt(originEv, inputs, source, context) : null;
-  return { audited_guard_receipt, evIds, originEv, inputs, dataInputs, ctrlInputs, rejectedSameInputs, singleEvent, latestCause, verdict, structuralPinDriver, referenceMode };
+  return { audited_guard_receipt, evIds, originEv, inputs, dataInputs, ctrlInputs, rejectedSameInputs,
+    singleEvent, latestCause, verdict, structuralPinDriver, referenceMode, uncertainty, input_ports, note };
+}
+
+export function formatTraceUncertainty(uncertainty) {
+  const decisions = uncertainty.map(entry => entry.replaceAll('_', ' ').replace('@', ' at '));
+  return `The recorded path passes ${decisions.join(', ')}. The graph keeps candidates and names no single source.`;
 }
 
 export function formatAuditedGuard(receipt) {
