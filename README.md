@@ -353,8 +353,9 @@ AI assisted with engineering and review, including implementation, interface cop
 | Project code | RTL slicing pipeline, debugger and CLI | [MIT](LICENSE) |
 | [@dagrejs/dagre 3.1.4](https://github.com/dagrejs/dagre/tree/496afb7f9b567f9c39cc83124f067ae30d3ffa31), including [@dagrejs/graphlib 4.0.8](https://github.com/dagrejs/graphlib/tree/d8066578ee45dd3c9c2853463b3b64f54f8aabae) | Layered graph layout | [MIT](web/vendor/dagre/LICENSE) |
 | [elkjs 0.12.2](https://github.com/kieler/elkjs/tree/4ef2a1def157aab8a5ba6ae0807f888c982f8f7d) | Orthogonal graph layout, vendored with its embedded worker and a local ES module wrapper | [EPL-2.0](web/vendor/elk/LICENSE) |
-| Relate | Native and WASM graph engines | [Apache 2.0](https://github.com/relatedb/relate) |
+| [Relate](https://github.com/relatedb/relate) | Native and WASM graph engines | [Apache 2.0](web/vendor/relate/LICENSE) and [third-party notices](web/vendor/relate/THIRDPARTY-NOTICES.md) |
 | PicoRV32 | Reference RISC-V core and case RTL | [ISC](examples/picorv32/src/COPYING) |
 | Yosys | RTL elaboration and replay artifacts | [ISC](https://github.com/YosysHQ/yosys/blob/main/README.md) |
 | Icarus Verilog | Verilog compilation and simulation | [GNU GPL v2 or later](https://github.com/steveicarus/iverilog) |
 | Geist Sans and Geist Mono | Browser interface fonts | [SIL OFL 1.1, Sans](web/fonts/OFL-Geist.txt) and [Mono](web/fonts/OFL-GeistMono.txt) |
+| React 19.3.1, Lucide React 0.475.0 and Framer Motion 12.43.0 | Browser interface bundle | [MIT and ISC](web/licenses/THIRD_PARTY_NOTICES.md) |
