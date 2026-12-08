@@ -1,0 +1,1 @@
+{"has_ground_truth": true, "mutated_lines": [1806], "mutant_note": "reg_out <= reg_pc + decoded_imm;  ->  reg_out <= reg_pc - decoded_imm;"}

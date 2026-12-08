@@ -1,0 +1,57 @@
+{
+  "picorv32-m06": {
+    "obs_id": "p03_branches:mem_addr:122",
+    "signal": "reg_out",
+    "line": 1806,
+    "write_edge": 121,
+    "write_ns": 1200.0,
+    "decoy_edge": 120,
+    "decoy_ns": 1190.0,
+    "bit": 4,
+    "sample_ns": 1219.999,
+    "expected_addr": "0x00000014",
+    "actual_addr": "0x00000004",
+    "simulator": "Icarus Verilog version 12.0 (stable) ()",
+    "repro_cmd": "python3 tests/witness_gate.py counterfactual",
+    "arms": [
+      {
+        "id": "target",
+        "label": "Correct bit & write instance (reg_out[4]=1 @ 1200.001 ns)",
+        "design": "mutant",
+        "result": "0x00000014",
+        "verdict": "recovered_expected"
+      },
+      {
+        "id": "wrong_tick",
+        "label": "Earlier overwritten write (reg_out[4]=1 @ 1190.001 ns)",
+        "design": "mutant",
+        "result": "0x00000004",
+        "verdict": "no_effect"
+      },
+      {
+        "id": "wrong_bit",
+        "label": "Unrelated bit control (reg_out[0]=1 @ 1200.001 ns)",
+        "design": "mutant",
+        "result": "0x00000004",
+        "verdict": "no_effect"
+      },
+      {
+        "id": "reverse",
+        "label": "Reverse golden injection (reg_out[4]=0 @ 1200.001 ns)",
+        "design": "golden",
+        "result": "0x00000004",
+        "verdict": "reproduced_bug"
+      }
+    ]
+  },
+  "picorv32-m22": {
+    "obs_id": "p01_alu:mem_instr:103",
+    "rejected_line": 1950,
+    "rejected_signal": "mem_do_prefetch",
+    "rejected_reason": "Matched golden value (0x0) at Edge 101; equal-value dependency is NOT a divergence origin.",
+    "verified_line": 585,
+    "verified_signal": "mem_instr",
+    "verdict": "verified_divergence_origin",
+    "repro_cmd": "python3 tests/witness_gate.py quick"
+  }
+}

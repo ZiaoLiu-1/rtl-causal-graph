@@ -1,0 +1,83 @@
+[
+  {
+    "id": "picorv32-m01",
+    "name": "Branch decode",
+    "summary": "1 of 7 tests fails (37 failing checks)",
+    "file": "data/picorv32-m01.json",
+    "store": "stores/picorv32-m01.rl",
+    "dut_rtl_sha256": "a2b36774c0e160d7916f8eb4c8b88d17ecbbe9397247a5ffa1c1d37c662f0d1e",
+    "export_gz_sha256": "089142cfea38a79ed81e44543933bc80e44c96f0d33dbc7daa7d90e172fe34e2",
+    "design": "PicoRV32 RISC-V CPU",
+    "tagline": "Only the conditional-branch program fails. The trap pin asserts several cycles after instruction decode.",
+    "why_relate": "Only one program fails, raising trap several cycles into execution. Follow control and data dependencies backward from trap to inspect which register writes gated the pin.",
+    "walkthrough_question": "What is the data path of this error?",
+    "suggested_questions": [
+      "What is the data path of this error?",
+      "Which tests pass and fail, and where does each failing test diverge first?",
+      "Which register writes sit on the most failure cause chains?"
+    ],
+    "test_descriptions": {
+      "p01_alu": "Register-register ALU ops (ADD, SUB, AND, OR, XOR)",
+      "p02_immediate": "Immediate arithmetic & sign-extension (ADDI, SLTI)",
+      "p03_branches": "Conditional branches (BEQ, BNE, BLT, BGE) with relative branch offsets",
+      "p04_memory": "Word/byte load & store memory bus transactions (LW, SW)",
+      "p05_jump": "Unconditional jump & link control transfer (JAL, JALR)",
+      "p06_shift": "Logical & arithmetic bit shifts (SLLI, SRLI, SRAI)",
+      "p07_loop": "Counted loop with backward conditional branch offsets"
+    }
+  },
+  {
+    "id": "picorv32-m22",
+    "name": "Fetch flag",
+    "summary": "7 of 7 tests fail (53 failing checks)",
+    "file": "data/picorv32-m22.json",
+    "store": "stores/picorv32-m22.rl",
+    "dut_rtl_sha256": "023c81f30db6eef46e9cc754b6a233fcbc09457f08ba9194e1cd6eb62acf2031",
+    "export_gz_sha256": "3d260d9da37c33fac5bba7a4c9799faf782a6e9fbf160afd7c9e807fa4ec42b1",
+    "design": "PicoRV32 RISC-V CPU",
+    "tagline": "All seven programs first report a low instruction-fetch flag when the reference expects it to be high.",
+    "why_relate": "Compare the first failing edge across programs, then follow the inputs to the write that drove the flag.",
+    "walkthrough_question": "What is the data path of this error?",
+    "suggested_questions": [
+      "What is the data path of this error?",
+      "Which tests pass and fail, and where does each failing test diverge first?",
+      "Which register writes sit on the most failure cause chains?"
+    ],
+    "test_descriptions": {
+      "p01_alu": "Register-register ALU ops (ADD, SUB, AND, OR, XOR)",
+      "p02_immediate": "Immediate arithmetic & sign-extension (ADDI, SLTI)",
+      "p03_branches": "Conditional branches (BEQ, BNE, BLT, BGE) with relative branch offsets",
+      "p04_memory": "Word/byte load & store memory bus transactions (LW, SW)",
+      "p05_jump": "Unconditional jump & link control transfer (JAL, JALR)",
+      "p06_shift": "Logical & arithmetic bit shifts (SLLI, SRLI, SRAI)",
+      "p07_loop": "Counted loop with backward conditional branch offsets"
+    }
+  },
+  {
+    "id": "picorv32-m06",
+    "name": "Jump target",
+    "summary": "2 of 7 tests fail (68 failing checks)",
+    "file": "data/picorv32-m06.json",
+    "store": "stores/picorv32-m06.rl",
+    "dut_rtl_sha256": "78add3a1edbfab93929d0d6fc04e84aca0961e8a8e9e0cd5b54f4cf68f162626",
+    "export_gz_sha256": "315c53a78bbdcf763eaaf30d7ed2884451892b4db49344aa2105423311ee0c89",
+    "design": "PicoRV32 RISC-V CPU",
+    "tagline": "The branch and loop programs disagree with the reference on the memory address bus.",
+    "why_relate": "Start at the first address mismatch and follow the data inputs to the register write that supplied the address. Compare its cause chain with those of later failures.",
+    "walkthrough_question": "What is the data path of this error?",
+    "suggested_questions": [
+      "What is the data path of this error?",
+      "Which tests pass and fail, and where does each failing test diverge first?",
+      "Which register writes sit on the most failure cause chains?"
+    ],
+    "test_descriptions": {
+      "p01_alu": "Register-register ALU ops (ADD, SUB, AND, OR, XOR)",
+      "p02_immediate": "Immediate arithmetic & sign-extension (ADDI, SLTI)",
+      "p03_branches": "Conditional branches (BEQ, BNE, BLT, BGE) with relative branch offsets",
+      "p04_memory": "Word/byte load & store memory bus transactions (LW, SW)",
+      "p05_jump": "Unconditional jump & link control transfer (JAL, JALR)",
+      "p06_shift": "Logical & arithmetic bit shifts (SLLI, SRLI, SRAI)",
+      "p07_loop": "Counted loop with backward conditional branch offsets"
+    }
+  }
+]

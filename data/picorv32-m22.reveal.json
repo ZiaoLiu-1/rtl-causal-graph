@@ -1,0 +1,1 @@
+{"has_ground_truth": true, "mutated_lines": [585], "mutant_note": "mem_instr <= mem_do_prefetch || mem_do_rinst;  ->  mem_instr <= mem_do_prefetch && mem_do_rinst;"}
