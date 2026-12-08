@@ -541,7 +541,11 @@ export function RtlDesk({
 
             {(workflowInboxRows || []).length === 0 ? (
               <div className="desk-notice info" id="rtl-inbox-empty">
-                No DV bugs have been filed on {activeCase?.name} yet. Switch to the <strong>DV Desk</strong> to triage and file a cluster bug, or click <strong>Seed Sample DV Bug</strong> to populate one for a single-user walkthrough.
+                No DV bugs have been filed on {activeCase?.name} yet. {agent?.local ? (
+                  <>Switch to the <strong>DV Desk</strong> to triage and file a cluster bug, or click <strong>Seed Sample DV Bug</strong> to populate one for a single-user walkthrough.</>
+                ) : (
+                  <>Filing and seeding bugs require the local server or Docker; this static site is read-only. Use <strong>Open Earliest Failure in Trace</strong> to follow the causal chain without a bug.</>
+                )}
               </div>
             ) : (
               <>

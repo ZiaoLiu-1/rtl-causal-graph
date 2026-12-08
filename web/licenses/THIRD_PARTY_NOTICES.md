@@ -1,6 +1,6 @@
 # Third-party notices
 
-The browser interface under `web/` redistributes the third-party code listed below. Each license file is an unmodified copy of the file in the upstream release named in its row. The project's own code is under the [MIT License](../../LICENSE).
+The browser interface under `web/` redistributes the third-party code listed below. Each license file is an unmodified copy of the file in the upstream release named in its row. The project's own code is under the [MIT License](../LICENSE.txt).
 
 ## Relate WASM engine
 
