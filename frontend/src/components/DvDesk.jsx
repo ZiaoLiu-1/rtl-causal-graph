@@ -565,6 +565,7 @@ export function DvDesk({
                   onChange={e => setBugQuestion(e.target.value)}
                 />
               </div>
+              {!agent?.local && <p className="desk-hint" id="dv-file-static-hint">Filing a bug writes to the workspace Relate graph and requires the local server or Docker. This static site is read-only.</p>}
             </div>
 
             {filingError && <div className="desk-notice warn" role="alert">{filingError}</div>}
@@ -628,7 +629,11 @@ export function DvDesk({
             {boardView === 'board' ? (
               <div className="desk-table-wrap" id="workflow-status-board">
                 {(workflowBoardRows || []).length === 0 ? (
-                  <p className="desk-empty">No bugs filed yet on {activeCase?.name}. Complete Step 4 to file a cluster bug into Relate.</p>
+                  <p className="desk-empty">
+                    No bugs filed yet on {activeCase?.name}. {agent?.local
+                      ? 'Complete Step 4 to file a cluster bug into Relate.'
+                      : 'Filing bugs requires the local server or Docker; this static site is read-only.'}
+                  </p>
                 ) : (
                   <table className="desk-table">
                     <thead>
