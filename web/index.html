@@ -362,12 +362,12 @@
         <div class="nav__menu">
           <div class="wrap grid">
             <a class="menu-card span-4" href="?app=1&view=debug" data-launch="debug">
-              <div class="panel"><img class="frame__img" src="assets/img/nav-debugger.webp" alt="Synchronized waveform, causal datapath, and Verilog source pane" width="800" height="600" loading="lazy" decoding="async"></div>
+              <div class="panel"><img class="frame__img" src="assets/img/nav-debugger.webp" alt="Debug view of PicoRV32 m06: the failing mem_addr check at Edge 122, the selected reg_out write at Edge 121 by L1806, and the Verilog source" width="800" height="600" loading="lazy" decoding="async"></div>
               <span class="t-card">Causal debugger</span>
               <span class="t-small muted">Step backward from any failing output pin</span>
             </a>
             <a class="menu-card span-4" href="?app=1&view=graph" data-launch="graph">
-              <div class="panel"><img class="frame__img" src="assets/img/nav-graph.webp" alt="Relate suite convergence graph connecting tests, pins, signals, and lines" width="800" height="600" loading="lazy" decoding="async"></div>
+              <div class="panel"><img class="frame__img" src="assets/img/nav-graph.webp" alt="Relate suite convergence graph for PicoRV32 m06 connecting the two failing programs, the mem_addr pin, signals, and Verilog lines" width="800" height="600" loading="lazy" decoding="async"></div>
               <span class="t-card">Suite graph</span>
               <span class="t-small muted">Dagre, ELK, and custom layouts in browser WASM</span>
             </a>
@@ -535,17 +535,17 @@
           <li class="mo-pc__step">
             <h3>1. Triage failing tests and check the oracle</h3>
             <p>Start on failing programs pinned at the top. Inspect what reference produced expected values, examine archived stimulus, or fork a live probe on supported fixtures.</p>
-            <figure class="mo-pc__visual"><img src="assets/img/step-counterfactual.webp" srcset="assets/img/step-counterfactual-640.webp 640w, assets/img/step-counterfactual.webp 1200w" sizes="(max-width: 639px) 342px, 628px" alt="Neutral DV regression triage preview listing failing tests, oracle metadata, and Relate causal grouping" width="1200" height="900" loading="lazy" decoding="async"></figure>
+            <figure class="mo-pc__visual"><img src="assets/img/step-counterfactual.webp" srcset="assets/img/step-counterfactual-640.webp 640w, assets/img/step-counterfactual.webp 1200w" sizes="(max-width: 639px) 342px, 628px" alt="Triage view of PicoRV32 m06: 2 of 7 programs failed, 68 of 911 recorded checks mismatched, with the golden-RTL oracle and Relate causal grouping" width="1200" height="900" loading="lazy" decoding="async"></figure>
           </li>
           <li class="mo-pc__step">
             <h3>2. Group failures across shared RTL write sites</h3>
             <p>Query CAUSED_BY edges in browser Relate WASM to see which failing checks traverse the same assignment, inspect the bound Cypher, and jump straight to a single occurrence.</p>
-            <figure class="mo-pc__visual"><img src="assets/img/step-dag.webp" srcset="assets/img/step-dag-640.webp 640w, assets/img/step-dag.webp 1200w" sizes="(max-width: 639px) 342px, 628px" alt="Neutral Relate suite convergence graph linking failing programs, output pins, signals, and Verilog statements" width="1200" height="900" loading="lazy" decoding="async"></figure>
+            <figure class="mo-pc__visual"><img src="assets/img/step-dag.webp" srcset="assets/img/step-dag-640.webp 640w, assets/img/step-dag.webp 1200w" sizes="(max-width: 639px) 342px, 628px" alt="Relate suite convergence graph for PicoRV32 m06 linking the failing programs, the mem_addr pin, signals, and Verilog statements" width="1200" height="900" loading="lazy" decoding="async"></figure>
           </li>
           <li class="mo-pc__step">
             <h3>3. Debug chronologically and export a handoff packet</h3>
             <p>Inspect cycle-windowed waveforms, chronological causal paths, all searchable causes, and synced Verilog source, then hand off a SHA-verified URL, JSON packet, or Markdown report.</p>
-            <figure class="mo-pc__visual"><img src="assets/img/step-debugger.webp" srcset="assets/img/step-debugger-640.webp 640w, assets/img/step-debugger.webp 1200w" sizes="(max-width: 639px) 342px, 628px" alt="Neutral three-pane RTL debugger showing a DV handoff brief, cycle waveform, temporal causal flow, and Verilog source" width="1200" height="900" loading="lazy" decoding="async"></figure>
+            <figure class="mo-pc__visual"><img src="assets/img/step-debugger.webp" srcset="assets/img/step-debugger-640.webp 640w, assets/img/step-debugger.webp 1200w" sizes="(max-width: 639px) 342px, 628px" alt="Debug view of PicoRV32 m06 at p03_branches mem_addr Edge 122: the causal flow to the reg_out write at Edge 121 by L1806, its evidence, and the Verilog source" width="1200" height="900" loading="lazy" decoding="async"></figure>
           </li>
         </ol>
       </div>
