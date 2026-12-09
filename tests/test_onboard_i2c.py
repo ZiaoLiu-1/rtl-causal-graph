@@ -1,9 +1,11 @@
 """examples/i2c: a third design, onboarded by an agent that had only skills/onboard-design/SKILL.md.
 
 The planted line is in a combinational `always @*` block (`data_next = s_axis_data_tdata & 8'h7f;`, line 524).
-The origin query names the clocked write one step downstream (`data_reg <= data_next;`, line 836), not line 524.
-These tests record that as a documented limit. The shipped store is opened read-only. The rebuild needs
-iverilog, vvp and yosys on PATH and is skipped otherwise.
+origin_for_check names the clocked write one step downstream (`data_reg <= data_next;`, line 836), not line 524;
+the agent that onboarded the design found this, and the first version of these tests recorded it as a limit.
+The store now also holds combinational writes (CombWrite), and origin_with_comb names line 524, alone, for both
+failing checks. The rows of the three older queries are unchanged. The shipped store is opened read-only. The
+rebuild needs iverilog, vvp and yosys on PATH and is skipped otherwise.
 """
 from pathlib import Path
 import json
@@ -31,6 +33,10 @@ CHECKS = ['t01_write:sda_o:98', 't01_write:sda_t:98']
 EVERY = [(836, 'data_reg <= data_next;', f'{SRC}:836'), (861, 'sda_o_reg <= sda_o_next;', f'{SRC}:861')]
 ORIGIN = dict(signal='data_reg', edge=97, line=836, value='0x25', golden='0xa5', inputs=3, hops=2,
               source=f'{SRC}:836')
+COMB = dict(signal='data_next', edge=97, line=PLANTED_LINE, kind='comb', written_at=CLOCKED_WRITE, hops=2,
+            source=f'{SRC}:{PLANTED_LINE}')
+COMB_GUARDS = dict(signal='data_next', edge=97, line=PLANTED_LINE, kind='comb', guards=[324, 329, 522], hops=2,
+                   source=f'{SRC}:{PLANTED_LINE}', guards_source=[f'{SRC}:324', f'{SRC}:329', f'{SRC}:522'])
 GUARDS = dict(signal='data_reg', edge=97, line=836, guards=[522, 329, 324], hops=2, source=f'{SRC}:836',
               guards_source=[f'{SRC}:522', f'{SRC}:329', f'{SRC}:324'])
 
@@ -55,17 +61,24 @@ class StoreChecks:
                 origin_lines.update(r['line'] for r in rows)
                 rows = run(con, load_query(QD / 'origin_with_guards.cypher'), {'obs': check}, lm)
                 self.assertEqual(rows, [GUARDS], check)
-            # the documented limit: the changed combinational line is not an origin line and not a guard
+                rows = run(con, load_query(QD / 'origin_with_comb.cypher'), {'obs': check}, lm)
+                self.assertEqual(rows, [COMB], check)
+                rows = run(con, load_query(QD / 'origin_with_comb_guards.cypher'), {'obs': check}, lm)
+                self.assertEqual(rows, [COMB_GUARDS], check)
+            # the older queries still stop at the clocked write
             self.assertEqual(origin_lines, {CLOCKED_WRITE})
-            self.assertNotIn(PLANTED_LINE, origin_lines)
-            self.assertNotIn(PLANTED_LINE, GUARDS['guards'])
             self.assertNotIn(PLANTED_LINE, [r['line'] for r in every])
+            # the CombWrite behind the answer: data_next differs (0x25 against 0xa5), its five inputs do not
+            comb = [dict(r) for r in con.execute(
+                "MATCH (c:CombWrite)-[:AT]->(:Line {no: $no}) RETURN DISTINCT c.value AS value, "
+                "c.ref_value AS golden, c.inputs AS inputs, c.diff_inputs AS diff_inputs", {'no': PLANTED_LINE})]
+            self.assertEqual(comb, [dict(value='0x25', golden='0xa5', inputs=5, diff_inputs=0)])
         finally:
             con.close()
 
 
 class I2cStore(StoreChecks, unittest.TestCase):
-    def test_two_process_style_origin_is_the_clocked_write(self):
+    def test_two_process_style_changed_combinational_line_is_named(self):
         self.check_store(EX / 'stores' / 'i2c_master-b01.rl')
 
     def test_planted_line_is_the_one_in_the_combinational_block(self):
