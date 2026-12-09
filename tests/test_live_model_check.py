@@ -82,6 +82,36 @@ class LiveModelCheckTests(unittest.TestCase):
         self.assertTrue(any(a == f'Bearer {FAKE_KEY}' for _m, _p, a, _x in self.stub.requests))
         self.assertEqual(self.server_processes(), [])
 
+    def test_expected_lines_from_a_manifest_and_a_stores_file(self):
+        uart = ROOT / 'examples' / 'uart' / 'stores' / 'uart_loop-h01.rl'
+        stores_file = self.tmp / 'stores.txt'
+        stores_file.write_text(f'# one store per line\n{uart}\n')
+        manifest = self.tmp / 'expect.json'
+        manifest.write_text(json.dumps({str(uart): {'expect': 'rtl/uart_tx.v:97',
+                                                    'check': 't02_binary:m_axis_tdata:86'}}))
+        r = self.run_script(self.env_file(f'OPENAI_API_KEY={FAKE_KEY}\n'), '--stores-file', str(stores_file),
+                            '--expect-file', str(manifest), '--models', 'gpt-6.2-sol')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        result = json.loads(self.out.read_text())
+        [res] = result['results']
+        self.assertEqual((res['check'], res['expected'], res['lead_is_expected'], res['lead_is_origin']),
+                         ('t02_binary:m_axis_tdata:86', 'rtl/uart_tx.v:97', True, True))
+        self.assertEqual(result['expected_totals'], {'gpt-6.2-sol': {'lead_is_expected': 1, 'asks': 1}})
+        self.assertIn('lead_is_expected', r.stdout.splitlines()[0])
+        self.assertIn('gpt-6.2-sol: lead is the expected line 1/1', r.stdout)
+        # --expect on the command line; a wrong expectation is counted as a miss.
+        r = self.run_script(self.env_file(f'OPENAI_API_KEY={FAKE_KEY}\n'), '--stores', str(uart),
+                            '--expect', f'{uart}=rtl/uart_tx.v:96', '--models', 'gpt-6.2-sol')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        [res] = json.loads(self.out.read_text())['results']
+        self.assertEqual((res['expected'], res['lead_is_expected']), ('rtl/uart_tx.v:96', False))
+        # Without an expectation the columns are absent.
+        r = self.run_script(self.env_file(f'OPENAI_API_KEY={FAKE_KEY}\n'), '--stores', str(uart),
+                            '--models', 'gpt-6.2-sol')
+        self.assertNotIn('lead_is_expected', r.stdout)
+        self.assertNotIn('expected', json.loads(self.out.read_text())['results'][0])
+        self.assertEqual(self.server_processes(), [])
+
     def test_wrong_key_fails_clearly_without_echoing_it(self):
         r = self.run_script(self.env_file(f"OPENAI_API_KEY='{WRONG_KEY}'\n"), '--stores', 'm01', '--quick')
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)

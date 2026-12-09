@@ -1,17 +1,16 @@
 """The Ask agent's find_origin tool and the claim retry loop, end to end against tests/openai_stub.py.
 
 find_origin runs onboard/queries/origin_for_check.cypher and origin_with_guards.cypher (embedded copies only
-when a file is missing), and origin_with_comb*.cypher when those files exist and the store has CombWrite nodes.
-The loops: m06 (archived_suite, origin line 1806), UART (local_store, store line 98 = rtl/uart_tx.v:97) and an
-I2C store with CombWrite nodes (comb line 524, clocked write 836). That I2C store and its two query files come
-from the fable/general branch until it is merged here (then the shipped files are used); without either the
-I2C test is skipped. Stores are copied before a server starts on them.
+when a file is missing), and origin_with_comb*.cypher whenever those files exist; the first origin_with_comb row
+is the answer. The loops cover its three kinds: a write (m06, archived_suite, line 1806; UART, local_store, store
+line 98 = rtl/uart_tx.v:97), a combinational statement (the shipped I2C store: line 524, clocked write 836) and a
+changed condition (a small design with a planted condition change, built here with onboard/build_store.py; needs
+iverilog, vvp and yosys). Stores are copied before a server starts on them.
 """
 from contextlib import closing
 import json
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -24,37 +23,26 @@ import tools  # noqa: E402
 import workspace_store as ws  # noqa: E402
 from openai_stub import OpenAIStub  # noqa: E402
 from test_claim_validator_local import FAKE_KEY, Server  # noqa: E402
+from test_constructs import CLOCKED_COND, COND_STIM, TOOLS, Built  # noqa: E402
 
 ROOT = ws.ROOT
 QUERIES = ROOT / 'onboard' / 'queries'
-COMB_FILES = ('origin_with_comb.cypher', 'origin_with_comb_guards.cypher')
 UART = dict(case='uart_loop-h01', store=ROOT / 'examples/uart/stores/uart_loop-h01.rl', obs_n=50,
             obs='t02_binary:m_axis_tdata:86')
+I2C = ROOT / 'examples/i2c/stores/i2c_master-b01.rl'
 I2C_OBS, I2C_OBS_N = 't01_write:sda_o:98', 95
 M06_OBS_N = 334
 QUESTION = 'Why is this output wrong?'
 
 
-def comb_fixture(tmp):
-    """(store, query dir) for an I2C store with CombWrite nodes and the comb query files, or None."""
-    store, queries = tmp / 'i2c_master-b01.rl', tmp / 'queries'
-    shipped = ROOT / 'examples/i2c/stores/i2c_master-b01.rl'
-    queries.mkdir()
-    for f in QUERIES.glob('*.cypher'):
-        shutil.copyfile(f, queries / f.name)
-    if all((QUERIES / f).is_file() for f in COMB_FILES) and comb_count(shipped):
-        shutil.copyfile(shipped, store)
-        shutil.copyfile(shipped.with_name('i2c_master-b01.files.json'), tmp / 'i2c_master-b01.files.json')
-        return store, queries
-    wanted = {store: 'examples/i2c/stores/i2c_master-b01.rl',
-              tmp / 'i2c_master-b01.files.json': 'examples/i2c/stores/i2c_master-b01.files.json',
-              **{queries / f: f'onboard/queries/{f}' for f in COMB_FILES}}
-    for dest, rel in wanted.items():
-        got = subprocess.run(['git', 'show', f'fable/general:{rel}'], cwd=ROOT, capture_output=True, timeout=60)
-        if got.returncode:
-            return None
-        dest.write_bytes(got.stdout)
-    return (store, queries) if comb_count(store) else None
+def copy_store(store, dest_dir):
+    """The store and its .files.json line map, copied into dest_dir."""
+    out = dest_dir / store.name
+    shutil.copyfile(store, out)
+    side = store.with_name(store.name[:-3] + '.files.json')
+    if side.is_file():
+        shutil.copyfile(side, dest_dir / side.name)
+    return out
 
 
 def comb_count(store):
@@ -83,13 +71,15 @@ class FindOriginToolTests(unittest.TestCase):
     def test_origin_rows_from_the_query_files(self):
         res = self.tools.call('find_origin', {'obs': UART['obs_n']})
         self.assertEqual(res['query_source'], {
-            'origin_for_check': 'file onboard/queries/origin_for_check.cypher',
-            'origin_with_guards': 'file onboard/queries/origin_with_guards.cypher'})
+            name: f'file onboard/queries/{name}.cypher' for name in (
+                'origin_for_check', 'origin_with_guards', 'origin_with_comb', 'origin_with_comb_guards')})
         [row] = res['origin']
         self.assertEqual((row['line'], row['source'], row['hops'], row['signal'], row['value'], row['golden']),
                          (98, 'rtl/uart_tx.v:97', 12, 'uart_inst.uart_tx_inst.data_reg', '0x125', '0x1a5'))
         self.assertEqual(res['origin_guards'][0]['guards_source'], ['rtl/uart_tx.v:89', 'rtl/uart_tx.v:86'])
-        self.assertNotIn('comb_origin', res)
+        # origin_with_comb runs on every store; here its first row is the same write (kind 'write').
+        self.assertEqual([(r['kind'], r['line'], r['n']) for r in res['best_origin']], [('write', 98, row['n'])])
+        self.assertEqual(res['answer']['kind'], 'write')
         names = [entry['name'] for entry in self.graph.log]  # the page shows these queries
         self.assertIn('Divergence origin (origin_for_check)', names)
         self.assertIn('Divergence origin (origin_with_guards)', names)
@@ -112,6 +102,8 @@ class FindOriginToolTests(unittest.TestCase):
             res = self.tools.call('find_origin', {'obs': UART['obs_n']})
         self.assertEqual(res['origin'][0]['line'], 98)
         self.assertTrue(all(src.startswith('embedded copy') for src in res['query_source'].values()))
+        self.assertEqual(set(res['query_source']), {'origin_for_check', 'origin_with_guards'})
+        self.assertEqual(res['answer']['line'], 98)  # the plain row answers when origin_with_comb is missing
 
     def test_no_origin_row_is_said_plainly(self):
         passing = self.graph.q('A passing check', 'MATCH (o:Obs {fail: false}) RETURN o.n AS n LIMIT 1')[0]['n']
@@ -158,10 +150,10 @@ class OriginLoopHttpTests(unittest.TestCase):
 
     def assert_loop(self, ask, line, scope_kind, lead):
         self.assertEqual([s['tool'] for s in ask['steps']], ['find_origin', 'submit_claim'])
-        [origin] = origin_steps(ask)[0]['origin_evidence']['origin']
-        self.assertEqual(origin['line'], line)
-        self.assertEqual(ask['proposed_claim']['claim']['event_n'], origin['n'])
-        self.assertEqual(ask['proposed_claim']['claim']['value'], origin['value'])
+        write = origin_steps(ask)[0]['origin_evidence']['answer']['written_to']
+        self.assertEqual(write['line'], line)  # the cited event is always the clocked write
+        self.assertEqual(ask['proposed_claim']['claim']['event_n'], write['event_n'])
+        self.assertEqual(ask['proposed_claim']['claim']['value'], write['value'])
         validation = ask['claim_validation']
         self.assertEqual((validation['status'], validation['reason'], validation['scope']['kind']),
                          ('supported', 'VALUE_MATCH', scope_kind))
@@ -182,10 +174,7 @@ class OriginLoopHttpTests(unittest.TestCase):
         self.assertEqual(evidence['answer']['kind'], 'write')
 
     def test_uart_origin_loop_and_claim_retry(self):
-        store = self.tmp / UART['store'].name
-        shutil.copyfile(UART['store'], store)
-        shutil.copyfile(UART['store'].with_name('uart_loop-h01.files.json'), self.tmp / 'uart_loop-h01.files.json')
-        srv = self.start(store)
+        srv = self.start(copy_store(UART['store'], self.tmp))
         evidence = self.assert_loop(self.ask(srv, UART['case'], UART['obs_n']), 98, 'local_store',
                                     "Divergence origin: `rtl/uart_tx.v:97` (store line 98) "
                                     "`data_reg <= {1'b1, s_axis_tdata & 8'h7f};`")
@@ -207,11 +196,7 @@ class OriginLoopHttpTests(unittest.TestCase):
         self.assertTrue(ask['answer'].startswith('Divergence origin: `rtl/uart_tx.v:97` (store line 98)'))
 
     def test_i2c_combinational_origin_loop(self):
-        fixture = comb_fixture(self.tmp)
-        if fixture is None:
-            self.skipTest('no I2C store with CombWrite nodes and comb query files (fable/general not available)')
-        store, queries = fixture
-        srv = self.start(store, query_dir=queries)
+        srv = self.start(copy_store(I2C, self.tmp))
         ask = self.ask(srv, 'i2c_master-b01', I2C_OBS_N)
         # The combinational line leads; the clocked write at 836 is named as where it is written, and is the
         # event cited (the combinational line itself is not validated, and the answer says so).
@@ -219,15 +204,51 @@ class OriginLoopHttpTests(unittest.TestCase):
                                     "Divergence origin: `rtl/i2c_master.v:524` `data_next = s_axis_data_tdata & "
                                     "8'h7f;`: `data_next` is 0x25 where the reference run has 0xa5; written to "
                                     "`data_reg` at `rtl/i2c_master.v:836`, 2 hops from the failing pin.")
-        self.assertEqual((evidence['answer']['kind'], evidence['answer']['written_to']['line']), ('combinational', 836))
+        self.assertEqual((evidence['answer']['kind'], evidence['answer']['written_to']['line']), ('comb', 836))
         self.assertIn('the combinational line is derived from the graph\'s CombWrite record and is not itself '
                       'validated', ask['answer'])
-        [comb] = evidence['comb_origin']
+        [comb] = evidence['best_origin']
         self.assertEqual((comb['line'], comb['kind'], comb['written_at'], comb['source']),
                          (524, 'comb', 836, 'rtl/i2c_master.v:524'))
-        self.assertEqual(comb['write_n'], evidence['origin'][0]['n'])
+        self.assertEqual(comb['n'], evidence['origin'][0]['n'])
         self.assertEqual(set(evidence['query_source']),
                          {'origin_for_check', 'origin_with_guards', 'origin_with_comb', 'origin_with_comb_guards'})
+
+
+@unittest.skipUnless(TOOLS, 'iverilog, vvp and yosys are needed on PATH')
+class ConditionOriginHttpTests(unittest.TestCase):
+    """A planted condition change (`a > 5` -> `a > 4`) in a small clocked design, built with build_store.py."""
+
+    def test_condition_origin_loop(self):
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (tmp / 'build').mkdir()
+        built = Built(tmp / 'build', CLOCKED_COND, COND_STIM, "if (a > 4'd5) begin", "if (a > 4'd4) begin", ['q'])
+        self.assertEqual(built.rc, 0, built.stdout + built.stderr)
+        store = copy_store(built.store, tmp)
+        with closing(ws._require_relate().connect(str(store), read_only=True)) as db:
+            checks = ws._q(db, 'MATCH (o:Obs {fail: true}) RETURN o.id AS id, o.n AS n')
+        first = min(checks, key=lambda c: int(c['id'].rsplit(':', 1)[1]))
+        stub = OpenAIStub([FAKE_KEY], origin_checks={first['id']}).start()
+        self.addCleanup(stub.stop)
+        srv = Server(tmp, store, stub.base_url)
+        self.addCleanup(srv.stop)
+        self.assertEqual(srv.post('/api/model/connect', {'key': FAKE_KEY})[0], 200)
+        code, ask = srv.post('/api/ask', {'case': store.stem, 'page': {'obs': first['n']}, 'question': QUESTION})
+        self.assertEqual(code, 200, ask)
+        evidence = origin_steps(ask)[0]['origin_evidence']
+        found = evidence['answer']
+        self.assertEqual((found['kind'], found['line']), ('condition', built.line))
+        self.assertTrue(evidence['answer_lead'].startswith(
+            f"Divergence origin: the condition at `rtl/t.v:{built.line}` `end else if (a > 4'd4) begin` took a different "
+            "branch than in the reference run while the signals it reads match; it feeds the write to `q_reg` at "
+            "`rtl/t.v:"), evidence['answer_lead'])
+        self.assertTrue(ask['answer'].startswith(evidence['answer_lead']))
+        self.assertIn("the condition line is derived from the graph's recorded changed guards and is not itself "
+                      'validated', ask['answer'])
+        validation = ask['claim_validation']
+        self.assertEqual((validation['status'], validation['scope']['kind']), ('supported', 'local_store'))
+        self.assertEqual(ask['proposed_claim']['claim']['event_n'], found['written_to']['event_n'])
+        self.assertEqual(validation['evidence_rows'][0]['line'], found['written_to']['line'])
 
 
 if __name__ == '__main__':
