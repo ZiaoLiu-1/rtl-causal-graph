@@ -22,6 +22,11 @@ expanded once; the slice jumps to the latest earlier assignment that went anothe
 assignment was expanded with at least as many remaining control hops stops there."""
 import re, bisect
 from rtlmap import RtlMap
+
+# flops with an asynchronous reset ($adff) or load ($aldff): traced. Others are not; the build warns about them.
+ASYNC = ('$adff', '$aldff')
+UNSUPPORTED_SEQ = ('$sdff', '$adffe', '$sdffe', '$aldffe', '$dffsr', '$dffsre', '$dlatch', '$adlatch', '$dlatchsr',
+                   '$sdffce')
 from rtlil import Process, Rtlil, parse_src
 
 class Slicer:
@@ -55,7 +60,7 @@ class Slicer:
                            if 'posedge' in proc.syncs for reg, bits in proc.assigns.items() for bit in bits}
         assigned.update(reg for reg, _ in self.top_writes)
         for cn, c in D.cells.items():
-            if c['type'] not in ('$dff', '$adff', '$sdff', '$dffe'): continue
+            if c['type'] not in ('$dff', '$adff', '$aldff', '$sdff', '$dffe'): continue
             q = set(b for b in c['connections']['Q'] if not isinstance(b, str))
             best = None                                        # prefer the name the always-block assigns
             for n, v in D.m['netnames'].items():
@@ -106,7 +111,8 @@ class Slicer:
         self.log = None                                      # set to [] to record (reg, bits, edge, line)
         self.walk_cache, self.vals_cache, self.al_cache, self.label_cache, self.sig_cache = {}, {}, {}, {}, {}
         self.parallel_case_conflicts = []
-        self.unsupported_cells = set()
+        self.unsupported_cells = {}        # cell type -> cells the slice reached and could not follow
+        self.async_cache = {}
 
     # ---- structure helpers ----------------------------------------------------
     def width(self, c):
@@ -466,20 +472,73 @@ class Slicer:
         stmt = next((cs for cs in reversed(path) if cs is not None and cs.assigns_bit(reg, off)), None)
         if stmt is None:
             stmt = self.top_writes.get((reg, off))
+            info = self.async_info(cn_dff) if D.cells[cn_dff]['type'] in ASYNC else None
+            if info and info['normal'] is not None and info['normal'].assigns_bit(reg, off):
+                stmt = info['normal']                          # Yosys took the reset branch out of D
         if own and stmt is not None and not expr: own = False      # an explicit `x <= x` statement ran
         if own: stmt = None
         dec = ((stmt.key() if stmt else None), stmt, inner)
         self.walk_cache[key] = (dec, own)
         return dec, own
 
+    def async_info(self, cn):
+        """Asynchronous reset or load of a flop ($adff, $aldff): its control bit, active level, the source
+        line of the `if` that tests it, and the branches of that `if` (override, normal). Cached."""
+        if cn in self.async_cache:
+            return self.async_cache[cn]
+        c = self.D.cells[cn]
+        port, pol = ('ARST', 'ARST_POLARITY') if c['type'] == '$adff' else ('ALOAD', 'ALOAD_POLARITY')
+        level = '1' if str(c['parameters'].get(pol, '1')).lstrip('0') else '0'
+        info = dict(bit=c['connections'][port][0], level=level, line=None, override=None, normal=None)
+        # the always block: the process whose source range is the flop's (Yosys gives the flop the block's src)
+        rg = self.rng.get(cn)
+        proc = next((p for p in self.P.processes if rg and p.src and p.src[0] == rg[0] and p.src[2] == rg[2]
+                     and p.switches), None)
+        sw = next((x for x in proc.switches if x.cases), None) if proc is not None else None
+        if sw is not None:
+            # Yosys accepts an asynchronous reset only as the first `if` of the block. Which branch is the
+            # reset: the one taken when the switch signal equals the active level, when that signal is the
+            # control bit itself; else (a negation such as `!rst_n`, removed from the netlist) the `if` arm.
+            bits = self.sig_bits(sw.sig)
+            arm = next((x for x in sw.cases if not x.is_default), None)
+            other = next((x for x in sw.cases if x is not arm), None)
+            if bits == [info['bit']] and arm is not None and level not in ''.join(arm.patterns):
+                arm, other = other, arm
+            info.update(line=(arm.src[0] if arm is not None and arm.src and sw.is_if else sw.src[0] if sw.src else None),
+                        override=arm, normal=other)
+        self.async_cache[cn] = info
+        return info
+
+    def async_time(self, cn, k):
+        """A sample time at which the asynchronous control of flop cn is active between edge k and edge
+        k+1 (just before edge k, or just before edge k+1), or None. Pulses that cover neither sample are
+        not seen: the waveform is read at clock-edge samples."""
+        info = self.async_info(cn)
+        E = self.D.edges
+        for tm in (E[k] - 1, E[k + 1] - 1 if k + 1 < len(E) else E[k] + 1):
+            if self.D.bit(info['bit'], tm) == info['level']:
+                return tm
+        return None
+
+    def async_dec(self, cn, i):
+        """decision for an asynchronous override of bit i of flop cn: the reset (or load) branch."""
+        case = self.async_info(cn)['override']
+        return ((case.key() if case is not None else None), case, ('async', cn))
+
     def last_assignment(self, cn, i, k, root, branch_seen, hops):
         """(edge index, dec, own) of the assignment that explains bit i of register cn sampled before edge k+1."""
         dbit = self.D.cells[cn]['connections']['D'][i]
+        overridable = self.D.cells[cn]['type'] in ASYNC
         if root:
+            if overridable and self.async_time(cn, k) is not None:
+                return k, self.async_dec(cn, i), False
             dec, own = self.walk(cn, dbit, self.D.edges[k] - 1, i)
             return k, dec, own
         while k >= 0:                                          # last assignment, loop-compressed
-            dec, own = self.walk(cn, dbit, self.D.edges[k] - 1, i)
+            if overridable and self.async_time(cn, k) is not None:
+                dec, own = self.async_dec(cn, i), False
+            else:
+                dec, own = self.walk(cn, dbit, self.D.edges[k] - 1, i)
             inner = dec[2]
             ambiguous_hold = (own and inner is not None and inner[1] not in ('0', '1')
                               and self.D.cells[inner[0]]['type'] == '$mux')
@@ -559,15 +618,15 @@ class Slicer:
                 c = D.cells[cn]; ty = c['type']; conn = c['connections']
                 idx = sorted(set(D.driver[b][2] for b in gb))
                 r = self.rng.get(cn)
-                if ty in ('$adff', '$sdff', '$aldff', '$adffe', '$sdffe', '$dlatch', '$dlatchsr'):
-                    self.unsupported_cells.add(ty)
+                if ty in UNSUPPORTED_SEQ:
+                    self.unsupported_cells.setdefault(ty, set()).add(cn)
                     if G is not None:
                         node((cn, tuple(idx), t, 'unsupported_seq'), parent, via,
                              kind='unsupported_seq', cell=cn, cell_type=ty,
                              reg=self.regname.get(cn) or D.bitname.get(gb[0], ('?', 0))[0],
                              bits=idx, t=t, hops=hops)
                     continue
-                if ty in ('$dff', '$dffe'):
+                if ty in ('$dff', '$dffe') + ASYNC:
                     reg = self.regname.get(cn) or D.bitname.get(gb[0], ('?', 0))[0]
                     k0 = bisect.bisect_right(D.edges, t) - 1
                     if k0 < 0: continue
@@ -616,6 +675,21 @@ class Slicer:
                                 for line in self.referenced_aliases(dec[1].references.get(reg, ())):
                                     touch(nid, line, 'assign')
                             if self.log is not None: self.log.append((reg, tuple(ii), k, al))
+                        if ty in ASYNC:
+                            # asynchronous reset / load: its signal is a control cause of every write, and an
+                            # override takes its value from the constant (reset) or the AD input (load)
+                            info = self.async_info(cn)
+                            override = dec is not None and dec[2] == ('async', cn)
+                            if info['line']:
+                                touch(nid, info['line'], 'decision')
+                            if hops > 0:
+                                tc = self.async_time(cn, k) if override else tw
+                                stack.append(([info['bit']], tc, hops - 1, False, nid, 'control'))
+                            if override:
+                                if ty == '$aldff':
+                                    stack.append(([conn['AD'][i] for i in ii], self.async_time(cn, k), hops,
+                                                  False, nid, 'data'))
+                                continue
                         stack.append(([conn['D'][i] for i in ii], tw, hops, False, nid, 'data'))
                     continue
                 mk = (cn, tuple(idx) if ty in ('$mux', '$pmux', '$memrd', '$memrd_v2') else None, t, hops, root)

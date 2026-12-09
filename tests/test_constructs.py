@@ -1,0 +1,123 @@
+"""Small designs built from source for coding styles beyond PicoRV32, uart and i2c.
+
+Each test writes a Verilog module, a stimulus and a planted change into a temporary folder, builds a store with
+onboard/build_store.py and checks what the queries name. They need iverilog, vvp and yosys on PATH and are
+skipped otherwise. Nothing is written inside the repo.
+"""
+from pathlib import Path
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'onboard'))
+import build_store as bs  # noqa: E402
+from query import failing_checks, load_query, run  # noqa: E402
+
+import relate  # noqa: E402
+
+QD = ROOT / 'onboard' / 'queries'
+TOOLS = all(shutil.which(t) for t in ('iverilog', 'vvp', 'yosys'))
+
+
+def line_of(text, needle):
+    return next(i for i, ln in enumerate(text.split('\n'), 1) if needle in ln)
+
+
+class Built:
+    """One design + one planted change, built into a temporary folder."""
+
+    def __init__(self, td, rtl, stim, before, after, outputs, top='t', files=None, extra=None):
+        td = Path(td)
+        (td / 'rtl').mkdir(exist_ok=True)
+        (td / 'stim').mkdir(exist_ok=True)
+        (td / 'rtl' / 't.v').write_text(rtl)
+        for name, text in (files or {}).items():
+            (td / name).parent.mkdir(parents=True, exist_ok=True)
+            (td / name).write_text(text)
+        (td / 'stim' / 't01.stim').write_text(stim)
+        self.line = line_of(rtl, before)
+        (td / 'bug.json').write_text(json.dumps(dict(id='c01', file='rtl/t.v', line=self.line, op='EDIT',
+                                                     before=before, after=after)))
+        cfg = dict(name='t', sources=['rtl/t.v'], top=top, clock='clk', outputs=outputs,
+                   stimuli=['stim/t01.stim'], bug='bug.json')
+        cfg.update(extra or {})
+        (td / 't.json').write_text(json.dumps(cfg))
+        self.cfg, self.store = td / 't.json', td / 't-c01.rl'
+        r = subprocess.run([sys.executable, str(ROOT / 'onboard' / 'build_store.py'), str(self.cfg),
+                            '--out', str(self.store)], capture_output=True, text=True, timeout=600)
+        self.rc, self.stdout, self.stderr = r.returncode, r.stdout, r.stderr
+
+    def lines(self, query, guards=False):
+        """{failing check: set of lines named by the query} (with guards: plus its guard lines)."""
+        con = relate.connect(str(self.store), read_only=True)
+        try:
+            out = {}
+            for check in failing_checks(con):
+                rows = run(con, load_query(QD / f'{query}.cypher'), {'obs': check})
+                ls = {r['line'] for r in rows}
+                if guards:
+                    ls |= {g for r in rows for g in (r.get('guards') or []) if g is not None}
+                out[check] = ls
+            return out
+        finally:
+            con.close()
+
+    def count(self, cypher):
+        con = relate.connect(str(self.store), read_only=True)
+        try:
+            return [dict(r) for r in con.execute(cypher)][0]['n']
+        finally:
+            con.close()
+
+
+ASYNC = """module t (
+    input  wire       clk,
+    input  wire       rst_n,
+    input  wire       en,
+    input  wire [3:0] a,
+    output wire [3:0] q
+);
+reg [3:0] q_reg;
+always @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+        q_reg <= 4'd0;
+    end else begin
+        if (en) begin
+            q_reg <= q_reg + a;
+        end
+    end
+end
+assign q = q_reg;
+endmodule
+"""
+ASYNC_STIM = """inputs: rst_n en a
+2 0 0 0
+2 1 1 3
+2 1 0 3
+1 0 0 0
+3 1 1 5
+"""
+
+
+@unittest.skipUnless(TOOLS, 'iverilog, vvp and yosys are needed on PATH')
+class AsyncReset(unittest.TestCase):
+    def test_async_reset_flop_is_traced(self):
+        with tempfile.TemporaryDirectory() as td:
+            b = Built(td, ASYNC, ASYNC_STIM, 'q_reg <= q_reg + a;', 'q_reg <= q_reg + a + 4\'d1;', ['q'])
+            self.assertEqual(b.rc, 0, b.stdout + b.stderr)
+            self.assertGreater(b.count('MATCH ()-[c:CAUSED_BY]->() RETURN count(c) AS n'), 0)
+            self.assertNotIn('not traced', b.stdout)
+            origin = b.lines('origin_for_check')
+            first = min(origin, key=lambda c: int(c.rsplit(':', 1)[1]))
+            self.assertEqual(origin[first], {b.line})
+            # the reset is a control cause: rst_n is an input port of the writes, the reset `if` a guard
+            self.assertGreater(b.count("MATCH (e:Event) WHERE 'rst_n' IN coalesce(e.input_ports, []) "
+                                       "RETURN count(e) AS n"), 0)
+
+
+if __name__ == '__main__':
+    unittest.main()
