@@ -20,6 +20,8 @@ DEFAULT_MODELS = ('gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna', 'stub-extra-mode
 # any other observation gets (event_n, claim_value) below.
 DEFAULT_CLAIMS = {
     'p03_branches:mem_addr:122': (0, '0x00000004'),  # picorv32-m06, supported by the validator
+    't02_binary:m_axis_tdata:86': (0, '0x25'),        # examples/uart uart_loop-h01 (local_store scope)
+    't01_write:sda_o:98': (0, '0x0'),                 # examples/i2c i2c_master-b01 (local_store scope)
 }
 
 

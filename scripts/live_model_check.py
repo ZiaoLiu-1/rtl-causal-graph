@@ -11,7 +11,7 @@ What it does (standard library only):
      that request body) -> /api/model/select -> /api/ask for each model on each store -> the negative control
      (a deliberately false claim sent to /api/workflow/verdict, which must answer 422) -> DELETE /api/model/key
      -> /api/status shows no key;
-  4. writes --out (JSON) and prints a table. Before finishing it scans the JSON text, the printed table and the
+  4. writes --out (JSON) and prints a table (its scope column: archived_suite or local_store for each claim). Before finishing it scans the JSON text, the printed table and the
      servers' logs for the key and for every 12-character piece of it; a hit deletes the output file.
 
 Exit code: 0 when every selected model produced at least one validator-supported claim on at least one store;
@@ -288,6 +288,8 @@ def ask_once(srv, store, check, model, a):
         claims.append({'kind': args.get('kind'), 'event_n': args.get('event_n'), 'field': args.get('field'),
                        'value': args.get('value'), 'obs_id': args.get('obs_id'),
                        'status': v.get('status'), 'reason': v.get('reason'),
+                       'scope': (v.get('scope') or {}).get('kind'),
+                       'scope_store_sha256': (v.get('scope') or {}).get('store_sha256'),
                        'evidence_lines': sorted({r.get('line') for r in v.get('evidence_rows') or [] if r.get('line')}),
                        'args': args})
     final = res.get('claim_validation') or {}
@@ -310,7 +312,8 @@ def negative_control(srv, store, claim, evidence_rows):
         return {**out, 'ran': False, 'note': 'no model claim was available to alter'}
     false_claim = {**claim, 'field': claim.get('field') or 'value', 'value': wrong_value(claim, evidence_rows)}
     st, v = srv.request('POST', '/api/workflow/claim/validate', {'case': store['case'], 'claim': false_claim})
-    out['validator'] = {'status': v.get('status'), 'reason': v.get('reason')} if st == 200 and isinstance(v, dict) else {'http': st}
+    out['validator'] = ({'status': v.get('status'), 'reason': v.get('reason'), 'scope': (v.get('scope') or {}).get('kind')}
+                        if st == 200 and isinstance(v, dict) else {'http': st})
     st, bug = srv.request('POST', '/api/workflow/bug', {'case': store['case'], 'obs_ids': [claim['obs_id']],
                                                          'actor': 'dv', 'title': 'live model check'})
     if st != 200 or not isinstance(bug, dict) or 'bug' not in bug:
@@ -421,15 +424,16 @@ def summarize(sessions, models):
             u = r.get('usage') or {}
             tokens = u.get('total_tokens') or ((u.get('input_tokens') or 0) + (u.get('output_tokens') or 0)) or '-'
             lines = ','.join(f'L{n}' for n in r.get('answer_source_lines') or []) or '-'
+            scopes = ' '.join(sorted({c.get('scope') or '-' for c in claims})) or '-'
             rows.append([r['model_requested'], s['store'], r.get('http_status'), f'{r.get("wall_seconds", 0):.1f}',
-                         r.get('model_reported') or '-', len(claims), ' '.join(verdicts), lines, tokens])
+                         r.get('model_reported') or '-', len(claims), ' '.join(verdicts), scopes, lines, tokens])
     failures = [f'FAIL {m}: no validator-supported claim on any store ({"; ".join(reasons.get(m) or ["not asked"])})'
                 for m in models if not supported[m]]
     return rows, failures
 
 
 def render_table(rows, sessions, total):
-    head = ['model', 'store', 'HTTP', 'secs', 'reported', 'claims', 'validator', 'line', 'tokens']
+    head = ['model', 'store', 'HTTP', 'secs', 'reported', 'claims', 'validator', 'scope', 'line', 'tokens']
     table = [head] + [[str(c) for c in r] for r in rows]
     widths = [max(len(r[i]) for r in table) for i in range(len(head))]
     out = ['  '.join(c.ljust(w) for c, w in zip(r, widths)).rstrip() for r in table]
