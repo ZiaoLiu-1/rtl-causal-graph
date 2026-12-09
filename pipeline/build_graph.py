@@ -9,7 +9,9 @@ Graph written to the store:
   (:CaseMeta)                      design, tests, outputs, counts, and the planted change when there is one
   (:Line {no, text})               the source, one node per line
   (:Obs {n, id, test, out, ...})   one checked output value
-  (:Event {n, id, signal, edge, value, pre_value, ...})   one register or memory write on a failure's cause tree
+  (:Event {n, id, signal, edge, value, pre_value, budget, ...})   one register or memory write on a failure's cause
+                                   tree; budget = control hops that were still followed from it (0: its
+                                   conditions were not traced)
   (:WaveSample {test, edge, ...})  watched registers and outputs at every edge of a test that failed
   (Obs)-[:ROOT_EVENT]->(Event)     the wrong pin value
   (Event)-[:CAUSED_BY {hop, via_kind, via_line}]->(Event)
@@ -298,7 +300,8 @@ for test in tests:
                 ev_rows.append(dict(id=eid(key), obs=oid, kind='pin_mismatch', signal=out, edge=k, time_ns=tns(k),
                                     rel_edge=r, value=val_h, expected_value=exp_h, step=0,
                                     pre_value=hexv(Dm.word(mb, E[k - 1] - 1), len(mb)) if k >= 1 else None,
-                                    bit_mask=root_diff_mask, ref_value=exp_h, delta='different', **evidence))
+                                    bit_mask=root_diff_mask, ref_value=exp_h, delta='different', budget=args.hops,
+                                    **evidence))
                 root_rows.append(dict(o=oid, e=eid(key)))
                 root_line = at_out or (ev_lines.get(fold) if fold is not None else None)
                 if root_line:
@@ -328,7 +331,8 @@ for test in tests:
                                 kind={'assign': 'assign', 'hold': 'hold', 'mem': 'mem_write'}[n['kind']],
                                 signal=sig, edge=e1, time_ns=tns(e1), rel_edge=rel(e1)[0], value=val,
                                 expected_value=None, step=step[key], pre_value=pre,
-                                bit_mask=bmask, ref_value=ref_val, delta=delta_kind, **evidence))
+                                bit_mask=bmask, ref_value=ref_val, delta=delta_kind, budget=n.get('hops'),
+                                **evidence))
             ln = ev_lines.get(key)
             if ln:
                 at_rows.append(dict(e=eid(key), l=ln))
@@ -488,7 +492,7 @@ load("UNWIND $rows AS r CREATE (:Obs {n: r.n, id: r.id, test: r.test, subcase: r
 load("UNWIND $rows AS r CREATE (:Event {n: r.n, id: r.id, obs: r.obs, kind: r.kind, signal: r.signal, "
      "edge: r.edge, time_ns: r.time_ns, rel_edge: r.rel_edge, value: r.value, pre_value: r.pre_value, "
      "expected_value: r.expected_value, step: r.step, bit_mask: r.bit_mask, ref_value: r.ref_value, delta: r.delta, "
-     "uncertainty: r.uncertainty, input_ports: r.input_ports})", ev_rows)
+     "uncertainty: r.uncertainty, input_ports: r.input_ports, budget: r.budget})", ev_rows)
 for q in ("CREATE INDEX obs_id FOR (o:Obs) ON (o.id)", "CREATE INDEX obs_n FOR (o:Obs) ON (o.n)",
           "CREATE INDEX line_no FOR (l:Line) ON (l.no)", "CREATE INDEX ev_id FOR (e:Event) ON (e.id)",
           "CREATE INDEX ev_n FOR (e:Event) ON (e.n)", "CREATE INDEX wave_test FOR (w:WaveSample) ON (w.test)"):

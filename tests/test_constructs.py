@@ -40,8 +40,9 @@ class Built:
             (td / name).write_text(text)
         (td / 'stim' / 't01.stim').write_text(stim)
         self.line = line_of(rtl, before)
+        whole = rtl.split('\n')[self.line - 1].strip()       # `before` may be part of the line
         (td / 'bug.json').write_text(json.dumps(dict(id='c01', file='rtl/t.v', line=self.line, op='EDIT',
-                                                     before=before, after=after)))
+                                                     before=whole, after=whole.replace(before, after))))
         cfg = dict(name='t', sources=['rtl/t.v'], top=top, clock='clk', outputs=outputs,
                    stimuli=['stim/t01.stim'], bug='bug.json')
         cfg.update(extra or {})
@@ -117,6 +118,14 @@ class AsyncReset(unittest.TestCase):
             # the reset is a control cause: rst_n is an input port of the writes, the reset `if` a guard
             self.assertGreater(b.count("MATCH (e:Event) WHERE 'rst_n' IN coalesce(e.input_ports, []) "
                                        "RETURN count(e) AS n"), 0)
+
+    def test_changed_reset_value_is_named(self):
+        with tempfile.TemporaryDirectory() as td:
+            b = Built(td, ASYNC, ASYNC_STIM, "q_reg <= 4'd0;", "q_reg <= 4'd2;", ['q'])
+            self.assertEqual(b.rc, 0, b.stdout + b.stderr)
+            comb = b.lines('origin_with_comb')
+            first = min(comb, key=lambda c: int(c.rsplit(':', 1)[1]))
+            self.assertEqual(comb[first], {b.line})
 
 
 LATCH = """module t (
