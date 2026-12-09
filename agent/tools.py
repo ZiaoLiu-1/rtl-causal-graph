@@ -48,6 +48,33 @@ EMBEDDED_QUERIES = {
         "ORDER BY hops, edge DESC"),
 }
 BEST_QUERIES = ('origin_with_comb', 'origin_with_comb_guards')  # the best origin, whenever the files exist
+# Which origin_with_comb row leads (then query order). Chosen on the matrix in docs/EVIDENCE.md.
+LEAD_KIND_ORDER = {'condition': 0, 'comb': 1, 'write': 2}
+# Phrases the weak leads use; scripts/live_model_check.py looks for them to tell a hedged answer.
+HEDGE_PHRASES = ('several lines qualify', 'not the origin', 'not the cause', 'may be downstream', 'not rated')
+
+
+def confidence_lead(confidence, body, lines, gap=None):
+    """The answer's first sentence for one origin_with_comb confidence label (body: the location sentence)."""
+    if confidence in ('clean', None):
+        return f'Divergence origin: {body}'
+    if confidence == 'unrated':
+        return (f'Divergence origin: {body} This store was built before confidence ratings were recorded, so '
+                'this answer is not rated.')
+    if confidence == 'tied':
+        named = ', '.join(lines[:3]) + (f' and {len(lines) - 3} more' if len(lines) > 3 else '')
+        return (f'Several lines qualify as the divergence origin ({named}); the graph does not single one out. '
+                f'First listed: {body}')
+    if confidence == 'inputs_differ':
+        return (f'Earliest recorded divergent write, not the origin: {body} The values this write reads already '
+                'differ from the reference run, so the change is upstream of what the graph recorded; this line is '
+                'a place to start reading, not the cause.')
+    if confidence == 'comb_unresolved':
+        return (f'Possible divergence origin: {body} The write reads combinational logic that differs from the '
+                'reference run, but the graph could not narrow the change to one statement in it, so the named line '
+                'may be downstream of the change.')
+    return (f'Possible divergence origin: {body} The cause tree has a gap ({gap or "unknown values"}), so the '
+            'named line may be downstream of the change.')
 
 
 def _onboard_query_module():
@@ -469,25 +496,46 @@ class Tools:
             if origin_query(BEST_QUERIES[1])[0]:
                 run('origin_with_comb_guards', 'best_origin_guards')
         out['query_source'] = sources
-        answer = self.origin_answer(obs_id, out)
+        meta = self.store_meta()
+        answer = self.origin_answer(obs_id, out, meta)
         if answer is None:
             lead = {'answer_lead': 'The origin query returned no row for this check.',
                     'next_step': 'Say so in one sentence, then use trace_value.'}
         else:
             lead = {'answer_lead': answer.pop('lead'), 'answer': answer}
+        if meta['warnings']:
+            lead['store_warnings'] = [w if len(w) <= 200 else w[:197] + '...' for w in meta['warnings'][:3]]
         # The answer first: the model reads the tool result top-down.
         return {**lead, **out}
+
+    def store_meta(self):
+        """Build warnings and folded constants from the store as opened. The agent's graph is a snapshot whose
+        CaseMeta keeps only public fields, so these two lists are read here, read-only, and nothing else."""
+        path = self.source_store or self.g.path
+        try:
+            with closing(relate.connect(str(path), read_only=True)) as db:
+                rows = [plain(dict(r)) for r in db.execute(
+                    'MATCH (m:CaseMeta) RETURN m.warnings AS warnings, m.folded_constants AS folded')]
+        except Exception:
+            rows = []
+        row = rows[0] if len(rows) == 1 else {}
+        return {'warnings': [str(w) for w in row.get('warnings') or []],
+                'folded': [str(f) for f in row.get('folded') or []]}
 
     def source_of(self, line):
         if ONBOARD_QUERY is None or not self._linemap or line is None:
             return None
         return ONBOARD_QUERY.source_of(self._linemap, line)
 
-    def origin_answer(self, obs_id, out):
-        """The one origin the answer should lead with: the first origin_with_comb row (a changed condition, a
-        combinational statement, or the write itself), else the first plain origin row. Includes a ready lead
-        sentence and the clocked write to cite."""
+    def origin_answer(self, obs_id, out, meta=None):
+        """The one origin the answer should lead with, a ready lead sentence, and the clocked write to cite.
+
+        Lead row: among the origin_with_comb rows, a condition first, then a combinational statement, then a write,
+        each in query order (hops, edge descending, line). This order was chosen on the 40-bug matrix measured for
+        docs/EVIDENCE.md: it leads with the known changed line on every check where any row names it."""
+        meta = meta or {'warnings': [], 'folded': []}
         best = [r for r in out.get('best_origin') or [] if r.get('n') is not None]
+        best = sorted(best, key=lambda r: LEAD_KIND_ORDER.get(r.get('kind'), len(LEAD_KIND_ORDER)))
         plain = [r for r in out.get('origin') or [] if r.get('n') is not None]
         if best:
             row = best[0]
@@ -534,8 +582,7 @@ class Tools:
                                     "derived from the graph's CombWrite record and is not itself validated.")
             values = (f"`{row['signal']}` is {value} where the reference run has {golden}" if value is not None
                       else f"`{row['signal']}` differs from the reference run")
-            lead = (f"Divergence origin: {here} `{answer['statement']}`: {values}; written to `{write['signal']}` "
-                    f"at {reg}, {hops}.")
+            body = f"{here} `{answer['statement']}`: {values}; written to `{write['signal']}` at {reg}, {hops}."
         elif kind == 'condition':
             answer.update(signal=row['signal'], value=write['value'], golden=write['golden'],
                           basis='internal reference comparison: this condition took another branch than in the '
@@ -543,23 +590,43 @@ class Tools:
                           cite_note='The cited event is the clocked write this condition feeds; the condition line '
                                     "is derived from the graph's recorded changed guards and is not itself "
                                     'validated.')
-            lead = (f"Divergence origin: the condition at {here} `{answer['statement']}` took a different branch "
-                    f"than in the reference run while the signals it reads match; it feeds the write to "
-                    f"`{write['signal']}` at {reg} ({write['value']} where the reference run has "
-                    f"{write['golden']}), {hops}.")
+            body = (f"the condition at {here} `{answer['statement']}` took a different branch than in the reference "
+                    f"run while the signals it reads match; it feeds the write to `{write['signal']}` at {reg} "
+                    f"({write['value']} where the reference run has {write['golden']}), {hops}.")
         else:
             answer.update(signal=write['signal'], value=write['value'], golden=write['golden'],
                           basis='internal reference comparison: this write differs from the reference run while '
                                 'all its recorded inputs match it')
-            lead = (f"Divergence origin: {here} `{answer['statement']}`: `{write['signal']}` is {write['value']} "
-                    f"where the reference run has {write['golden']}, {hops}.")
+            body = (f"{here} `{answer['statement']}`: `{write['signal']}` is {write['value']} where the reference "
+                    f"run has {write['golden']}, {hops}.")
         if write['value'] is not None:
             answer['cite'] = {'kind': 'event_value', 'obs_id': obs_id, 'event_n': n, 'field': 'value',
                               'value': write['value']}
-        others = [r for r in (best or plain)[1:]]
-        if others:
-            answer['other_lines'] = sorted({where(r['line'], self.source_of(r['line'])) for r in others})
-        answer['lead'] = lead
+        rest = best[1:] if best else plain[1:]
+        lines = []
+        for r in [row, *rest]:
+            text = where(r['line'], self.source_of(r['line']))
+            if text not in lines:
+                lines.append(text)
+        if len(lines) > 1:
+            answer['other_lines'] = lines[1:]
+        confidence = row.get('confidence') if best else None
+        if confidence in ('clean', 'tied', 'comb_unresolved') and meta['folded']:
+            # The agent's snapshot drops CaseMeta.folded_constants, which the query reads; apply its rule here.
+            confidence = 'partial'
+        gap = None
+        if confidence == 'partial':
+            weak = self.g.q('Weak causes of this check', 'MATCH (o:Obs {id: $id}) RETURN o.weak_causes AS weak',
+                            id=obs_id)
+            gap = ('a constant the synthesiser folded away (' + ', '.join(f'`{f}`' for f in meta['folded'][:3]) + ')'
+                   if meta['folded'] else
+                   'memory words or unknown values in the cause tree' if weak and weak[0].get('weak')
+                   else 'unknown values at the origin write')
+        answer['confidence'] = confidence or 'not reported'
+        answer['lead'] = confidence_lead(confidence, body, lines, gap)
+        if confidence not in (None, 'clean', 'unrated'):
+            answer['confidence_note'] = ('The cited value can be verified against the store; whether the named '
+                                         'line is the cause is uncertain (' + confidence + ').')
         return answer
 
     def t_find_cause_paths(self, obs, to_line=None, to_signal=None, data_only=False, limit=3):
