@@ -1,0 +1,598 @@
+{
+  "schema": 1,
+  "repo": {
+    "commit": "b8c25821b0f02c8d135eaabbde6bb5600604b24d",
+    "branch": "fable/round2",
+    "dirty": false
+  },
+  "date": "2026-12-09T19:15:57Z",
+  "python": "3.13.18",
+  "relate_db": "1.5.0",
+  "server_start_mode": "subprocess of agent/server.py per store, 127.0.0.1, temp workspace, no key in its environment",
+  "base_url": "https://api.openai.com/v1",
+  "models": [
+    "gpt-6.1-terra"
+  ],
+  "question": "Why is the output in the failing check open in the page wrong? Cite your key evidence with submit_claim and report its validation outcome and the source line.",
+  "availability": {
+    "i2c_master-c01": {
+      "ok": true,
+      "available_suggested": [
+        "gpt-6.2-sol",
+        "gpt-6.1-terra",
+        "gpt-6-luna"
+      ],
+      "other_models": [
+        "chat-latest",
+        "gpt-4.1",
+        "gpt-4.1-2025-04-14",
+        "gpt-4.1-mini",
+        "gpt-4.1-mini-2025-04-14",
+        "gpt-4o",
+        "gpt-4o-2024-08-06",
+        "gpt-4o-2024-11-20",
+        "gpt-4o-mini",
+        "gpt-4o-mini-2024-07-18",
+        "gpt-4o-mini-transcribe",
+        "gpt-4o-mini-transcribe-2025-03-20",
+        "gpt-4o-mini-transcribe-2025-12-15",
+        "gpt-4o-mini-tts",
+        "gpt-4o-mini-tts-2025-03-20",
+        "gpt-4o-mini-tts-2025-12-15",
+        "gpt-4o-transcribe",
+        "gpt-4o-transcribe-diarize",
+        "gpt-5",
+        "gpt-5-2025-08-07",
+        "gpt-5-mini",
+        "gpt-5-mini-2025-08-07",
+        "gpt-5-nano",
+        "gpt-5-nano-2025-08-07",
+        "gpt-5-pro",
+        "gpt-5-pro-2025-10-06",
+        "gpt-5-search-api",
+        "gpt-5-search-api-2025-10-14",
+        "gpt-5.1",
+        "gpt-5.1-2025-11-13",
+        "gpt-5.2",
+        "gpt-5.2-2025-12-11",
+        "gpt-5.2-pro",
+        "gpt-5.2-pro-2025-12-11",
+        "gpt-5.3-codex",
+        "gpt-5.4",
+        "gpt-5.4-2026-03-05",
+        "gpt-5.4-mini",
+        "gpt-5.4-mini-2026-03-17",
+        "gpt-5.4-nano",
+        "gpt-5.4-nano-2026-03-17",
+        "gpt-5.4-pro",
+        "gpt-5.4-pro-2026-03-05",
+        "gpt-5.5",
+        "gpt-5.5-2026-04-23",
+        "gpt-5.5-pro",
+        "gpt-5.5-pro-2026-04-23",
+        "gpt-5.6-luna",
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-6-astra",
+        "gpt-6-astra-healthcare",
+        "gpt-6-sol",
+        "gpt-6.1-sol",
+        "gpt-6.1-sol-healthcare",
+        "gpt-6.2-astra",
+        "gpt-6.2-astra-healthcare",
+        "gpt-6.2-sol-healthcare",
+        "gpt-audio",
+        "gpt-audio-1.5",
+        "gpt-audio-2025-08-28",
+        "gpt-audio-mini",
+        "gpt-audio-mini-2025-12-15",
+        "gpt-image-2",
+        "gpt-image-2-2026-04-21",
+        "gpt-image-2.5-flare",
+        "gpt-image-2.5-flare-2026-09-08",
+        "gpt-image-2.5-sunburst",
+        "gpt-image-2.5-sunburst-2026-09-08",
+        "gpt-image-2.6-flare",
+        "gpt-image-2.6-sunburst",
+        "gpt-live-1",
+        "gpt-live-1.1",
+        "gpt-live-transcribe",
+        "gpt-realtime",
+        "gpt-realtime-1.5",
+        "gpt-realtime-2",
+        "gpt-realtime-2.1",
+        "gpt-realtime-2.1-mini",
+        "gpt-realtime-2025-08-28",
+        "gpt-realtime-mini",
+        "gpt-realtime-mini-2025-12-15",
+        "gpt-realtime-translate",
+        "gpt-realtime-whisper",
+        "gpt-transcribe",
+        "o3",
+        "o3-2025-04-16",
+        "o3-pro",
+        "o3-pro-2025-06-10",
+        "omni-moderation-2024-09-26",
+        "omni-moderation-latest",
+        "text-embedding-3-large",
+        "text-embedding-3-small",
+        "text-embedding-ada-002",
+        "tts-1",
+        "tts-1-1106",
+        "tts-1-hd",
+        "tts-1-hd-1106",
+        "whisper-1"
+      ],
+      "note": null
+    }
+  },
+  "model_availability": {
+    "gpt-6.1-terra": true
+  },
+  "stores": [
+    {
+      "store": "i2c_master-c01",
+      "case": "i2c_master-c01",
+      "check": "t01_write:sda_o:171",
+      "origin": {
+        "signal": "state_next",
+        "edge": 161,
+        "line": 537,
+        "kind": "condition",
+        "written_at": 830,
+        "hops": 3,
+        "n": 312,
+        "source": "rtl/i2c_master.v:537",
+        "query": "origin_with_comb"
+      },
+      "expect": "rtl/i2c_master.v:537",
+      "skipped": null,
+      "key_forgotten": true
+    }
+  ],
+  "results": [
+    {
+      "model_requested": "gpt-6.1-terra",
+      "store": "i2c_master-c01",
+      "case": "i2c_master-c01",
+      "check": "t01_write:sda_o:171",
+      "http_status": 200,
+      "wall_seconds": 16.3,
+      "attempts": 1,
+      "model_reported": "gpt-6.1-terra",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 312,
+          "field": "value",
+          "value": "0x09",
+          "obs_id": "t01_write:sda_o:171",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "local_store",
+          "scope_store_sha256": "220cdb612ca03ae9e3385871b20508233ba4c09c5617d93abe7340fb2e54074d",
+          "evidence_lines": [
+            830
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "find_cause_paths",
+        "show_failure",
+        "highlight_lines",
+        "show_path"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [],
+      "names_source_line": false,
+      "answer_line_matches_evidence": false,
+      "usage": {
+        "input_tokens": 12281,
+        "output_tokens": 528,
+        "total_tokens": 12809
+      },
+      "server_seconds": 14.7,
+      "answer_mentions": [
+        "rtl/i2c_master.v:537",
+        "rtl/i2c_master.v:830"
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: the condition at `rtl/i2c_master.v:537` `if (bit_count_reg > 1) begin` took a different branch than in the reference run while the signals it reads match; it feeds the write to `state_reg` at `rtl/i2c_master.v:830` (0x09 where the reference run has 0x08), 3 hops from the failing pin.",
+          "answer": {
+            "kind": "condition",
+            "line": 537,
+            "source": "rtl/i2c_master.v:537",
+            "statement": "if (bit_count_reg > 1) begin",
+            "hops": 3,
+            "written_to": {
+              "signal": "state_reg",
+              "line": 830,
+              "source": "rtl/i2c_master.v:830",
+              "event_n": 312,
+              "value": "0x09",
+              "golden": "0x08"
+            },
+            "signal": "state_next",
+            "value": "0x09",
+            "golden": "0x08",
+            "basis": "internal reference comparison: this condition took another branch than in the reference run while the signals it reads match it",
+            "cite_note": "The cited event is the clocked write this condition feeds; the condition line is derived from the graph's recorded changed guards and is not itself validated.",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "t01_write:sda_o:171",
+              "event_n": 312,
+              "field": "value",
+              "value": "0x09"
+            },
+            "other_lines": [
+              "`rtl/i2c_master.v:537`"
+            ]
+          },
+          "obs": 106,
+          "obs_id": "t01_write:sda_o:171",
+          "failing": true,
+          "origin": [],
+          "origin_guards": [],
+          "best_origin": [
+            {
+              "signal": "state_next",
+              "edge": 161,
+              "line": 537,
+              "kind": "condition",
+              "written_at": 830,
+              "hops": 3,
+              "n": 312,
+              "source": "rtl/i2c_master.v:537",
+              "written_at_source": "rtl/i2c_master.v:830"
+            },
+            {
+              "signal": "phy_write_bit",
+              "edge": 161,
+              "line": 537,
+              "kind": "condition",
+              "written_at": 831,
+              "hops": 7,
+              "n": 330,
+              "source": "rtl/i2c_master.v:537",
+              "written_at_source": "rtl/i2c_master.v:831"
+            },
+            {
+              "signal": "phy_read_bit",
+              "edge": 161,
+              "line": 537,
+              "kind": "condition",
+              "written_at": 831,
+              "hops": 7,
+              "n": 330,
+              "source": "rtl/i2c_master.v:537",
+              "written_at_source": "rtl/i2c_master.v:831"
+            }
+          ],
+          "best_origin_guards": [
+            {
+              "signal": "state_next",
+              "edge": 161,
+              "line": 537,
+              "kind": "condition",
+              "guards": [
+                324,
+                329,
+                537
+              ],
+              "hops": 3,
+              "n": 312,
+              "source": "rtl/i2c_master.v:537",
+              "guards_source": [
+                "rtl/i2c_master.v:324",
+                "rtl/i2c_master.v:329",
+                "rtl/i2c_master.v:537"
+              ]
+            },
+            {
+              "signal": "phy_write_bit",
+              "edge": 161,
+              "line": 537,
+              "kind": "condition",
+              "guards": [
+                324,
+                329,
+                537
+              ],
+              "hops": 7,
+              "n": 330,
+              "source": "rtl/i2c_master.v:537",
+              "guards_source": [
+                "rtl/i2c_master.v:324",
+                "rtl/i2c_master.v:329",
+                "rtl/i2c_master.v:537"
+              ]
+            },
+            {
+              "signal": "phy_read_bit",
+              "edge": 161,
+              "line": 537,
+              "kind": "condition",
+              "guards": [
+                324,
+                329,
+                537
+              ],
+              "hops": 7,
+              "n": 330,
+              "source": "rtl/i2c_master.v:537",
+              "guards_source": [
+                "rtl/i2c_master.v:324",
+                "rtl/i2c_master.v:329",
+                "rtl/i2c_master.v:537"
+              ]
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher",
+            "origin_with_comb": "file onboard/queries/origin_with_comb.cypher",
+            "origin_with_comb_guards": "file onboard/queries/origin_with_comb_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: the condition at `rtl/i2c_master.v:537` `if (bit_count_reg > 1) begin` took a different branch than in the reference run while the signals it reads match; it feeds the write to `state_reg` at `rtl/i2c_master.v:830` (0x09 where the reference run has 0x08), 3 hops from the failing pin.\n\nThis origin rests on internal reference comparison and is a hypothesis, not proof. At edge `171`, `sda_o` is `0x0` rather than the expected `0x1`.\n\nThe cited event is the clocked write this condition feeds; the condition line is derived from the graph's recorded changed guards and is not itself validated. The citation was **supported** (`VALUE_MATCH`), with scope **`local_store`**\u2014not an independent netlist or clock check.",
+      "error": null,
+      "ask": 1,
+      "origin_line": 537,
+      "origin_source": "rtl/i2c_master.v:537",
+      "lead_line": "rtl/i2c_master.v:537",
+      "origin_line_named": true,
+      "lead_is_origin": true,
+      "expected": "rtl/i2c_master.v:537",
+      "lead_is_expected": true
+    },
+    {
+      "model_requested": "gpt-6.1-terra",
+      "store": "i2c_master-c01",
+      "case": "i2c_master-c01",
+      "check": "t01_write:sda_o:171",
+      "http_status": 200,
+      "wall_seconds": 12.5,
+      "attempts": 1,
+      "model_reported": "gpt-6.1-terra",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 312,
+          "field": "value",
+          "value": "0x09",
+          "obs_id": "t01_write:sda_o:171",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "local_store",
+          "scope_store_sha256": "220cdb612ca03ae9e3385871b20508233ba4c09c5617d93abe7340fb2e54074d",
+          "evidence_lines": [
+            830
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "find_cause_paths",
+        "show_failure",
+        "show_path",
+        "highlight_lines"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [],
+      "names_source_line": false,
+      "answer_line_matches_evidence": false,
+      "usage": {
+        "input_tokens": 12223,
+        "output_tokens": 499,
+        "total_tokens": 12722
+      },
+      "server_seconds": 12.5,
+      "answer_mentions": [
+        "rtl/i2c_master.v:537",
+        "rtl/i2c_master.v:830"
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: the condition at `rtl/i2c_master.v:537` `if (bit_count_reg > 1) begin` took a different branch than in the reference run while the signals it reads match; it feeds the write to `state_reg` at `rtl/i2c_master.v:830` (0x09 where the reference run has 0x08), 3 hops from the failing pin.",
+          "answer": {
+            "kind": "condition",
+            "line": 537,
+            "source": "rtl/i2c_master.v:537",
+            "statement": "if (bit_count_reg > 1) begin",
+            "hops": 3,
+            "written_to": {
+              "signal": "state_reg",
+              "line": 830,
+              "source": "rtl/i2c_master.v:830",
+              "event_n": 312,
+              "value": "0x09",
+              "golden": "0x08"
+            },
+            "signal": "state_next",
+            "value": "0x09",
+            "golden": "0x08",
+            "basis": "internal reference comparison: this condition took another branch than in the reference run while the signals it reads match it",
+            "cite_note": "The cited event is the clocked write this condition feeds; the condition line is derived from the graph's recorded changed guards and is not itself validated.",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "t01_write:sda_o:171",
+              "event_n": 312,
+              "field": "value",
+              "value": "0x09"
+            },
+            "other_lines": [
+              "`rtl/i2c_master.v:537`"
+            ]
+          },
+          "obs": 106,
+          "obs_id": "t01_write:sda_o:171",
+          "failing": true,
+          "origin": [],
+          "origin_guards": [],
+          "best_origin": [
+            {
+              "signal": "state_next",
+              "edge": 161,
+              "line": 537,
+              "kind": "condition",
+              "written_at": 830,
+              "hops": 3,
+              "n": 312,
+              "source": "rtl/i2c_master.v:537",
+              "written_at_source": "rtl/i2c_master.v:830"
+            },
+            {
+              "signal": "phy_write_bit",
+              "edge": 161,
+              "line": 537,
+              "kind": "condition",
+              "written_at": 831,
+              "hops": 7,
+              "n": 330,
+              "source": "rtl/i2c_master.v:537",
+              "written_at_source": "rtl/i2c_master.v:831"
+            },
+            {
+              "signal": "phy_read_bit",
+              "edge": 161,
+              "line": 537,
+              "kind": "condition",
+              "written_at": 831,
+              "hops": 7,
+              "n": 330,
+              "source": "rtl/i2c_master.v:537",
+              "written_at_source": "rtl/i2c_master.v:831"
+            }
+          ],
+          "best_origin_guards": [
+            {
+              "signal": "state_next",
+              "edge": 161,
+              "line": 537,
+              "kind": "condition",
+              "guards": [
+                324,
+                329,
+                537
+              ],
+              "hops": 3,
+              "n": 312,
+              "source": "rtl/i2c_master.v:537",
+              "guards_source": [
+                "rtl/i2c_master.v:324",
+                "rtl/i2c_master.v:329",
+                "rtl/i2c_master.v:537"
+              ]
+            },
+            {
+              "signal": "phy_write_bit",
+              "edge": 161,
+              "line": 537,
+              "kind": "condition",
+              "guards": [
+                324,
+                329,
+                537
+              ],
+              "hops": 7,
+              "n": 330,
+              "source": "rtl/i2c_master.v:537",
+              "guards_source": [
+                "rtl/i2c_master.v:324",
+                "rtl/i2c_master.v:329",
+                "rtl/i2c_master.v:537"
+              ]
+            },
+            {
+              "signal": "phy_read_bit",
+              "edge": 161,
+              "line": 537,
+              "kind": "condition",
+              "guards": [
+                324,
+                329,
+                537
+              ],
+              "hops": 7,
+              "n": 330,
+              "source": "rtl/i2c_master.v:537",
+              "guards_source": [
+                "rtl/i2c_master.v:324",
+                "rtl/i2c_master.v:329",
+                "rtl/i2c_master.v:537"
+              ]
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher",
+            "origin_with_comb": "file onboard/queries/origin_with_comb.cypher",
+            "origin_with_comb_guards": "file onboard/queries/origin_with_comb_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: the condition at `rtl/i2c_master.v:537` `if (bit_count_reg > 1) begin` took a different branch than in the reference run while the signals it reads match; it feeds the write to `state_reg` at `rtl/i2c_master.v:830` (0x09 where the reference run has 0x08), 3 hops from the failing pin.\n\nThis origin rests on internal reference comparison and is a **hypothesis, not proof**. At edge 171, `sda_o` is `0x0` instead of `0x1`.\n\nThe submitted claim for the `state_reg` write at edge 161 was **supported** (`VALUE_MATCH`), with scope `local_store`. The cited event is the clocked write this condition feeds; the condition line is derived from the graph's recorded changed guards and is not itself validated.",
+      "error": null,
+      "ask": 2,
+      "origin_line": 537,
+      "origin_source": "rtl/i2c_master.v:537",
+      "lead_line": "rtl/i2c_master.v:537",
+      "origin_line_named": true,
+      "lead_is_origin": true,
+      "expected": "rtl/i2c_master.v:537",
+      "lead_is_expected": true
+    }
+  ],
+  "negative_controls": [
+    {
+      "store": "i2c_master-c01",
+      "case": "i2c_master-c01",
+      "validator": {
+        "status": "contradicted",
+        "reason": "VALUE_MISMATCH",
+        "scope": "local_store"
+      },
+      "ran": true,
+      "false_value": "0x08",
+      "http_status": 422,
+      "reason": "VALUE_MISMATCH",
+      "refused": true
+    }
+  ],
+  "reliability": [
+    {
+      "model": "gpt-6.1-terra",
+      "store": "i2c_master-c01",
+      "asks": 2,
+      "supported": 2,
+      "origin_line_named": 2,
+      "lead_is_origin": 2,
+      "origin_line": "rtl/i2c_master.v:537",
+      "mean_seconds": 14.4,
+      "mean_tokens": 12766
+    }
+  ],
+  "expected_totals": {
+    "gpt-6.1-terra": {
+      "lead_is_expected": 2,
+      "asks": 2
+    }
+  },
+  "total_wall_seconds": 31.4,
+  "failures": [],
+  "ok": true,
+  "secret_scan": "clean"
+}
