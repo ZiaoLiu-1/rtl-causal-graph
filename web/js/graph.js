@@ -150,6 +150,10 @@ export function makeRunner(db, log) {
 }
 
 const tick = () => new Promise(r => setTimeout(r, 0));
+// The app asks for noYield when a case has few observations, but a case can have few observations and many
+// events (m06: 911 observations, 23,838 events, several seconds of load). Past this size, yield between batches
+// anyway so the loading overlay can paint its progress steps; each yield costs a few milliseconds.
+const bigLoad = data => (data?.events?.rows?.length || 0) > 5000;
 
 // db.execute with a running total of the time spent inside Relate (not in the yields between batches)
 function timedExec(db) {
@@ -169,7 +173,7 @@ function timedExec(db) {
 // reads, which only the suspect ranking and the wave rows need. Both yield between batches so the page
 // can repaint a progress line.
 export async function loadCore(db, data, onStep = () => {}, log = () => {}, opts = {}) {
-  const noYield = Boolean(opts?.noYield);
+  const noYield = Boolean(opts?.noYield) && !bigLoad(data);
   const exec = timedExec(db);
   const t0 = performance.now();
   let m = exec.mark();
@@ -220,7 +224,7 @@ export async function loadCore(db, data, onStep = () => {}, log = () => {}, opts
 }
 
 export async function loadRest(db, data, onStep = () => {}, log = () => {}, opts = {}) {
-  const noYield = Boolean(opts?.noYield);
+  const noYield = Boolean(opts?.noYield) && !bigLoad(data);
   const exec = timedExec(db);
   const t0 = performance.now();
   const waveCols = validateIdentifierList(data?.wave?.cols, { context: 'wave.cols' });
