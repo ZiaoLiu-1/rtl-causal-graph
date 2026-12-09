@@ -133,6 +133,28 @@ A seeded campaign of 40 single-line mutants on this design (seed 20261209, `exam
 
 On PicoRV32 m06, built from `examples/picorv32` into a temporary folder with the old and the new builder (both with `PYTHONHASHSEED=0`), every named query of `web/js/graph.js` and the three older onboard queries return the same rows (lists compared as sets), except `totalNodes` and `totalRels`, which count every node and relationship and so include the 658 `CombWrite` nodes and their relationships. `origin_with_comb` gives line 1806 (`kind: write`) for `p03_branches:mem_addr:122`. The shipped stores and the web data were not rebuilt. The fixed hash seed matters: without it, two m06 builds with the same builder (old or new) differ in event numbers and in some cause edges, because Python's string hashing changes the order in which ties are visited; this is older than the change.
 
+## Real-model runs of the Ask agent
+
+`scripts/live_model_check.py --asks 3` against the OpenAI Responses API, after the origin-first change (`find_origin` called first, its answer sentence leading the reply). One failing check per store, the same question each time ("Why is the output in the failing check open in the page wrong? …"), which names no tool. *Supported* = the Claim Validator returned `supported` for the cited claim; *origin* = the line the origin queries return for the check, computed by `onboard/query.py` and not by the model; *named* = the answer mentions it; *leads* = the first source line the answer mentions is the origin. Mean seconds are wall time per Ask, mean tokens are input plus output per Ask.
+
+| Model | Store (check) | Origin | Supported | Named | Leads | Mean s | Mean tokens |
+|---|---|---|---|---|---|---|---|
+| gpt-6.2-sol | m06 (`p03_branches:mem_addr:122`) | line 1806 | 3/3 | 3/3 | 3/3 | 20.9 | 13898 |
+| gpt-6.1-terra | m06 | line 1806 | 3/3 | 3/3 | 3/3 | 22.1 | 13149 |
+| gpt-6-luna | m06 | line 1806 | 3/3 | 3/3 | 3/3 | 7.8 | 9389 |
+| gpt-6.2-sol | uart_loop-h01 (`t02_binary:m_axis_tdata:86`) | `rtl/uart_tx.v:97` | 3/3 | 3/3 | 3/3 | 15.7 | 18924 |
+| gpt-6.1-terra | uart_loop-h01 | `rtl/uart_tx.v:97` | 3/3 | 3/3 | 3/3 | 27.4 | 13190 |
+| gpt-6-luna | uart_loop-h01 | `rtl/uart_tx.v:97` | 3/3 | 3/3 | 3/3 | 8.8 | 12577 |
+| gpt-6.2-sol | i2c_master-b01 (`t01_write:sda_o:98`) | `rtl/i2c_master.v:524` (combinational) | 3/3 | 3/3 | 3/3 | 16.5 | 18132 |
+| gpt-6.1-terra | i2c_master-b01 | `rtl/i2c_master.v:524` | 3/3 | 3/3 | 3/3 | 17.8 | 12710 |
+| gpt-6-luna | i2c_master-b01 | `rtl/i2c_master.v:524` | 3/3 | 3/3 | 3/3 | 8.2 | 13317 |
+| gpt-6.1-terra | m01 (`p03_branches:trap:172`) | no origin row | 3/3 | – | – | 20.5 | 15783 |
+| gpt-6.1-terra | m22 (`p01_alu:mem_instr:103`) | line 585 | 3/3 | 3/3 | 3/3 | 14.6 | 9554 |
+
+On m01 the origin query returns no row for this check; all three answers began "The origin query returned no row for this check." and then reported the trace. On the I2C store the cited event is the clocked write at `rtl/i2c_master.v:836`, and the answers said that the combinational line is not itself validated. Every run's negative control (the first supported claim with its value changed by one bit) was refused with HTTP 422 `VALUE_MISMATCH`. The sample is small: one check per store, three Asks per model and store, on one day. Before the change (same script, older prompt and a question that asked for `trace_value`), the I2C answers named line 524 in 0 of 9 Asks.
+
+Result files, key-free (the script scans them for every 12-character piece of the key before writing, and they contain no `sk-` string): [`docs/evidence/live-model/agent2-final.json`](evidence/live-model/agent2-final.json) (m06, UART, I2C) and [`docs/evidence/live-model/agent2-final-m01-m22.json`](evidence/live-model/agent2-final-m01-m22.json). Each result keeps the answer, the tools called, the claims with their validation, and the `find_origin` output the model received. They were produced on branch `fable/agent2` (commit `9624f48`); the `find_origin` lead format has since gained the condition kind, which these runs do not exercise.
+
 ## MCP access and what it hides
 
 `rtl-graph mcp <store.rl>` starts Relate's read-only stdio MCP server (`relate serve --mcp stdio`) on a disposable snapshot of the store. With `--print-config` it only prints the MCP client configuration (and the skill path) and exits; it starts no server. Run the command without `--print-config`, or let an MCP client run the printed command, to start the server. The snapshot reduces `CaseMeta` to public fields, dropping `mutated_lines`, `mutant_note` and `has_ground_truth`. A case name containing an `at L<n>` line hint is replaced by the case ID (see `pipeline/mcp_blind.py` and `pipeline/case_metadata.py`).

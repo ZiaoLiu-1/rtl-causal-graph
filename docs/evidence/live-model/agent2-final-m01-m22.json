@@ -1,0 +1,980 @@
+{
+  "schema": 1,
+  "repo": {
+    "commit": "9624f487b2f044bdc6e3297e546ede08f8599f56",
+    "branch": "fable/agent2",
+    "dirty": false
+  },
+  "date": "2026-12-09T18:12:43Z",
+  "python": "3.13.18",
+  "relate_db": "1.5.0",
+  "server_start_mode": "subprocess of agent/server.py per store, 127.0.0.1, temp workspace, no key in its environment",
+  "base_url": "https://api.openai.com/v1",
+  "models": [
+    "gpt-6.1-terra"
+  ],
+  "question": "Why is the output in the failing check open in the page wrong? Cite your key evidence with submit_claim and report its validation outcome and the source line.",
+  "availability": {
+    "m01": {
+      "ok": true,
+      "available_suggested": [
+        "gpt-6.2-sol",
+        "gpt-6.1-terra",
+        "gpt-6-luna"
+      ],
+      "other_models": [
+        "chat-latest",
+        "gpt-4.1",
+        "gpt-4.1-2025-04-14",
+        "gpt-4.1-mini",
+        "gpt-4.1-mini-2025-04-14",
+        "gpt-4o",
+        "gpt-4o-2024-08-06",
+        "gpt-4o-2024-11-20",
+        "gpt-4o-mini",
+        "gpt-4o-mini-2024-07-18",
+        "gpt-4o-mini-transcribe",
+        "gpt-4o-mini-transcribe-2025-03-20",
+        "gpt-4o-mini-transcribe-2025-12-15",
+        "gpt-4o-mini-tts",
+        "gpt-4o-mini-tts-2025-03-20",
+        "gpt-4o-mini-tts-2025-12-15",
+        "gpt-4o-transcribe",
+        "gpt-4o-transcribe-diarize",
+        "gpt-5",
+        "gpt-5-2025-08-07",
+        "gpt-5-mini",
+        "gpt-5-mini-2025-08-07",
+        "gpt-5-nano",
+        "gpt-5-nano-2025-08-07",
+        "gpt-5-pro",
+        "gpt-5-pro-2025-10-06",
+        "gpt-5-search-api",
+        "gpt-5-search-api-2025-10-14",
+        "gpt-5.1",
+        "gpt-5.1-2025-11-13",
+        "gpt-5.2",
+        "gpt-5.2-2025-12-11",
+        "gpt-5.2-pro",
+        "gpt-5.2-pro-2025-12-11",
+        "gpt-5.3-codex",
+        "gpt-5.4",
+        "gpt-5.4-2026-03-05",
+        "gpt-5.4-mini",
+        "gpt-5.4-mini-2026-03-17",
+        "gpt-5.4-nano",
+        "gpt-5.4-nano-2026-03-17",
+        "gpt-5.4-pro",
+        "gpt-5.4-pro-2026-03-05",
+        "gpt-5.5",
+        "gpt-5.5-2026-04-23",
+        "gpt-5.5-pro",
+        "gpt-5.5-pro-2026-04-23",
+        "gpt-5.6-luna",
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-6-astra",
+        "gpt-6-astra-healthcare",
+        "gpt-6-sol",
+        "gpt-6.1-sol",
+        "gpt-6.1-sol-healthcare",
+        "gpt-6.2-astra",
+        "gpt-6.2-astra-healthcare",
+        "gpt-6.2-sol-healthcare",
+        "gpt-audio",
+        "gpt-audio-1.5",
+        "gpt-audio-2025-08-28",
+        "gpt-audio-mini",
+        "gpt-audio-mini-2025-12-15",
+        "gpt-image-2",
+        "gpt-image-2-2026-04-21",
+        "gpt-image-2.5-flare",
+        "gpt-image-2.5-flare-2026-09-08",
+        "gpt-image-2.5-sunburst",
+        "gpt-image-2.5-sunburst-2026-09-08",
+        "gpt-image-2.6-flare",
+        "gpt-image-2.6-sunburst",
+        "gpt-live-1",
+        "gpt-live-1.1",
+        "gpt-live-transcribe",
+        "gpt-realtime",
+        "gpt-realtime-1.5",
+        "gpt-realtime-2",
+        "gpt-realtime-2.1",
+        "gpt-realtime-2.1-mini",
+        "gpt-realtime-2025-08-28",
+        "gpt-realtime-mini",
+        "gpt-realtime-mini-2025-12-15",
+        "gpt-realtime-translate",
+        "gpt-realtime-whisper",
+        "gpt-transcribe",
+        "o3",
+        "o3-2025-04-16",
+        "o3-pro",
+        "o3-pro-2025-06-10",
+        "omni-moderation-2024-09-26",
+        "omni-moderation-latest",
+        "text-embedding-3-large",
+        "text-embedding-3-small",
+        "text-embedding-ada-002",
+        "tts-1",
+        "tts-1-1106",
+        "tts-1-hd",
+        "tts-1-hd-1106",
+        "whisper-1"
+      ],
+      "note": null
+    },
+    "m22": {
+      "ok": true,
+      "available_suggested": [
+        "gpt-6.2-sol",
+        "gpt-6.1-terra",
+        "gpt-6-luna"
+      ],
+      "other_models": [
+        "chat-latest",
+        "gpt-4.1",
+        "gpt-4.1-2025-04-14",
+        "gpt-4.1-mini",
+        "gpt-4.1-mini-2025-04-14",
+        "gpt-4o",
+        "gpt-4o-2024-08-06",
+        "gpt-4o-2024-11-20",
+        "gpt-4o-mini",
+        "gpt-4o-mini-2024-07-18",
+        "gpt-4o-mini-transcribe",
+        "gpt-4o-mini-transcribe-2025-03-20",
+        "gpt-4o-mini-transcribe-2025-12-15",
+        "gpt-4o-mini-tts",
+        "gpt-4o-mini-tts-2025-03-20",
+        "gpt-4o-mini-tts-2025-12-15",
+        "gpt-4o-transcribe",
+        "gpt-4o-transcribe-diarize",
+        "gpt-5",
+        "gpt-5-2025-08-07",
+        "gpt-5-mini",
+        "gpt-5-mini-2025-08-07",
+        "gpt-5-nano",
+        "gpt-5-nano-2025-08-07",
+        "gpt-5-pro",
+        "gpt-5-pro-2025-10-06",
+        "gpt-5-search-api",
+        "gpt-5-search-api-2025-10-14",
+        "gpt-5.1",
+        "gpt-5.1-2025-11-13",
+        "gpt-5.2",
+        "gpt-5.2-2025-12-11",
+        "gpt-5.2-pro",
+        "gpt-5.2-pro-2025-12-11",
+        "gpt-5.3-codex",
+        "gpt-5.4",
+        "gpt-5.4-2026-03-05",
+        "gpt-5.4-mini",
+        "gpt-5.4-mini-2026-03-17",
+        "gpt-5.4-nano",
+        "gpt-5.4-nano-2026-03-17",
+        "gpt-5.4-pro",
+        "gpt-5.4-pro-2026-03-05",
+        "gpt-5.5",
+        "gpt-5.5-2026-04-23",
+        "gpt-5.5-pro",
+        "gpt-5.5-pro-2026-04-23",
+        "gpt-5.6-luna",
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-6-astra",
+        "gpt-6-astra-healthcare",
+        "gpt-6-sol",
+        "gpt-6.1-sol",
+        "gpt-6.1-sol-healthcare",
+        "gpt-6.2-astra",
+        "gpt-6.2-astra-healthcare",
+        "gpt-6.2-sol-healthcare",
+        "gpt-audio",
+        "gpt-audio-1.5",
+        "gpt-audio-2025-08-28",
+        "gpt-audio-mini",
+        "gpt-audio-mini-2025-12-15",
+        "gpt-image-2",
+        "gpt-image-2-2026-04-21",
+        "gpt-image-2.5-flare",
+        "gpt-image-2.5-flare-2026-09-08",
+        "gpt-image-2.5-sunburst",
+        "gpt-image-2.5-sunburst-2026-09-08",
+        "gpt-image-2.6-flare",
+        "gpt-image-2.6-sunburst",
+        "gpt-live-1",
+        "gpt-live-1.1",
+        "gpt-live-transcribe",
+        "gpt-realtime",
+        "gpt-realtime-1.5",
+        "gpt-realtime-2",
+        "gpt-realtime-2.1",
+        "gpt-realtime-2.1-mini",
+        "gpt-realtime-2025-08-28",
+        "gpt-realtime-mini",
+        "gpt-realtime-mini-2025-12-15",
+        "gpt-realtime-translate",
+        "gpt-realtime-whisper",
+        "gpt-transcribe",
+        "o3",
+        "o3-2025-04-16",
+        "o3-pro",
+        "o3-pro-2025-06-10",
+        "omni-moderation-2024-09-26",
+        "omni-moderation-latest",
+        "text-embedding-3-large",
+        "text-embedding-3-small",
+        "text-embedding-ada-002",
+        "tts-1",
+        "tts-1-1106",
+        "tts-1-hd",
+        "tts-1-hd-1106",
+        "whisper-1"
+      ],
+      "note": null
+    }
+  },
+  "model_availability": {
+    "gpt-6.1-terra": true
+  },
+  "stores": [
+    {
+      "store": "m01",
+      "case": "picorv32-m01",
+      "check": "p03_branches:trap:172",
+      "origin": null,
+      "skipped": null,
+      "key_forgotten": true
+    },
+    {
+      "store": "m22",
+      "case": "picorv32-m22",
+      "check": "p01_alu:mem_instr:103",
+      "origin": {
+        "signal": "mem_instr",
+        "edge": 103,
+        "line": 585,
+        "value": "0x0",
+        "golden": "0x1",
+        "inputs": 3,
+        "hops": 0,
+        "query": "origin_for_check"
+      },
+      "skipped": null,
+      "key_forgotten": true
+    }
+  ],
+  "results": [
+    {
+      "model_requested": "gpt-6.1-terra",
+      "store": "m01",
+      "case": "picorv32-m01",
+      "check": "p03_branches:trap:172",
+      "http_status": 200,
+      "wall_seconds": 23.8,
+      "attempts": 1,
+      "model_reported": "gpt-6.1-terra",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 1,
+          "field": "value",
+          "value": "0x80",
+          "obs_id": "p03_branches:trap:172",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "archived_suite",
+          "scope_store_sha256": "bf964bf62fbcf9f111a6717b970a4115d70df1c0e17bbc5f2902bdacad451773",
+          "evidence_lines": [
+            1623
+          ]
+        },
+        {
+          "kind": "event_value",
+          "event_n": 1,
+          "field": "ref_value",
+          "value": "0x08",
+          "obs_id": "p03_branches:trap:172",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "archived_suite",
+          "scope_store_sha256": "bf964bf62fbcf9f111a6717b970a4115d70df1c0e17bbc5f2902bdacad451773",
+          "evidence_lines": [
+            1623
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "trace_value",
+        "describe_failure",
+        "find_cause_paths",
+        "read_source",
+        "show_failure",
+        "submit_claim",
+        "submit_claim",
+        "highlight_lines",
+        "show_path"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [
+        1486,
+        1623
+      ],
+      "names_source_line": true,
+      "answer_line_matches_evidence": true,
+      "usage": {
+        "input_tokens": 12956,
+        "output_tokens": 638,
+        "total_tokens": 13594
+      },
+      "server_seconds": 17.5,
+      "answer_mentions": [
+        1623,
+        1486
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "The origin query returned no row for this check.",
+          "next_step": "Say so in one sentence, then use trace_value.",
+          "obs": 221,
+          "obs_id": "p03_branches:trap:172",
+          "failing": true,
+          "origin": [],
+          "origin_guards": [],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher"
+          }
+        }
+      ],
+      "answer": "The origin query returned no row for this check.\n\nThe trace classifies the failure as a **divergent dependency**: at edge 172, `trap` is `0x1` instead of `0x0`. Its recorded control input is `cpu_state` at edge 171, written as `0x80` rather than the reference `0x08` by `cpu_state <= cpu_state_trap;` on line `1623`; the recorded guard is line `1486`. This comparison uses an internal reference, so the upstream explanation remains a hypothesis, not proof.\n\nBoth submitted `cpu_state` value claims were **supported** (`VALUE_MATCH`), with scope `archived_suite`.",
+      "error": null,
+      "ask": 1,
+      "origin_line": null,
+      "origin_source": null,
+      "lead_line": 1623,
+      "origin_line_named": null,
+      "lead_is_origin": null
+    },
+    {
+      "model_requested": "gpt-6.1-terra",
+      "store": "m01",
+      "case": "picorv32-m01",
+      "check": "p03_branches:trap:172",
+      "http_status": 200,
+      "wall_seconds": 15.8,
+      "attempts": 1,
+      "model_reported": "gpt-6.1-terra",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 0,
+          "field": "value",
+          "value": "0x1",
+          "obs_id": "p03_branches:trap:172",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "archived_suite",
+          "scope_store_sha256": "bf964bf62fbcf9f111a6717b970a4115d70df1c0e17bbc5f2902bdacad451773",
+          "evidence_lines": []
+        },
+        {
+          "kind": "event_value",
+          "event_n": 1,
+          "field": "value",
+          "value": "0x80",
+          "obs_id": "p03_branches:trap:172",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "archived_suite",
+          "scope_store_sha256": "bf964bf62fbcf9f111a6717b970a4115d70df1c0e17bbc5f2902bdacad451773",
+          "evidence_lines": [
+            1623
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "trace_value",
+        "describe_failure",
+        "find_cause_paths",
+        "show_failure",
+        "submit_claim",
+        "read_source",
+        "highlight_lines",
+        "show_path",
+        "submit_claim",
+        "read_source"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [
+        1486,
+        1623
+      ],
+      "names_source_line": true,
+      "answer_line_matches_evidence": true,
+      "usage": {
+        "input_tokens": 12930,
+        "output_tokens": 663,
+        "total_tokens": 13593
+      },
+      "server_seconds": 15.8,
+      "answer_mentions": [
+        1623,
+        1486
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "The origin query returned no row for this check.",
+          "next_step": "Say so in one sentence, then use trace_value.",
+          "obs": 221,
+          "obs_id": "p03_branches:trap:172",
+          "failing": true,
+          "origin": [],
+          "origin_guards": [],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher"
+          }
+        }
+      ],
+      "answer": "The origin query returned no row for this check.\n\nThe trace classifies this as a **divergent dependency**, using internal reference comparison; it is a hypothesis, not proof of the underlying cause. At edge `172`, `trap` is `0x1` instead of `0x0`. Its recorded control input is `cpu_state` at edge `171`: `0x80`, versus reference `0x08`, written at line `1623` (`cpu_state <= cpu_state_trap;`). The guard is the `case (cpu_state)` at line `1486`.\n\nBoth submitted event-value claims were **supported** (`VALUE_MATCH`), with scope label `archived_suite`. The trace notes that there is no matching archived write audit.",
+      "error": null,
+      "ask": 2,
+      "origin_line": null,
+      "origin_source": null,
+      "lead_line": 1623,
+      "origin_line_named": null,
+      "lead_is_origin": null
+    },
+    {
+      "model_requested": "gpt-6.1-terra",
+      "store": "m01",
+      "case": "picorv32-m01",
+      "check": "p03_branches:trap:172",
+      "http_status": 200,
+      "wall_seconds": 22.0,
+      "attempts": 1,
+      "model_reported": "gpt-6.1-terra",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 0,
+          "field": "value",
+          "value": "0x1",
+          "obs_id": "p03_branches:trap:172",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "archived_suite",
+          "scope_store_sha256": "bf964bf62fbcf9f111a6717b970a4115d70df1c0e17bbc5f2902bdacad451773",
+          "evidence_lines": []
+        },
+        {
+          "kind": "upstream_path",
+          "event_n": 0,
+          "field": null,
+          "value": null,
+          "obs_id": "p03_branches:trap:172",
+          "status": "insufficient_evidence",
+          "reason": "INVALID_PATH",
+          "scope": "archived_suite",
+          "scope_store_sha256": "bf964bf62fbcf9f111a6717b970a4115d70df1c0e17bbc5f2902bdacad451773",
+          "evidence_lines": []
+        },
+        {
+          "kind": "event_value",
+          "event_n": 1,
+          "field": "ref_value",
+          "value": "0x08",
+          "obs_id": "p03_branches:trap:172",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "archived_suite",
+          "scope_store_sha256": "bf964bf62fbcf9f111a6717b970a4115d70df1c0e17bbc5f2902bdacad451773",
+          "evidence_lines": [
+            1623
+          ]
+        },
+        {
+          "kind": "upstream_path",
+          "event_n": 1,
+          "field": null,
+          "value": null,
+          "obs_id": "p03_branches:trap:172",
+          "status": "supported",
+          "reason": "PATH_MATCH",
+          "scope": "archived_suite",
+          "scope_store_sha256": "bf964bf62fbcf9f111a6717b970a4115d70df1c0e17bbc5f2902bdacad451773",
+          "evidence_lines": []
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "PATH_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "trace_value",
+        "describe_failure",
+        "read_source",
+        "read_source",
+        "find_cause_paths",
+        "show_failure",
+        "submit_claim",
+        "submit_claim",
+        "submit_claim",
+        "show_path",
+        "highlight_lines",
+        "submit_claim"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [
+        1486,
+        1488,
+        1623
+      ],
+      "names_source_line": true,
+      "answer_line_matches_evidence": true,
+      "usage": {
+        "input_tokens": 19237,
+        "output_tokens": 924,
+        "total_tokens": 20161
+      },
+      "server_seconds": 22.0,
+      "answer_mentions": [
+        1623,
+        1486,
+        1488
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "The origin query returned no row for this check.",
+          "next_step": "Say so in one sentence, then use trace_value.",
+          "obs": 221,
+          "obs_id": "p03_branches:trap:172",
+          "failing": true,
+          "origin": [],
+          "origin_guards": [],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher"
+          }
+        }
+      ],
+      "answer": "The origin query returned no row for this check.\n\nThe trace classifies this as a **divergent dependency**, based on internal reference comparison\u2014not a proven root cause. At edge 171, `cpu_state` was `0x80` versus reference `0x08`, after `cpu_state <= cpu_state_trap;` at line `1623`. That state is a control input to the `case (cpu_state)` guard at line `1486`; the trap branch sets `trap <= 1` at line `1488`. At edge 172, `trap` was `0x1`, expected `0x0`. No matching archived write audit was recorded.\n\n`submit_claim` validated the output value, reference state value, and control path as **supported**, with scope `archived_suite`.",
+      "error": null,
+      "ask": 3,
+      "origin_line": null,
+      "origin_source": null,
+      "lead_line": 1623,
+      "origin_line_named": null,
+      "lead_is_origin": null
+    },
+    {
+      "model_requested": "gpt-6.1-terra",
+      "store": "m22",
+      "case": "picorv32-m22",
+      "check": "p01_alu:mem_instr:103",
+      "http_status": 200,
+      "wall_seconds": 23.3,
+      "attempts": 1,
+      "model_reported": "gpt-6.1-terra",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 0,
+          "field": "value",
+          "value": "0x0",
+          "obs_id": "p01_alu:mem_instr:103",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "archived_suite",
+          "scope_store_sha256": "64c3d2ce0ac7544a7c78f8a90cac7392faf435173c86b77f48845503b9c56d94",
+          "evidence_lines": [
+            585
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "show_failure",
+        "highlight_lines"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [
+        585
+      ],
+      "names_source_line": true,
+      "answer_line_matches_evidence": true,
+      "usage": {
+        "input_tokens": 9038,
+        "output_tokens": 326,
+        "total_tokens": 9364
+      },
+      "server_seconds": 9.8,
+      "answer_mentions": [
+        585
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: line 585 `mem_instr <= mem_do_prefetch && mem_do_rinst;`: `mem_instr` is 0x0 where the reference run has 0x1, 0 hops from the failing pin.",
+          "answer": {
+            "kind": "write",
+            "signal": "mem_instr",
+            "line": 585,
+            "source": null,
+            "statement": "mem_instr <= mem_do_prefetch && mem_do_rinst;",
+            "value": "0x0",
+            "golden": "0x1",
+            "hops": 0,
+            "basis": "internal reference comparison: this write differs from the reference run while all its recorded inputs match it",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "p01_alu:mem_instr:103",
+              "event_n": 0,
+              "field": "value",
+              "value": "0x0"
+            }
+          },
+          "obs": 55,
+          "obs_id": "p01_alu:mem_instr:103",
+          "failing": true,
+          "origin": [
+            {
+              "signal": "mem_instr",
+              "edge": 103,
+              "line": 585,
+              "value": "0x0",
+              "golden": "0x1",
+              "inputs": 3,
+              "hops": 0,
+              "n": 0
+            }
+          ],
+          "origin_guards": [
+            {
+              "signal": "mem_instr",
+              "edge": 103,
+              "line": 585,
+              "guards": [
+                566
+              ],
+              "hops": 0
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: line 585 `mem_instr <= mem_do_prefetch && mem_do_rinst;`: `mem_instr` is 0x0 where the reference run has 0x1, 0 hops from the failing pin.\n\nThis origin rests on internal reference comparison and is a hypothesis, not proof: the write differs from the reference while its recorded inputs match.\n\nThe submitted claim for `mem_instr = 0x0` at edge `103` was **supported** (`VALUE_MATCH`), with scope `archived_suite`.",
+      "error": null,
+      "ask": 1,
+      "origin_line": 585,
+      "origin_source": null,
+      "lead_line": 585,
+      "origin_line_named": true,
+      "lead_is_origin": true
+    },
+    {
+      "model_requested": "gpt-6.1-terra",
+      "store": "m22",
+      "case": "picorv32-m22",
+      "check": "p01_alu:mem_instr:103",
+      "http_status": 200,
+      "wall_seconds": 9.3,
+      "attempts": 1,
+      "model_reported": "gpt-6.1-terra",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 0,
+          "field": "value",
+          "value": "0x0",
+          "obs_id": "p01_alu:mem_instr:103",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "archived_suite",
+          "scope_store_sha256": "64c3d2ce0ac7544a7c78f8a90cac7392faf435173c86b77f48845503b9c56d94",
+          "evidence_lines": [
+            585
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "show_failure",
+        "highlight_lines"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [
+        585
+      ],
+      "names_source_line": true,
+      "answer_line_matches_evidence": true,
+      "usage": {
+        "input_tokens": 9036,
+        "output_tokens": 308,
+        "total_tokens": 9344
+      },
+      "server_seconds": 9.3,
+      "answer_mentions": [
+        585
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: line 585 `mem_instr <= mem_do_prefetch && mem_do_rinst;`: `mem_instr` is 0x0 where the reference run has 0x1, 0 hops from the failing pin.",
+          "answer": {
+            "kind": "write",
+            "signal": "mem_instr",
+            "line": 585,
+            "source": null,
+            "statement": "mem_instr <= mem_do_prefetch && mem_do_rinst;",
+            "value": "0x0",
+            "golden": "0x1",
+            "hops": 0,
+            "basis": "internal reference comparison: this write differs from the reference run while all its recorded inputs match it",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "p01_alu:mem_instr:103",
+              "event_n": 0,
+              "field": "value",
+              "value": "0x0"
+            }
+          },
+          "obs": 55,
+          "obs_id": "p01_alu:mem_instr:103",
+          "failing": true,
+          "origin": [
+            {
+              "signal": "mem_instr",
+              "edge": 103,
+              "line": 585,
+              "value": "0x0",
+              "golden": "0x1",
+              "inputs": 3,
+              "hops": 0,
+              "n": 0
+            }
+          ],
+          "origin_guards": [
+            {
+              "signal": "mem_instr",
+              "edge": 103,
+              "line": 585,
+              "guards": [
+                566
+              ],
+              "hops": 0
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: line 585 `mem_instr <= mem_do_prefetch && mem_do_rinst;`: `mem_instr` is 0x0 where the reference run has 0x1, 0 hops from the failing pin.\n\nThis origin rests on internal reference comparison and is a hypothesis, not proof. The recorded inputs to the write match the reference.\n\nThe evidence citation was **supported** (`VALUE_MATCH`), with scope `archived_suite`.",
+      "error": null,
+      "ask": 2,
+      "origin_line": 585,
+      "origin_source": null,
+      "lead_line": 585,
+      "origin_line_named": true,
+      "lead_is_origin": true
+    },
+    {
+      "model_requested": "gpt-6.1-terra",
+      "store": "m22",
+      "case": "picorv32-m22",
+      "check": "p01_alu:mem_instr:103",
+      "http_status": 200,
+      "wall_seconds": 11.2,
+      "attempts": 1,
+      "model_reported": "gpt-6.1-terra",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 0,
+          "field": "value",
+          "value": "0x0",
+          "obs_id": "p01_alu:mem_instr:103",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "archived_suite",
+          "scope_store_sha256": "64c3d2ce0ac7544a7c78f8a90cac7392faf435173c86b77f48845503b9c56d94",
+          "evidence_lines": [
+            585
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "show_failure",
+        "describe_failure",
+        "highlight_lines"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [
+        585
+      ],
+      "names_source_line": true,
+      "answer_line_matches_evidence": true,
+      "usage": {
+        "input_tokens": 9607,
+        "output_tokens": 347,
+        "total_tokens": 9954
+      },
+      "server_seconds": 11.2,
+      "answer_mentions": [
+        585
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: line 585 `mem_instr <= mem_do_prefetch && mem_do_rinst;`: `mem_instr` is 0x0 where the reference run has 0x1, 0 hops from the failing pin.",
+          "answer": {
+            "kind": "write",
+            "signal": "mem_instr",
+            "line": 585,
+            "source": null,
+            "statement": "mem_instr <= mem_do_prefetch && mem_do_rinst;",
+            "value": "0x0",
+            "golden": "0x1",
+            "hops": 0,
+            "basis": "internal reference comparison: this write differs from the reference run while all its recorded inputs match it",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "p01_alu:mem_instr:103",
+              "event_n": 0,
+              "field": "value",
+              "value": "0x0"
+            }
+          },
+          "obs": 55,
+          "obs_id": "p01_alu:mem_instr:103",
+          "failing": true,
+          "origin": [
+            {
+              "signal": "mem_instr",
+              "edge": 103,
+              "line": 585,
+              "value": "0x0",
+              "golden": "0x1",
+              "inputs": 3,
+              "hops": 0,
+              "n": 0
+            }
+          ],
+          "origin_guards": [
+            {
+              "signal": "mem_instr",
+              "edge": 103,
+              "line": 585,
+              "guards": [
+                566
+              ],
+              "hops": 0
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: line 585 `mem_instr <= mem_do_prefetch && mem_do_rinst;`: `mem_instr` is 0x0 where the reference run has 0x1, 0 hops from the failing pin.\n\nThis origin rests on internal reference comparison and is a **hypothesis, not proof**. At the recorded write, `mem_do_prefetch` was `0x0` and `mem_do_rinst` was `0x1`.\n\nThe submitted event-value citation was **supported** (`VALUE_MATCH`), with scope `archived_suite`.",
+      "error": null,
+      "ask": 3,
+      "origin_line": 585,
+      "origin_source": null,
+      "lead_line": 585,
+      "origin_line_named": true,
+      "lead_is_origin": true
+    }
+  ],
+  "negative_controls": [
+    {
+      "store": "m01",
+      "case": "picorv32-m01",
+      "validator": {
+        "status": "contradicted",
+        "reason": "VALUE_MISMATCH",
+        "scope": "archived_suite"
+      },
+      "ran": true,
+      "false_value": "0x81",
+      "http_status": 422,
+      "reason": "VALUE_MISMATCH",
+      "refused": true
+    },
+    {
+      "store": "m22",
+      "case": "picorv32-m22",
+      "validator": {
+        "status": "contradicted",
+        "reason": "VALUE_MISMATCH",
+        "scope": "archived_suite"
+      },
+      "ran": true,
+      "false_value": "0x1",
+      "http_status": 422,
+      "reason": "VALUE_MISMATCH",
+      "refused": true
+    }
+  ],
+  "reliability": [
+    {
+      "model": "gpt-6.1-terra",
+      "store": "m01",
+      "asks": 3,
+      "supported": 3,
+      "origin_line_named": null,
+      "lead_is_origin": null,
+      "origin_line": null,
+      "mean_seconds": 20.5,
+      "mean_tokens": 15783
+    },
+    {
+      "model": "gpt-6.1-terra",
+      "store": "m22",
+      "asks": 3,
+      "supported": 3,
+      "origin_line_named": 3,
+      "lead_is_origin": 3,
+      "origin_line": 585,
+      "mean_seconds": 14.6,
+      "mean_tokens": 9554
+    }
+  ],
+  "total_wall_seconds": 116.6,
+  "failures": [],
+  "ok": true,
+  "secret_scan": "clean"
+}

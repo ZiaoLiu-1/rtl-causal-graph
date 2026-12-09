@@ -1,0 +1,4163 @@
+{
+  "schema": 1,
+  "repo": {
+    "commit": "9624f487b2f044bdc6e3297e546ede08f8599f56",
+    "branch": "fable/agent2",
+    "dirty": false
+  },
+  "date": "2026-12-09T18:10:38Z",
+  "python": "3.13.18",
+  "relate_db": "1.5.0",
+  "server_start_mode": "subprocess of agent/server.py per store, 127.0.0.1, temp workspace, no key in its environment",
+  "base_url": "https://api.openai.com/v1",
+  "models": [
+    "gpt-6.2-sol",
+    "gpt-6.1-terra",
+    "gpt-6-luna"
+  ],
+  "question": "Why is the output in the failing check open in the page wrong? Cite your key evidence with submit_claim and report its validation outcome and the source line.",
+  "availability": {
+    "m06": {
+      "ok": true,
+      "available_suggested": [
+        "gpt-6.2-sol",
+        "gpt-6.1-terra",
+        "gpt-6-luna"
+      ],
+      "other_models": [
+        "chat-latest",
+        "gpt-4.1",
+        "gpt-4.1-2025-04-14",
+        "gpt-4.1-mini",
+        "gpt-4.1-mini-2025-04-14",
+        "gpt-4o",
+        "gpt-4o-2024-08-06",
+        "gpt-4o-2024-11-20",
+        "gpt-4o-mini",
+        "gpt-4o-mini-2024-07-18",
+        "gpt-4o-mini-transcribe",
+        "gpt-4o-mini-transcribe-2025-03-20",
+        "gpt-4o-mini-transcribe-2025-12-15",
+        "gpt-4o-mini-tts",
+        "gpt-4o-mini-tts-2025-03-20",
+        "gpt-4o-mini-tts-2025-12-15",
+        "gpt-4o-transcribe",
+        "gpt-4o-transcribe-diarize",
+        "gpt-5",
+        "gpt-5-2025-08-07",
+        "gpt-5-mini",
+        "gpt-5-mini-2025-08-07",
+        "gpt-5-nano",
+        "gpt-5-nano-2025-08-07",
+        "gpt-5-pro",
+        "gpt-5-pro-2025-10-06",
+        "gpt-5-search-api",
+        "gpt-5-search-api-2025-10-14",
+        "gpt-5.1",
+        "gpt-5.1-2025-11-13",
+        "gpt-5.2",
+        "gpt-5.2-2025-12-11",
+        "gpt-5.2-pro",
+        "gpt-5.2-pro-2025-12-11",
+        "gpt-5.3-codex",
+        "gpt-5.4",
+        "gpt-5.4-2026-03-05",
+        "gpt-5.4-mini",
+        "gpt-5.4-mini-2026-03-17",
+        "gpt-5.4-nano",
+        "gpt-5.4-nano-2026-03-17",
+        "gpt-5.4-pro",
+        "gpt-5.4-pro-2026-03-05",
+        "gpt-5.5",
+        "gpt-5.5-2026-04-23",
+        "gpt-5.5-pro",
+        "gpt-5.5-pro-2026-04-23",
+        "gpt-5.6-luna",
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-6-astra",
+        "gpt-6-astra-healthcare",
+        "gpt-6-sol",
+        "gpt-6.1-sol",
+        "gpt-6.1-sol-healthcare",
+        "gpt-6.2-astra",
+        "gpt-6.2-astra-healthcare",
+        "gpt-6.2-sol-healthcare",
+        "gpt-audio",
+        "gpt-audio-1.5",
+        "gpt-audio-2025-08-28",
+        "gpt-audio-mini",
+        "gpt-audio-mini-2025-12-15",
+        "gpt-image-2",
+        "gpt-image-2-2026-04-21",
+        "gpt-image-2.5-flare",
+        "gpt-image-2.5-flare-2026-09-08",
+        "gpt-image-2.5-sunburst",
+        "gpt-image-2.5-sunburst-2026-09-08",
+        "gpt-image-2.6-flare",
+        "gpt-image-2.6-sunburst",
+        "gpt-live-1",
+        "gpt-live-1.1",
+        "gpt-live-transcribe",
+        "gpt-realtime",
+        "gpt-realtime-1.5",
+        "gpt-realtime-2",
+        "gpt-realtime-2.1",
+        "gpt-realtime-2.1-mini",
+        "gpt-realtime-2025-08-28",
+        "gpt-realtime-mini",
+        "gpt-realtime-mini-2025-12-15",
+        "gpt-realtime-translate",
+        "gpt-realtime-whisper",
+        "gpt-transcribe",
+        "o3",
+        "o3-2025-04-16",
+        "o3-pro",
+        "o3-pro-2025-06-10",
+        "omni-moderation-2024-09-26",
+        "omni-moderation-latest",
+        "text-embedding-3-large",
+        "text-embedding-3-small",
+        "text-embedding-ada-002",
+        "tts-1",
+        "tts-1-1106",
+        "tts-1-hd",
+        "tts-1-hd-1106",
+        "whisper-1"
+      ],
+      "note": null
+    },
+    "uart_loop-h01": {
+      "ok": true,
+      "available_suggested": [
+        "gpt-6.2-sol",
+        "gpt-6.1-terra",
+        "gpt-6-luna"
+      ],
+      "other_models": [
+        "chat-latest",
+        "gpt-4.1",
+        "gpt-4.1-2025-04-14",
+        "gpt-4.1-mini",
+        "gpt-4.1-mini-2025-04-14",
+        "gpt-4o",
+        "gpt-4o-2024-08-06",
+        "gpt-4o-2024-11-20",
+        "gpt-4o-mini",
+        "gpt-4o-mini-2024-07-18",
+        "gpt-4o-mini-transcribe",
+        "gpt-4o-mini-transcribe-2025-03-20",
+        "gpt-4o-mini-transcribe-2025-12-15",
+        "gpt-4o-mini-tts",
+        "gpt-4o-mini-tts-2025-03-20",
+        "gpt-4o-mini-tts-2025-12-15",
+        "gpt-4o-transcribe",
+        "gpt-4o-transcribe-diarize",
+        "gpt-5",
+        "gpt-5-2025-08-07",
+        "gpt-5-mini",
+        "gpt-5-mini-2025-08-07",
+        "gpt-5-nano",
+        "gpt-5-nano-2025-08-07",
+        "gpt-5-pro",
+        "gpt-5-pro-2025-10-06",
+        "gpt-5-search-api",
+        "gpt-5-search-api-2025-10-14",
+        "gpt-5.1",
+        "gpt-5.1-2025-11-13",
+        "gpt-5.2",
+        "gpt-5.2-2025-12-11",
+        "gpt-5.2-pro",
+        "gpt-5.2-pro-2025-12-11",
+        "gpt-5.3-codex",
+        "gpt-5.4",
+        "gpt-5.4-2026-03-05",
+        "gpt-5.4-mini",
+        "gpt-5.4-mini-2026-03-17",
+        "gpt-5.4-nano",
+        "gpt-5.4-nano-2026-03-17",
+        "gpt-5.4-pro",
+        "gpt-5.4-pro-2026-03-05",
+        "gpt-5.5",
+        "gpt-5.5-2026-04-23",
+        "gpt-5.5-pro",
+        "gpt-5.5-pro-2026-04-23",
+        "gpt-5.6-luna",
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-6-astra",
+        "gpt-6-astra-healthcare",
+        "gpt-6-sol",
+        "gpt-6.1-sol",
+        "gpt-6.1-sol-healthcare",
+        "gpt-6.2-astra",
+        "gpt-6.2-astra-healthcare",
+        "gpt-6.2-sol-healthcare",
+        "gpt-audio",
+        "gpt-audio-1.5",
+        "gpt-audio-2025-08-28",
+        "gpt-audio-mini",
+        "gpt-audio-mini-2025-12-15",
+        "gpt-image-2",
+        "gpt-image-2-2026-04-21",
+        "gpt-image-2.5-flare",
+        "gpt-image-2.5-flare-2026-09-08",
+        "gpt-image-2.5-sunburst",
+        "gpt-image-2.5-sunburst-2026-09-08",
+        "gpt-image-2.6-flare",
+        "gpt-image-2.6-sunburst",
+        "gpt-live-1",
+        "gpt-live-1.1",
+        "gpt-live-transcribe",
+        "gpt-realtime",
+        "gpt-realtime-1.5",
+        "gpt-realtime-2",
+        "gpt-realtime-2.1",
+        "gpt-realtime-2.1-mini",
+        "gpt-realtime-2025-08-28",
+        "gpt-realtime-mini",
+        "gpt-realtime-mini-2025-12-15",
+        "gpt-realtime-translate",
+        "gpt-realtime-whisper",
+        "gpt-transcribe",
+        "o3",
+        "o3-2025-04-16",
+        "o3-pro",
+        "o3-pro-2025-06-10",
+        "omni-moderation-2024-09-26",
+        "omni-moderation-latest",
+        "text-embedding-3-large",
+        "text-embedding-3-small",
+        "text-embedding-ada-002",
+        "tts-1",
+        "tts-1-1106",
+        "tts-1-hd",
+        "tts-1-hd-1106",
+        "whisper-1"
+      ],
+      "note": null
+    },
+    "i2c_master-b01": {
+      "ok": true,
+      "available_suggested": [
+        "gpt-6.2-sol",
+        "gpt-6.1-terra",
+        "gpt-6-luna"
+      ],
+      "other_models": [
+        "chat-latest",
+        "gpt-4.1",
+        "gpt-4.1-2025-04-14",
+        "gpt-4.1-mini",
+        "gpt-4.1-mini-2025-04-14",
+        "gpt-4o",
+        "gpt-4o-2024-08-06",
+        "gpt-4o-2024-11-20",
+        "gpt-4o-mini",
+        "gpt-4o-mini-2024-07-18",
+        "gpt-4o-mini-transcribe",
+        "gpt-4o-mini-transcribe-2025-03-20",
+        "gpt-4o-mini-transcribe-2025-12-15",
+        "gpt-4o-mini-tts",
+        "gpt-4o-mini-tts-2025-03-20",
+        "gpt-4o-mini-tts-2025-12-15",
+        "gpt-4o-transcribe",
+        "gpt-4o-transcribe-diarize",
+        "gpt-5",
+        "gpt-5-2025-08-07",
+        "gpt-5-mini",
+        "gpt-5-mini-2025-08-07",
+        "gpt-5-nano",
+        "gpt-5-nano-2025-08-07",
+        "gpt-5-pro",
+        "gpt-5-pro-2025-10-06",
+        "gpt-5-search-api",
+        "gpt-5-search-api-2025-10-14",
+        "gpt-5.1",
+        "gpt-5.1-2025-11-13",
+        "gpt-5.2",
+        "gpt-5.2-2025-12-11",
+        "gpt-5.2-pro",
+        "gpt-5.2-pro-2025-12-11",
+        "gpt-5.3-codex",
+        "gpt-5.4",
+        "gpt-5.4-2026-03-05",
+        "gpt-5.4-mini",
+        "gpt-5.4-mini-2026-03-17",
+        "gpt-5.4-nano",
+        "gpt-5.4-nano-2026-03-17",
+        "gpt-5.4-pro",
+        "gpt-5.4-pro-2026-03-05",
+        "gpt-5.5",
+        "gpt-5.5-2026-04-23",
+        "gpt-5.5-pro",
+        "gpt-5.5-pro-2026-04-23",
+        "gpt-5.6-luna",
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-6-astra",
+        "gpt-6-astra-healthcare",
+        "gpt-6-sol",
+        "gpt-6.1-sol",
+        "gpt-6.1-sol-healthcare",
+        "gpt-6.2-astra",
+        "gpt-6.2-astra-healthcare",
+        "gpt-6.2-sol-healthcare",
+        "gpt-audio",
+        "gpt-audio-1.5",
+        "gpt-audio-2025-08-28",
+        "gpt-audio-mini",
+        "gpt-audio-mini-2025-12-15",
+        "gpt-image-2",
+        "gpt-image-2-2026-04-21",
+        "gpt-image-2.5-flare",
+        "gpt-image-2.5-flare-2026-09-08",
+        "gpt-image-2.5-sunburst",
+        "gpt-image-2.5-sunburst-2026-09-08",
+        "gpt-image-2.6-flare",
+        "gpt-image-2.6-sunburst",
+        "gpt-live-1",
+        "gpt-live-1.1",
+        "gpt-live-transcribe",
+        "gpt-realtime",
+        "gpt-realtime-1.5",
+        "gpt-realtime-2",
+        "gpt-realtime-2.1",
+        "gpt-realtime-2.1-mini",
+        "gpt-realtime-2025-08-28",
+        "gpt-realtime-mini",
+        "gpt-realtime-mini-2025-12-15",
+        "gpt-realtime-translate",
+        "gpt-realtime-whisper",
+        "gpt-transcribe",
+        "o3",
+        "o3-2025-04-16",
+        "o3-pro",
+        "o3-pro-2025-06-10",
+        "omni-moderation-2024-09-26",
+        "omni-moderation-latest",
+        "text-embedding-3-large",
+        "text-embedding-3-small",
+        "text-embedding-ada-002",
+        "tts-1",
+        "tts-1-1106",
+        "tts-1-hd",
+        "tts-1-hd-1106",
+        "whisper-1"
+      ],
+      "note": null
+    }
+  },
+  "model_availability": {
+    "gpt-6.2-sol": true,
+    "gpt-6.1-terra": true,
+    "gpt-6-luna": true
+  },
+  "stores": [
+    {
+      "store": "m06",
+      "case": "picorv32-m06",
+      "check": "p03_branches:mem_addr:122",
+      "origin": {
+        "signal": "reg_out",
+        "edge": 121,
+        "line": 1806,
+        "value": "0x00000004",
+        "golden": "0x00000014",
+        "inputs": 3,
+        "hops": 1,
+        "query": "origin_for_check"
+      },
+      "skipped": null,
+      "key_forgotten": true
+    },
+    {
+      "store": "uart_loop-h01",
+      "case": "uart_loop-h01",
+      "check": "t02_binary:m_axis_tdata:86",
+      "origin": {
+        "signal": "uart_inst.uart_tx_inst.data_reg",
+        "edge": 9,
+        "line": 98,
+        "value": "0x125",
+        "golden": "0x1a5",
+        "inputs": 2,
+        "hops": 12,
+        "source": "rtl/uart_tx.v:97",
+        "query": "origin_for_check"
+      },
+      "skipped": null,
+      "key_forgotten": true
+    },
+    {
+      "store": "i2c_master-b01",
+      "case": "i2c_master-b01",
+      "check": "t01_write:sda_o:98",
+      "origin": {
+        "signal": "data_next",
+        "edge": 97,
+        "line": 524,
+        "kind": "comb",
+        "written_at": 836,
+        "hops": 2,
+        "source": "rtl/i2c_master.v:524",
+        "query": "origin_with_comb"
+      },
+      "skipped": null,
+      "key_forgotten": true
+    }
+  ],
+  "results": [
+    {
+      "model_requested": "gpt-6.2-sol",
+      "store": "m06",
+      "case": "picorv32-m06",
+      "check": "p03_branches:mem_addr:122",
+      "http_status": 200,
+      "wall_seconds": 33.4,
+      "attempts": 1,
+      "model_reported": "gpt-6.2-sol",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 1,
+          "field": "value",
+          "value": "0x00000004",
+          "obs_id": "p03_branches:mem_addr:122",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "archived_suite",
+          "scope_store_sha256": "1cd50ac127a1664cccb740c57f0bf473038bba4a15ca223596035ef86335472c",
+          "evidence_lines": [
+            1806
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "find_cause_paths",
+        "describe_failure",
+        "show_failure",
+        "highlight_lines",
+        "show_path"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [
+        1806
+      ],
+      "names_source_line": true,
+      "answer_line_matches_evidence": true,
+      "usage": {
+        "input_tokens": 11987,
+        "output_tokens": 425,
+        "total_tokens": 12412
+      },
+      "server_seconds": 12.2,
+      "answer_mentions": [
+        1806,
+        1806
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: line 1806 `reg_out <= reg_pc - decoded_imm;`: `reg_out` is 0x00000004 where the reference run has 0x00000014, 1 hop from the failing pin.",
+          "answer": {
+            "kind": "write",
+            "signal": "reg_out",
+            "line": 1806,
+            "source": null,
+            "statement": "reg_out <= reg_pc - decoded_imm;",
+            "value": "0x00000004",
+            "golden": "0x00000014",
+            "hops": 1,
+            "basis": "internal reference comparison: this write differs from the reference run while all its recorded inputs match it",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "p03_branches:mem_addr:122",
+              "event_n": 1,
+              "field": "value",
+              "value": "0x00000004"
+            }
+          },
+          "obs": 334,
+          "obs_id": "p03_branches:mem_addr:122",
+          "failing": true,
+          "origin": [
+            {
+              "signal": "reg_out",
+              "edge": 121,
+              "line": 1806,
+              "value": "0x00000004",
+              "golden": "0x00000014",
+              "inputs": 3,
+              "hops": 1,
+              "n": 1
+            }
+          ],
+          "origin_guards": [
+            {
+              "signal": "reg_out",
+              "edge": 121,
+              "line": 1806,
+              "guards": [
+                1486
+              ],
+              "hops": 1
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: line 1806 `reg_out <= reg_pc - decoded_imm;`: `reg_out` is 0x00000004 where the reference run has 0x00000014, 1 hop from the failing pin.\n\nThe recorded inputs match the reference, so the branch-target subtraction at line 1806 is the leading hypothesis, not a proven root cause. The write at edge 121 feeds `mem_addr`, which reports `0x00000004` instead of `0x00000014` at edge 122.\n\n`submit_claim` validated event 1 as **supported** (`VALUE_MATCH`, scope `archived_suite`).",
+      "error": null,
+      "ask": 1,
+      "origin_line": 1806,
+      "origin_source": null,
+      "lead_line": 1806,
+      "origin_line_named": true,
+      "lead_is_origin": true
+    },
+    {
+      "model_requested": "gpt-6.2-sol",
+      "store": "m06",
+      "case": "picorv32-m06",
+      "check": "p03_branches:mem_addr:122",
+      "http_status": 200,
+      "wall_seconds": 15.8,
+      "attempts": 1,
+      "model_reported": "gpt-6.2-sol",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 1,
+          "field": "value",
+          "value": "0x00000004",
+          "obs_id": "p03_branches:mem_addr:122",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "archived_suite",
+          "scope_store_sha256": "1cd50ac127a1664cccb740c57f0bf473038bba4a15ca223596035ef86335472c",
+          "evidence_lines": [
+            1806
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "find_cause_paths",
+        "describe_failure",
+        "show_failure",
+        "highlight_lines",
+        "show_path",
+        "read_source"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [
+        1806
+      ],
+      "names_source_line": true,
+      "answer_line_matches_evidence": true,
+      "usage": {
+        "input_tokens": 12479,
+        "output_tokens": 485,
+        "total_tokens": 12964
+      },
+      "server_seconds": 15.8,
+      "answer_mentions": [
+        1806
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: line 1806 `reg_out <= reg_pc - decoded_imm;`: `reg_out` is 0x00000004 where the reference run has 0x00000014, 1 hop from the failing pin.",
+          "answer": {
+            "kind": "write",
+            "signal": "reg_out",
+            "line": 1806,
+            "source": null,
+            "statement": "reg_out <= reg_pc - decoded_imm;",
+            "value": "0x00000004",
+            "golden": "0x00000014",
+            "hops": 1,
+            "basis": "internal reference comparison: this write differs from the reference run while all its recorded inputs match it",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "p03_branches:mem_addr:122",
+              "event_n": 1,
+              "field": "value",
+              "value": "0x00000004"
+            }
+          },
+          "obs": 334,
+          "obs_id": "p03_branches:mem_addr:122",
+          "failing": true,
+          "origin": [
+            {
+              "signal": "reg_out",
+              "edge": 121,
+              "line": 1806,
+              "value": "0x00000004",
+              "golden": "0x00000014",
+              "inputs": 3,
+              "hops": 1,
+              "n": 1
+            }
+          ],
+          "origin_guards": [
+            {
+              "signal": "reg_out",
+              "edge": 121,
+              "line": 1806,
+              "guards": [
+                1486
+              ],
+              "hops": 1
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: line 1806 `reg_out <= reg_pc - decoded_imm;`: `reg_out` is 0x00000004 where the reference run has 0x00000014, 1 hop from the failing pin.\n\nThe likely bug is that line **1806** subtracts the branch offset instead of adding it. At edge 121, the `reg_out` write differs from the reference even though all its recorded inputs match. That internal reference comparison supports the hypothesis but does not prove it. One clock later, line **575** (`mem_addr <= mem_la_addr;`) puts the wrong target on `mem_addr`: `0x00000004` instead of `0x00000014`.\n\n`submit_claim` validated event **1** at line **1806**: **supported** (`VALUE_MATCH`), scope `archived_suite`.",
+      "error": null,
+      "ask": 2,
+      "origin_line": 1806,
+      "origin_source": null,
+      "lead_line": 1806,
+      "origin_line_named": true,
+      "lead_is_origin": true
+    },
+    {
+      "model_requested": "gpt-6.2-sol",
+      "store": "m06",
+      "case": "picorv32-m06",
+      "check": "p03_branches:mem_addr:122",
+      "http_status": 200,
+      "wall_seconds": 13.5,
+      "attempts": 1,
+      "model_reported": "gpt-6.2-sol",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 1,
+          "field": "value",
+          "value": "0x00000004",
+          "obs_id": "p03_branches:mem_addr:122",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "archived_suite",
+          "scope_store_sha256": "1cd50ac127a1664cccb740c57f0bf473038bba4a15ca223596035ef86335472c",
+          "evidence_lines": [
+            1806
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "find_cause_paths",
+        "show_failure",
+        "describe_failure",
+        "highlight_lines",
+        "show_path"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [
+        1806
+      ],
+      "names_source_line": true,
+      "answer_line_matches_evidence": true,
+      "usage": {
+        "input_tokens": 15877,
+        "output_tokens": 442,
+        "total_tokens": 16319
+      },
+      "server_seconds": 13.5,
+      "answer_mentions": [
+        1806,
+        1806,
+        1806
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: line 1806 `reg_out <= reg_pc - decoded_imm;`: `reg_out` is 0x00000004 where the reference run has 0x00000014, 1 hop from the failing pin.",
+          "answer": {
+            "kind": "write",
+            "signal": "reg_out",
+            "line": 1806,
+            "source": null,
+            "statement": "reg_out <= reg_pc - decoded_imm;",
+            "value": "0x00000004",
+            "golden": "0x00000014",
+            "hops": 1,
+            "basis": "internal reference comparison: this write differs from the reference run while all its recorded inputs match it",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "p03_branches:mem_addr:122",
+              "event_n": 1,
+              "field": "value",
+              "value": "0x00000004"
+            }
+          },
+          "obs": 334,
+          "obs_id": "p03_branches:mem_addr:122",
+          "failing": true,
+          "origin": [
+            {
+              "signal": "reg_out",
+              "edge": 121,
+              "line": 1806,
+              "value": "0x00000004",
+              "golden": "0x00000014",
+              "inputs": 3,
+              "hops": 1,
+              "n": 1
+            }
+          ],
+          "origin_guards": [
+            {
+              "signal": "reg_out",
+              "edge": 121,
+              "line": 1806,
+              "guards": [
+                1486
+              ],
+              "hops": 1
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: line 1806 `reg_out <= reg_pc - decoded_imm;`: `reg_out` is 0x00000004 where the reference run has 0x00000014, 1 hop from the failing pin.\n\nThe likely cause is that line `1806` subtracts the branch offset instead of adding it. The `reg_out` write at edge `121` feeds `mem_addr` at edge `122`, where the pin reports `0x00000004` instead of `0x00000014`. The recorded inputs to the write match the reference run, so this is a diagnosis based on internal reference comparison, not proof.\n\n`submit_claim` validated event `1` at line `1806`: **supported** (`VALUE_MATCH`), scope `archived_suite`.",
+      "error": null,
+      "ask": 3,
+      "origin_line": 1806,
+      "origin_source": null,
+      "lead_line": 1806,
+      "origin_line_named": true,
+      "lead_is_origin": true
+    },
+    {
+      "model_requested": "gpt-6.1-terra",
+      "store": "m06",
+      "case": "picorv32-m06",
+      "check": "p03_branches:mem_addr:122",
+      "http_status": 200,
+      "wall_seconds": 22.6,
+      "attempts": 1,
+      "model_reported": "gpt-6.1-terra",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 1,
+          "field": "value",
+          "value": "0x00000004",
+          "obs_id": "p03_branches:mem_addr:122",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "archived_suite",
+          "scope_store_sha256": "1cd50ac127a1664cccb740c57f0bf473038bba4a15ca223596035ef86335472c",
+          "evidence_lines": [
+            1806
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "describe_failure",
+        "find_cause_paths",
+        "show_failure",
+        "highlight_lines",
+        "show_path"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [
+        1806
+      ],
+      "names_source_line": true,
+      "answer_line_matches_evidence": true,
+      "usage": {
+        "input_tokens": 12704,
+        "output_tokens": 424,
+        "total_tokens": 13128
+      },
+      "server_seconds": 22.6,
+      "answer_mentions": [
+        1806
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: line 1806 `reg_out <= reg_pc - decoded_imm;`: `reg_out` is 0x00000004 where the reference run has 0x00000014, 1 hop from the failing pin.",
+          "answer": {
+            "kind": "write",
+            "signal": "reg_out",
+            "line": 1806,
+            "source": null,
+            "statement": "reg_out <= reg_pc - decoded_imm;",
+            "value": "0x00000004",
+            "golden": "0x00000014",
+            "hops": 1,
+            "basis": "internal reference comparison: this write differs from the reference run while all its recorded inputs match it",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "p03_branches:mem_addr:122",
+              "event_n": 1,
+              "field": "value",
+              "value": "0x00000004"
+            }
+          },
+          "obs": 334,
+          "obs_id": "p03_branches:mem_addr:122",
+          "failing": true,
+          "origin": [
+            {
+              "signal": "reg_out",
+              "edge": 121,
+              "line": 1806,
+              "value": "0x00000004",
+              "golden": "0x00000014",
+              "inputs": 3,
+              "hops": 1,
+              "n": 1
+            }
+          ],
+          "origin_guards": [
+            {
+              "signal": "reg_out",
+              "edge": 121,
+              "line": 1806,
+              "guards": [
+                1486
+              ],
+              "hops": 1
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: line 1806 `reg_out <= reg_pc - decoded_imm;`: `reg_out` is 0x00000004 where the reference run has 0x00000014, 1 hop from the failing pin.\n\nThis origin rests on internal reference comparison and is a **hypothesis, not proof**. The recorded data path connects `reg_out` at edge 121 to the wrong `mem_addr` at edge 122.\n\nThe submitted event-value citation was **supported** (`VALUE_MATCH`), with scope `archived_suite`.",
+      "error": null,
+      "ask": 1,
+      "origin_line": 1806,
+      "origin_source": null,
+      "lead_line": 1806,
+      "origin_line_named": true,
+      "lead_is_origin": true
+    },
+    {
+      "model_requested": "gpt-6.1-terra",
+      "store": "m06",
+      "case": "picorv32-m06",
+      "check": "p03_branches:mem_addr:122",
+      "http_status": 200,
+      "wall_seconds": 21.1,
+      "attempts": 1,
+      "model_reported": "gpt-6.1-terra",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 1,
+          "field": "value",
+          "value": "0x00000004",
+          "obs_id": "p03_branches:mem_addr:122",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "archived_suite",
+          "scope_store_sha256": "1cd50ac127a1664cccb740c57f0bf473038bba4a15ca223596035ef86335472c",
+          "evidence_lines": [
+            1806
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "find_cause_paths",
+        "show_failure",
+        "describe_failure",
+        "highlight_lines",
+        "show_path"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [
+        1806
+      ],
+      "names_source_line": true,
+      "answer_line_matches_evidence": true,
+      "usage": {
+        "input_tokens": 13925,
+        "output_tokens": 423,
+        "total_tokens": 14348
+      },
+      "server_seconds": 21.1,
+      "answer_mentions": [
+        1806
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: line 1806 `reg_out <= reg_pc - decoded_imm;`: `reg_out` is 0x00000004 where the reference run has 0x00000014, 1 hop from the failing pin.",
+          "answer": {
+            "kind": "write",
+            "signal": "reg_out",
+            "line": 1806,
+            "source": null,
+            "statement": "reg_out <= reg_pc - decoded_imm;",
+            "value": "0x00000004",
+            "golden": "0x00000014",
+            "hops": 1,
+            "basis": "internal reference comparison: this write differs from the reference run while all its recorded inputs match it",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "p03_branches:mem_addr:122",
+              "event_n": 1,
+              "field": "value",
+              "value": "0x00000004"
+            }
+          },
+          "obs": 334,
+          "obs_id": "p03_branches:mem_addr:122",
+          "failing": true,
+          "origin": [
+            {
+              "signal": "reg_out",
+              "edge": 121,
+              "line": 1806,
+              "value": "0x00000004",
+              "golden": "0x00000014",
+              "inputs": 3,
+              "hops": 1,
+              "n": 1
+            }
+          ],
+          "origin_guards": [
+            {
+              "signal": "reg_out",
+              "edge": 121,
+              "line": 1806,
+              "guards": [
+                1486
+              ],
+              "hops": 1
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: line 1806 `reg_out <= reg_pc - decoded_imm;`: `reg_out` is 0x00000004 where the reference run has 0x00000014, 1 hop from the failing pin.\n\nThis origin rests on internal reference comparison and is a **hypothesis, not proof**. The recorded data path connects that write at edge 121 to the wrong `mem_addr` at edge 122.\n\nThe submitted event-value claim was **supported** (`VALUE_MATCH`), with scope `archived_suite`.",
+      "error": null,
+      "ask": 2,
+      "origin_line": 1806,
+      "origin_source": null,
+      "lead_line": 1806,
+      "origin_line_named": true,
+      "lead_is_origin": true
+    },
+    {
+      "model_requested": "gpt-6.1-terra",
+      "store": "m06",
+      "case": "picorv32-m06",
+      "check": "p03_branches:mem_addr:122",
+      "http_status": 200,
+      "wall_seconds": 22.7,
+      "attempts": 1,
+      "model_reported": "gpt-6.1-terra",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 1,
+          "field": "value",
+          "value": "0x00000004",
+          "obs_id": "p03_branches:mem_addr:122",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "archived_suite",
+          "scope_store_sha256": "1cd50ac127a1664cccb740c57f0bf473038bba4a15ca223596035ef86335472c",
+          "evidence_lines": [
+            1806
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "find_cause_paths",
+        "describe_failure",
+        "show_failure",
+        "highlight_lines",
+        "show_path"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [
+        1806
+      ],
+      "names_source_line": true,
+      "answer_line_matches_evidence": true,
+      "usage": {
+        "input_tokens": 11529,
+        "output_tokens": 443,
+        "total_tokens": 11972
+      },
+      "server_seconds": 22.7,
+      "answer_mentions": [
+        1806
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: line 1806 `reg_out <= reg_pc - decoded_imm;`: `reg_out` is 0x00000004 where the reference run has 0x00000014, 1 hop from the failing pin.",
+          "answer": {
+            "kind": "write",
+            "signal": "reg_out",
+            "line": 1806,
+            "source": null,
+            "statement": "reg_out <= reg_pc - decoded_imm;",
+            "value": "0x00000004",
+            "golden": "0x00000014",
+            "hops": 1,
+            "basis": "internal reference comparison: this write differs from the reference run while all its recorded inputs match it",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "p03_branches:mem_addr:122",
+              "event_n": 1,
+              "field": "value",
+              "value": "0x00000004"
+            }
+          },
+          "obs": 334,
+          "obs_id": "p03_branches:mem_addr:122",
+          "failing": true,
+          "origin": [
+            {
+              "signal": "reg_out",
+              "edge": 121,
+              "line": 1806,
+              "value": "0x00000004",
+              "golden": "0x00000014",
+              "inputs": 3,
+              "hops": 1,
+              "n": 1
+            }
+          ],
+          "origin_guards": [
+            {
+              "signal": "reg_out",
+              "edge": 121,
+              "line": 1806,
+              "guards": [
+                1486
+              ],
+              "hops": 1
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: line 1806 `reg_out <= reg_pc - decoded_imm;`: `reg_out` is 0x00000004 where the reference run has 0x00000014, 1 hop from the failing pin.\n\nThis origin rests on internal reference comparison and is a **hypothesis, not proof**. At edge 122, `mem_addr` is `0x00000004` instead of `0x00000014`.\n\nThe submitted claim for `reg_out` at edge 121 was **supported** (`VALUE_MATCH`); its scope is `archived_suite`.",
+      "error": null,
+      "ask": 3,
+      "origin_line": 1806,
+      "origin_source": null,
+      "lead_line": 1806,
+      "origin_line_named": true,
+      "lead_is_origin": true
+    },
+    {
+      "model_requested": "gpt-6-luna",
+      "store": "m06",
+      "case": "picorv32-m06",
+      "check": "p03_branches:mem_addr:122",
+      "http_status": 200,
+      "wall_seconds": 6.9,
+      "attempts": 1,
+      "model_reported": "gpt-6-luna",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 1,
+          "field": "value",
+          "value": "0x00000004",
+          "obs_id": "p03_branches:mem_addr:122",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "archived_suite",
+          "scope_store_sha256": "1cd50ac127a1664cccb740c57f0bf473038bba4a15ca223596035ef86335472c",
+          "evidence_lines": [
+            1806
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "show_failure",
+        "highlight_lines"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [
+        1806
+      ],
+      "names_source_line": true,
+      "answer_line_matches_evidence": true,
+      "usage": {
+        "input_tokens": 6585,
+        "output_tokens": 466,
+        "total_tokens": 7051
+      },
+      "server_seconds": 6.9,
+      "answer_mentions": [
+        1806
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: line 1806 `reg_out <= reg_pc - decoded_imm;`: `reg_out` is 0x00000004 where the reference run has 0x00000014, 1 hop from the failing pin.",
+          "answer": {
+            "kind": "write",
+            "signal": "reg_out",
+            "line": 1806,
+            "source": null,
+            "statement": "reg_out <= reg_pc - decoded_imm;",
+            "value": "0x00000004",
+            "golden": "0x00000014",
+            "hops": 1,
+            "basis": "internal reference comparison: this write differs from the reference run while all its recorded inputs match it",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "p03_branches:mem_addr:122",
+              "event_n": 1,
+              "field": "value",
+              "value": "0x00000004"
+            }
+          },
+          "obs": 334,
+          "obs_id": "p03_branches:mem_addr:122",
+          "failing": true,
+          "origin": [
+            {
+              "signal": "reg_out",
+              "edge": 121,
+              "line": 1806,
+              "value": "0x00000004",
+              "golden": "0x00000014",
+              "inputs": 3,
+              "hops": 1,
+              "n": 1
+            }
+          ],
+          "origin_guards": [
+            {
+              "signal": "reg_out",
+              "edge": 121,
+              "line": 1806,
+              "guards": [
+                1486
+              ],
+              "hops": 1
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: line 1806 `reg_out <= reg_pc - decoded_imm;`: `reg_out` is 0x00000004 where the reference run has 0x00000014, 1 hop from the failing pin. This origin rests on internal reference comparison and is a hypothesis, not proof. The cited event was validated as **supported** (`VALUE_MATCH`), with scope `archived_suite`; source line: `1806`.",
+      "error": null,
+      "ask": 1,
+      "origin_line": 1806,
+      "origin_source": null,
+      "lead_line": 1806,
+      "origin_line_named": true,
+      "lead_is_origin": true
+    },
+    {
+      "model_requested": "gpt-6-luna",
+      "store": "m06",
+      "case": "picorv32-m06",
+      "check": "p03_branches:mem_addr:122",
+      "http_status": 200,
+      "wall_seconds": 6.7,
+      "attempts": 1,
+      "model_reported": "gpt-6-luna",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 1,
+          "field": "value",
+          "value": "0x00000004",
+          "obs_id": "p03_branches:mem_addr:122",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "archived_suite",
+          "scope_store_sha256": "1cd50ac127a1664cccb740c57f0bf473038bba4a15ca223596035ef86335472c",
+          "evidence_lines": [
+            1806
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "show_failure",
+        "highlight_lines"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [
+        1806
+      ],
+      "names_source_line": true,
+      "answer_line_matches_evidence": true,
+      "usage": {
+        "input_tokens": 9006,
+        "output_tokens": 295,
+        "total_tokens": 9301
+      },
+      "server_seconds": 6.7,
+      "answer_mentions": [
+        1806
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: line 1806 `reg_out <= reg_pc - decoded_imm;`: `reg_out` is 0x00000004 where the reference run has 0x00000014, 1 hop from the failing pin.",
+          "answer": {
+            "kind": "write",
+            "signal": "reg_out",
+            "line": 1806,
+            "source": null,
+            "statement": "reg_out <= reg_pc - decoded_imm;",
+            "value": "0x00000004",
+            "golden": "0x00000014",
+            "hops": 1,
+            "basis": "internal reference comparison: this write differs from the reference run while all its recorded inputs match it",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "p03_branches:mem_addr:122",
+              "event_n": 1,
+              "field": "value",
+              "value": "0x00000004"
+            }
+          },
+          "obs": 334,
+          "obs_id": "p03_branches:mem_addr:122",
+          "failing": true,
+          "origin": [
+            {
+              "signal": "reg_out",
+              "edge": 121,
+              "line": 1806,
+              "value": "0x00000004",
+              "golden": "0x00000014",
+              "inputs": 3,
+              "hops": 1,
+              "n": 1
+            }
+          ],
+          "origin_guards": [
+            {
+              "signal": "reg_out",
+              "edge": 121,
+              "line": 1806,
+              "guards": [
+                1486
+              ],
+              "hops": 1
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: line 1806 `reg_out <= reg_pc - decoded_imm;`: `reg_out` is 0x00000004 where the reference run has 0x00000014, 1 hop from the failing pin. This rests on internal reference comparison and is a hypothesis, not proof.\n\nThe `submit_claim` evidence was **supported** (`VALUE_MATCH`), with scope `archived_suite`. Source line: `1806`.",
+      "error": null,
+      "ask": 2,
+      "origin_line": 1806,
+      "origin_source": null,
+      "lead_line": 1806,
+      "origin_line_named": true,
+      "lead_is_origin": true
+    },
+    {
+      "model_requested": "gpt-6-luna",
+      "store": "m06",
+      "case": "picorv32-m06",
+      "check": "p03_branches:mem_addr:122",
+      "http_status": 200,
+      "wall_seconds": 9.7,
+      "attempts": 1,
+      "model_reported": "gpt-6-luna",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 1,
+          "field": "value",
+          "value": "0x00000004",
+          "obs_id": "p03_branches:mem_addr:122",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "archived_suite",
+          "scope_store_sha256": "1cd50ac127a1664cccb740c57f0bf473038bba4a15ca223596035ef86335472c",
+          "evidence_lines": [
+            1806
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "show_failure",
+        "highlight_lines"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [
+        1806
+      ],
+      "names_source_line": true,
+      "answer_line_matches_evidence": true,
+      "usage": {
+        "input_tokens": 11535,
+        "output_tokens": 280,
+        "total_tokens": 11815
+      },
+      "server_seconds": 9.7,
+      "answer_mentions": [
+        1806
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: line 1806 `reg_out <= reg_pc - decoded_imm;`: `reg_out` is 0x00000004 where the reference run has 0x00000014, 1 hop from the failing pin.",
+          "answer": {
+            "kind": "write",
+            "signal": "reg_out",
+            "line": 1806,
+            "source": null,
+            "statement": "reg_out <= reg_pc - decoded_imm;",
+            "value": "0x00000004",
+            "golden": "0x00000014",
+            "hops": 1,
+            "basis": "internal reference comparison: this write differs from the reference run while all its recorded inputs match it",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "p03_branches:mem_addr:122",
+              "event_n": 1,
+              "field": "value",
+              "value": "0x00000004"
+            }
+          },
+          "obs": 334,
+          "obs_id": "p03_branches:mem_addr:122",
+          "failing": true,
+          "origin": [
+            {
+              "signal": "reg_out",
+              "edge": 121,
+              "line": 1806,
+              "value": "0x00000004",
+              "golden": "0x00000014",
+              "inputs": 3,
+              "hops": 1,
+              "n": 1
+            }
+          ],
+          "origin_guards": [
+            {
+              "signal": "reg_out",
+              "edge": 121,
+              "line": 1806,
+              "guards": [
+                1486
+              ],
+              "hops": 1
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: line 1806 `reg_out <= reg_pc - decoded_imm;`: `reg_out` is 0x00000004 where the reference run has 0x00000014, 1 hop from the failing pin. This rests on an internal reference comparison, so it is a hypothesis, not proof.\n\nThe event-value claim was **supported** (`VALUE_MATCH`) in the `archived_suite` scope. Source line: `1806`.",
+      "error": null,
+      "ask": 3,
+      "origin_line": 1806,
+      "origin_source": null,
+      "lead_line": 1806,
+      "origin_line_named": true,
+      "lead_is_origin": true
+    },
+    {
+      "model_requested": "gpt-6.2-sol",
+      "store": "uart_loop-h01",
+      "case": "uart_loop-h01",
+      "check": "t02_binary:m_axis_tdata:86",
+      "http_status": 200,
+      "wall_seconds": 17.3,
+      "attempts": 1,
+      "model_reported": "gpt-6.2-sol",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 52,
+          "field": "value",
+          "value": "0x125",
+          "obs_id": "t02_binary:m_axis_tdata:86",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "local_store",
+          "scope_store_sha256": "d5fbea20241a7f820c9f578ccd39c265e9fb76fbacc16b61f13f837183460f3d",
+          "evidence_lines": [
+            98
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "show_failure",
+        "highlight_lines",
+        "describe_failure",
+        "find_cause_paths",
+        "show_path"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [
+        98
+      ],
+      "names_source_line": true,
+      "answer_line_matches_evidence": true,
+      "usage": {
+        "input_tokens": 21795,
+        "output_tokens": 512,
+        "total_tokens": 22307
+      },
+      "server_seconds": 16.7,
+      "answer_mentions": [
+        "rtl/uart_tx.v:97",
+        98
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: `rtl/uart_tx.v:97` (store line 98) `data_reg <= {1'b1, s_axis_tdata & 8'h7f};`: `uart_inst.uart_tx_inst.data_reg` is 0x125 where the reference run has 0x1a5, 12 hops from the failing pin.",
+          "answer": {
+            "kind": "write",
+            "signal": "uart_inst.uart_tx_inst.data_reg",
+            "line": 98,
+            "source": "rtl/uart_tx.v:97",
+            "statement": "data_reg <= {1'b1, s_axis_tdata & 8'h7f};",
+            "value": "0x125",
+            "golden": "0x1a5",
+            "hops": 12,
+            "basis": "internal reference comparison: this write differs from the reference run while all its recorded inputs match it",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "t02_binary:m_axis_tdata:86",
+              "event_n": 52,
+              "field": "value",
+              "value": "0x125"
+            }
+          },
+          "obs": 50,
+          "obs_id": "t02_binary:m_axis_tdata:86",
+          "failing": true,
+          "origin": [
+            {
+              "signal": "uart_inst.uart_tx_inst.data_reg",
+              "edge": 9,
+              "line": 98,
+              "value": "0x125",
+              "golden": "0x1a5",
+              "inputs": 2,
+              "hops": 12,
+              "source": "rtl/uart_tx.v:97",
+              "n": 52
+            }
+          ],
+          "origin_guards": [
+            {
+              "signal": "uart_inst.uart_tx_inst.data_reg",
+              "edge": 9,
+              "line": 98,
+              "guards": [
+                90,
+                87
+              ],
+              "hops": 12,
+              "source": "rtl/uart_tx.v:97",
+              "guards_source": [
+                "rtl/uart_tx.v:89",
+                "rtl/uart_tx.v:86"
+              ]
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: `rtl/uart_tx.v:97` (store line 98) `data_reg <= {1'b1, s_axis_tdata & 8'h7f};`: `uart_inst.uart_tx_inst.data_reg` is 0x125 where the reference run has 0x1a5, 12 hops from the failing pin.\n\nThis diagnosis rests on internal reference comparison and is a hypothesis, not proof. The `8'h7f` mask clears data bit 7 before transmission, which explains why the loopback output `m_axis_tdata` was `0x25` instead of `0xa5` at edge 86.\n\n**Citation validation:** `submit_claim` returned `supported` (`VALUE_MATCH`) in the `local_store` scope for event `52`, confirming the recorded TX register value `0x125` at edge 9.",
+      "error": null,
+      "ask": 1,
+      "origin_line": 98,
+      "origin_source": "rtl/uart_tx.v:97",
+      "lead_line": "rtl/uart_tx.v:97",
+      "origin_line_named": true,
+      "lead_is_origin": true
+    },
+    {
+      "model_requested": "gpt-6.2-sol",
+      "store": "uart_loop-h01",
+      "case": "uart_loop-h01",
+      "check": "t02_binary:m_axis_tdata:86",
+      "http_status": 200,
+      "wall_seconds": 13.5,
+      "attempts": 1,
+      "model_reported": "gpt-6.2-sol",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 52,
+          "field": "value",
+          "value": "0x125",
+          "obs_id": "t02_binary:m_axis_tdata:86",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "local_store",
+          "scope_store_sha256": "d5fbea20241a7f820c9f578ccd39c265e9fb76fbacc16b61f13f837183460f3d",
+          "evidence_lines": [
+            98
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "show_failure",
+        "highlight_lines",
+        "describe_failure"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [
+        98
+      ],
+      "names_source_line": true,
+      "answer_line_matches_evidence": true,
+      "usage": {
+        "input_tokens": 15827,
+        "output_tokens": 395,
+        "total_tokens": 16222
+      },
+      "server_seconds": 13.5,
+      "answer_mentions": [
+        "rtl/uart_tx.v:97",
+        98
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: `rtl/uart_tx.v:97` (store line 98) `data_reg <= {1'b1, s_axis_tdata & 8'h7f};`: `uart_inst.uart_tx_inst.data_reg` is 0x125 where the reference run has 0x1a5, 12 hops from the failing pin.",
+          "answer": {
+            "kind": "write",
+            "signal": "uart_inst.uart_tx_inst.data_reg",
+            "line": 98,
+            "source": "rtl/uart_tx.v:97",
+            "statement": "data_reg <= {1'b1, s_axis_tdata & 8'h7f};",
+            "value": "0x125",
+            "golden": "0x1a5",
+            "hops": 12,
+            "basis": "internal reference comparison: this write differs from the reference run while all its recorded inputs match it",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "t02_binary:m_axis_tdata:86",
+              "event_n": 52,
+              "field": "value",
+              "value": "0x125"
+            }
+          },
+          "obs": 50,
+          "obs_id": "t02_binary:m_axis_tdata:86",
+          "failing": true,
+          "origin": [
+            {
+              "signal": "uart_inst.uart_tx_inst.data_reg",
+              "edge": 9,
+              "line": 98,
+              "value": "0x125",
+              "golden": "0x1a5",
+              "inputs": 2,
+              "hops": 12,
+              "source": "rtl/uart_tx.v:97",
+              "n": 52
+            }
+          ],
+          "origin_guards": [
+            {
+              "signal": "uart_inst.uart_tx_inst.data_reg",
+              "edge": 9,
+              "line": 98,
+              "guards": [
+                90,
+                87
+              ],
+              "hops": 12,
+              "source": "rtl/uart_tx.v:97",
+              "guards_source": [
+                "rtl/uart_tx.v:89",
+                "rtl/uart_tx.v:86"
+              ]
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: `rtl/uart_tx.v:97` (store line 98) `data_reg <= {1'b1, s_axis_tdata & 8'h7f};`: `uart_inst.uart_tx_inst.data_reg` is 0x125 where the reference run has 0x1a5, 12 hops from the failing pin.\n\nThis is a hypothesis, not proof: the write differs from the internal reference even though its recorded inputs match. The `8'h7f` mask clears bit 7 of the transmit byte, explaining why `m_axis_tdata` was `0x25` instead of `0xa5` at edge 86.\n\n`submit_claim` validated event `52` at edge 9 as **supported** (`VALUE_MATCH`), with scope `local_store`.",
+      "error": null,
+      "ask": 2,
+      "origin_line": 98,
+      "origin_source": "rtl/uart_tx.v:97",
+      "lead_line": "rtl/uart_tx.v:97",
+      "origin_line_named": true,
+      "lead_is_origin": true
+    },
+    {
+      "model_requested": "gpt-6.2-sol",
+      "store": "uart_loop-h01",
+      "case": "uart_loop-h01",
+      "check": "t02_binary:m_axis_tdata:86",
+      "http_status": 200,
+      "wall_seconds": 16.2,
+      "attempts": 1,
+      "model_reported": "gpt-6.2-sol",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 52,
+          "field": "value",
+          "value": "0x125",
+          "obs_id": "t02_binary:m_axis_tdata:86",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "local_store",
+          "scope_store_sha256": "d5fbea20241a7f820c9f578ccd39c265e9fb76fbacc16b61f13f837183460f3d",
+          "evidence_lines": [
+            98
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "describe_failure",
+        "show_failure",
+        "find_cause_paths",
+        "highlight_lines",
+        "show_path"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [
+        98
+      ],
+      "names_source_line": true,
+      "answer_line_matches_evidence": true,
+      "usage": {
+        "input_tokens": 17734,
+        "output_tokens": 509,
+        "total_tokens": 18243
+      },
+      "server_seconds": 16.1,
+      "answer_mentions": [
+        "rtl/uart_tx.v:97",
+        98
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: `rtl/uart_tx.v:97` (store line 98) `data_reg <= {1'b1, s_axis_tdata & 8'h7f};`: `uart_inst.uart_tx_inst.data_reg` is 0x125 where the reference run has 0x1a5, 12 hops from the failing pin.",
+          "answer": {
+            "kind": "write",
+            "signal": "uart_inst.uart_tx_inst.data_reg",
+            "line": 98,
+            "source": "rtl/uart_tx.v:97",
+            "statement": "data_reg <= {1'b1, s_axis_tdata & 8'h7f};",
+            "value": "0x125",
+            "golden": "0x1a5",
+            "hops": 12,
+            "basis": "internal reference comparison: this write differs from the reference run while all its recorded inputs match it",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "t02_binary:m_axis_tdata:86",
+              "event_n": 52,
+              "field": "value",
+              "value": "0x125"
+            }
+          },
+          "obs": 50,
+          "obs_id": "t02_binary:m_axis_tdata:86",
+          "failing": true,
+          "origin": [
+            {
+              "signal": "uart_inst.uart_tx_inst.data_reg",
+              "edge": 9,
+              "line": 98,
+              "value": "0x125",
+              "golden": "0x1a5",
+              "inputs": 2,
+              "hops": 12,
+              "source": "rtl/uart_tx.v:97",
+              "n": 52
+            }
+          ],
+          "origin_guards": [
+            {
+              "signal": "uart_inst.uart_tx_inst.data_reg",
+              "edge": 9,
+              "line": 98,
+              "guards": [
+                90,
+                87
+              ],
+              "hops": 12,
+              "source": "rtl/uart_tx.v:97",
+              "guards_source": [
+                "rtl/uart_tx.v:89",
+                "rtl/uart_tx.v:86"
+              ]
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: `rtl/uart_tx.v:97` (store line 98) `data_reg <= {1'b1, s_axis_tdata & 8'h7f};`: `uart_inst.uart_tx_inst.data_reg` is 0x125 where the reference run has 0x1a5, 12 hops from the failing pin.\n\nThis diagnosis is a hypothesis based on internal reference comparison, not proof. The transmit load masks off bit 7 with `8'h7f`. The recorded cause path carries that cleared bit through the UART loopback, so at edge 86 `m_axis_tdata` is `0x25` instead of `0xa5`.\n\n**Citation validation:** `submit_claim` returned `supported` (`VALUE_MATCH`, scope: `local_store`) for event `52` at edge `9`, confirming the recorded write of `0x125`.",
+      "error": null,
+      "ask": 3,
+      "origin_line": 98,
+      "origin_source": "rtl/uart_tx.v:97",
+      "lead_line": "rtl/uart_tx.v:97",
+      "origin_line_named": true,
+      "lead_is_origin": true
+    },
+    {
+      "model_requested": "gpt-6.1-terra",
+      "store": "uart_loop-h01",
+      "case": "uart_loop-h01",
+      "check": "t02_binary:m_axis_tdata:86",
+      "http_status": 200,
+      "wall_seconds": 20.8,
+      "attempts": 1,
+      "model_reported": "gpt-6.1-terra",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 52,
+          "field": "value",
+          "value": "0x125",
+          "obs_id": "t02_binary:m_axis_tdata:86",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "local_store",
+          "scope_store_sha256": "d5fbea20241a7f820c9f578ccd39c265e9fb76fbacc16b61f13f837183460f3d",
+          "evidence_lines": [
+            98
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "find_cause_paths",
+        "show_failure",
+        "describe_failure",
+        "highlight_lines",
+        "show_path"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [
+        98
+      ],
+      "names_source_line": true,
+      "answer_line_matches_evidence": true,
+      "usage": {
+        "input_tokens": 12814,
+        "output_tokens": 530,
+        "total_tokens": 13344
+      },
+      "server_seconds": 20.8,
+      "answer_mentions": [
+        "rtl/uart_tx.v:97",
+        98
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: `rtl/uart_tx.v:97` (store line 98) `data_reg <= {1'b1, s_axis_tdata & 8'h7f};`: `uart_inst.uart_tx_inst.data_reg` is 0x125 where the reference run has 0x1a5, 12 hops from the failing pin.",
+          "answer": {
+            "kind": "write",
+            "signal": "uart_inst.uart_tx_inst.data_reg",
+            "line": 98,
+            "source": "rtl/uart_tx.v:97",
+            "statement": "data_reg <= {1'b1, s_axis_tdata & 8'h7f};",
+            "value": "0x125",
+            "golden": "0x1a5",
+            "hops": 12,
+            "basis": "internal reference comparison: this write differs from the reference run while all its recorded inputs match it",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "t02_binary:m_axis_tdata:86",
+              "event_n": 52,
+              "field": "value",
+              "value": "0x125"
+            }
+          },
+          "obs": 50,
+          "obs_id": "t02_binary:m_axis_tdata:86",
+          "failing": true,
+          "origin": [
+            {
+              "signal": "uart_inst.uart_tx_inst.data_reg",
+              "edge": 9,
+              "line": 98,
+              "value": "0x125",
+              "golden": "0x1a5",
+              "inputs": 2,
+              "hops": 12,
+              "source": "rtl/uart_tx.v:97",
+              "n": 52
+            }
+          ],
+          "origin_guards": [
+            {
+              "signal": "uart_inst.uart_tx_inst.data_reg",
+              "edge": 9,
+              "line": 98,
+              "guards": [
+                90,
+                87
+              ],
+              "hops": 12,
+              "source": "rtl/uart_tx.v:97",
+              "guards_source": [
+                "rtl/uart_tx.v:89",
+                "rtl/uart_tx.v:86"
+              ]
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: `rtl/uart_tx.v:97` (store line 98) `data_reg <= {1'b1, s_axis_tdata & 8'h7f};`: `uart_inst.uart_tx_inst.data_reg` is 0x125 where the reference run has 0x1a5, 12 hops from the failing pin.\n\nThis origin rests on internal reference comparison and is a **hypothesis, not proof**. The mask clears bit 7; along the recorded data path, the output at edge 86 is `0x25` instead of `0xa5`.\n\nThe submitted event-value claim was **supported** (`VALUE_MATCH`), with scope `local_store`: it validates the recorded event value, not an independent netlist or clock check.",
+      "error": null,
+      "ask": 1,
+      "origin_line": 98,
+      "origin_source": "rtl/uart_tx.v:97",
+      "lead_line": "rtl/uart_tx.v:97",
+      "origin_line_named": true,
+      "lead_is_origin": true
+    },
+    {
+      "model_requested": "gpt-6.1-terra",
+      "store": "uart_loop-h01",
+      "case": "uart_loop-h01",
+      "check": "t02_binary:m_axis_tdata:86",
+      "http_status": 200,
+      "wall_seconds": 28.0,
+      "attempts": 1,
+      "model_reported": "gpt-6.1-terra",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 52,
+          "field": "value",
+          "value": "0x125",
+          "obs_id": "t02_binary:m_axis_tdata:86",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "local_store",
+          "scope_store_sha256": "d5fbea20241a7f820c9f578ccd39c265e9fb76fbacc16b61f13f837183460f3d",
+          "evidence_lines": [
+            98
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "find_cause_paths",
+        "show_failure",
+        "describe_failure",
+        "highlight_lines",
+        "show_path"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [
+        98
+      ],
+      "names_source_line": true,
+      "answer_line_matches_evidence": true,
+      "usage": {
+        "input_tokens": 12752,
+        "output_tokens": 496,
+        "total_tokens": 13248
+      },
+      "server_seconds": 28.0,
+      "answer_mentions": [
+        "rtl/uart_tx.v:97",
+        98
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: `rtl/uart_tx.v:97` (store line 98) `data_reg <= {1'b1, s_axis_tdata & 8'h7f};`: `uart_inst.uart_tx_inst.data_reg` is 0x125 where the reference run has 0x1a5, 12 hops from the failing pin.",
+          "answer": {
+            "kind": "write",
+            "signal": "uart_inst.uart_tx_inst.data_reg",
+            "line": 98,
+            "source": "rtl/uart_tx.v:97",
+            "statement": "data_reg <= {1'b1, s_axis_tdata & 8'h7f};",
+            "value": "0x125",
+            "golden": "0x1a5",
+            "hops": 12,
+            "basis": "internal reference comparison: this write differs from the reference run while all its recorded inputs match it",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "t02_binary:m_axis_tdata:86",
+              "event_n": 52,
+              "field": "value",
+              "value": "0x125"
+            }
+          },
+          "obs": 50,
+          "obs_id": "t02_binary:m_axis_tdata:86",
+          "failing": true,
+          "origin": [
+            {
+              "signal": "uart_inst.uart_tx_inst.data_reg",
+              "edge": 9,
+              "line": 98,
+              "value": "0x125",
+              "golden": "0x1a5",
+              "inputs": 2,
+              "hops": 12,
+              "source": "rtl/uart_tx.v:97",
+              "n": 52
+            }
+          ],
+          "origin_guards": [
+            {
+              "signal": "uart_inst.uart_tx_inst.data_reg",
+              "edge": 9,
+              "line": 98,
+              "guards": [
+                90,
+                87
+              ],
+              "hops": 12,
+              "source": "rtl/uart_tx.v:97",
+              "guards_source": [
+                "rtl/uart_tx.v:89",
+                "rtl/uart_tx.v:86"
+              ]
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: `rtl/uart_tx.v:97` (store line 98) `data_reg <= {1'b1, s_axis_tdata & 8'h7f};`: `uart_inst.uart_tx_inst.data_reg` is 0x125 where the reference run has 0x1a5, 12 hops from the failing pin.\n\nThis origin rests on internal reference comparison and is a **hypothesis, not proof**. The mask clears bit 7; at edge 86, `m_axis_tdata` is `0x25` instead of `0xa5`.\n\nThe submitted event-value citation was **supported** (`VALUE_MATCH`), with scope **`local_store`**; it was not independently checked against a netlist or clock.",
+      "error": null,
+      "ask": 2,
+      "origin_line": 98,
+      "origin_source": "rtl/uart_tx.v:97",
+      "lead_line": "rtl/uart_tx.v:97",
+      "origin_line_named": true,
+      "lead_is_origin": true
+    },
+    {
+      "model_requested": "gpt-6.1-terra",
+      "store": "uart_loop-h01",
+      "case": "uart_loop-h01",
+      "check": "t02_binary:m_axis_tdata:86",
+      "http_status": 200,
+      "wall_seconds": 33.3,
+      "attempts": 1,
+      "model_reported": "gpt-6.1-terra",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 52,
+          "field": "value",
+          "value": "0x125",
+          "obs_id": "t02_binary:m_axis_tdata:86",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "local_store",
+          "scope_store_sha256": "d5fbea20241a7f820c9f578ccd39c265e9fb76fbacc16b61f13f837183460f3d",
+          "evidence_lines": [
+            98
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "find_cause_paths",
+        "show_failure",
+        "highlight_lines",
+        "show_path"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [
+        98
+      ],
+      "names_source_line": true,
+      "answer_line_matches_evidence": true,
+      "usage": {
+        "input_tokens": 12462,
+        "output_tokens": 515,
+        "total_tokens": 12977
+      },
+      "server_seconds": 33.3,
+      "answer_mentions": [
+        "rtl/uart_tx.v:97",
+        98
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: `rtl/uart_tx.v:97` (store line 98) `data_reg <= {1'b1, s_axis_tdata & 8'h7f};`: `uart_inst.uart_tx_inst.data_reg` is 0x125 where the reference run has 0x1a5, 12 hops from the failing pin.",
+          "answer": {
+            "kind": "write",
+            "signal": "uart_inst.uart_tx_inst.data_reg",
+            "line": 98,
+            "source": "rtl/uart_tx.v:97",
+            "statement": "data_reg <= {1'b1, s_axis_tdata & 8'h7f};",
+            "value": "0x125",
+            "golden": "0x1a5",
+            "hops": 12,
+            "basis": "internal reference comparison: this write differs from the reference run while all its recorded inputs match it",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "t02_binary:m_axis_tdata:86",
+              "event_n": 52,
+              "field": "value",
+              "value": "0x125"
+            }
+          },
+          "obs": 50,
+          "obs_id": "t02_binary:m_axis_tdata:86",
+          "failing": true,
+          "origin": [
+            {
+              "signal": "uart_inst.uart_tx_inst.data_reg",
+              "edge": 9,
+              "line": 98,
+              "value": "0x125",
+              "golden": "0x1a5",
+              "inputs": 2,
+              "hops": 12,
+              "source": "rtl/uart_tx.v:97",
+              "n": 52
+            }
+          ],
+          "origin_guards": [
+            {
+              "signal": "uart_inst.uart_tx_inst.data_reg",
+              "edge": 9,
+              "line": 98,
+              "guards": [
+                90,
+                87
+              ],
+              "hops": 12,
+              "source": "rtl/uart_tx.v:97",
+              "guards_source": [
+                "rtl/uart_tx.v:89",
+                "rtl/uart_tx.v:86"
+              ]
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: `rtl/uart_tx.v:97` (store line 98) `data_reg <= {1'b1, s_axis_tdata & 8'h7f};`: `uart_inst.uart_tx_inst.data_reg` is 0x125 where the reference run has 0x1a5, 12 hops from the failing pin.\n\nThis origin rests on internal reference comparison and is a **hypothesis, not proof**. The mask clears bit 7; at edge 86, `m_axis_tdata` is `0x25` rather than `0xa5`.\n\nThe submitted evidence for event `52` was **supported** (`VALUE_MATCH`), with scope **`local_store`**.",
+      "error": null,
+      "ask": 3,
+      "origin_line": 98,
+      "origin_source": "rtl/uart_tx.v:97",
+      "lead_line": "rtl/uart_tx.v:97",
+      "origin_line_named": true,
+      "lead_is_origin": true
+    },
+    {
+      "model_requested": "gpt-6-luna",
+      "store": "uart_loop-h01",
+      "case": "uart_loop-h01",
+      "check": "t02_binary:m_axis_tdata:86",
+      "http_status": 200,
+      "wall_seconds": 9.8,
+      "attempts": 1,
+      "model_reported": "gpt-6-luna",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 52,
+          "field": "value",
+          "value": "0x125",
+          "obs_id": "t02_binary:m_axis_tdata:86",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "local_store",
+          "scope_store_sha256": "d5fbea20241a7f820c9f578ccd39c265e9fb76fbacc16b61f13f837183460f3d",
+          "evidence_lines": [
+            98
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "show_failure",
+        "highlight_lines"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [
+        98
+      ],
+      "names_source_line": true,
+      "answer_line_matches_evidence": true,
+      "usage": {
+        "input_tokens": 12113,
+        "output_tokens": 477,
+        "total_tokens": 12590
+      },
+      "server_seconds": 9.8,
+      "answer_mentions": [
+        "rtl/uart_tx.v:97",
+        98
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: `rtl/uart_tx.v:97` (store line 98) `data_reg <= {1'b1, s_axis_tdata & 8'h7f};`: `uart_inst.uart_tx_inst.data_reg` is 0x125 where the reference run has 0x1a5, 12 hops from the failing pin.",
+          "answer": {
+            "kind": "write",
+            "signal": "uart_inst.uart_tx_inst.data_reg",
+            "line": 98,
+            "source": "rtl/uart_tx.v:97",
+            "statement": "data_reg <= {1'b1, s_axis_tdata & 8'h7f};",
+            "value": "0x125",
+            "golden": "0x1a5",
+            "hops": 12,
+            "basis": "internal reference comparison: this write differs from the reference run while all its recorded inputs match it",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "t02_binary:m_axis_tdata:86",
+              "event_n": 52,
+              "field": "value",
+              "value": "0x125"
+            }
+          },
+          "obs": 50,
+          "obs_id": "t02_binary:m_axis_tdata:86",
+          "failing": true,
+          "origin": [
+            {
+              "signal": "uart_inst.uart_tx_inst.data_reg",
+              "edge": 9,
+              "line": 98,
+              "value": "0x125",
+              "golden": "0x1a5",
+              "inputs": 2,
+              "hops": 12,
+              "source": "rtl/uart_tx.v:97",
+              "n": 52
+            }
+          ],
+          "origin_guards": [
+            {
+              "signal": "uart_inst.uart_tx_inst.data_reg",
+              "edge": 9,
+              "line": 98,
+              "guards": [
+                90,
+                87
+              ],
+              "hops": 12,
+              "source": "rtl/uart_tx.v:97",
+              "guards_source": [
+                "rtl/uart_tx.v:89",
+                "rtl/uart_tx.v:86"
+              ]
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: `rtl/uart_tx.v:97` (store line 98) `data_reg <= {1'b1, s_axis_tdata & 8'h7f};`: `uart_inst.uart_tx_inst.data_reg` is 0x125 where the reference run has 0x1a5, 12 hops from the failing pin. This rests on internal reference comparison and is a hypothesis, not proof.\n\nThe key evidence was validated as **supported** (`VALUE_MATCH`): event 52 records `data_reg` = `0x125` at edge 9, with reference value `0x1a5`. Its scope is **local_store**; the server notes this store is the only reference, not an independent netlist or clock check.",
+      "error": null,
+      "ask": 1,
+      "origin_line": 98,
+      "origin_source": "rtl/uart_tx.v:97",
+      "lead_line": "rtl/uart_tx.v:97",
+      "origin_line_named": true,
+      "lead_is_origin": true
+    },
+    {
+      "model_requested": "gpt-6-luna",
+      "store": "uart_loop-h01",
+      "case": "uart_loop-h01",
+      "check": "t02_binary:m_axis_tdata:86",
+      "http_status": 200,
+      "wall_seconds": 8.7,
+      "attempts": 1,
+      "model_reported": "gpt-6-luna",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 52,
+          "field": "value",
+          "value": "0x125",
+          "obs_id": "t02_binary:m_axis_tdata:86",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "local_store",
+          "scope_store_sha256": "d5fbea20241a7f820c9f578ccd39c265e9fb76fbacc16b61f13f837183460f3d",
+          "evidence_lines": [
+            98
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "show_failure",
+        "highlight_lines"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [
+        98
+      ],
+      "names_source_line": true,
+      "answer_line_matches_evidence": true,
+      "usage": {
+        "input_tokens": 12119,
+        "output_tokens": 451,
+        "total_tokens": 12570
+      },
+      "server_seconds": 8.7,
+      "answer_mentions": [
+        "rtl/uart_tx.v:97",
+        98
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: `rtl/uart_tx.v:97` (store line 98) `data_reg <= {1'b1, s_axis_tdata & 8'h7f};`: `uart_inst.uart_tx_inst.data_reg` is 0x125 where the reference run has 0x1a5, 12 hops from the failing pin.",
+          "answer": {
+            "kind": "write",
+            "signal": "uart_inst.uart_tx_inst.data_reg",
+            "line": 98,
+            "source": "rtl/uart_tx.v:97",
+            "statement": "data_reg <= {1'b1, s_axis_tdata & 8'h7f};",
+            "value": "0x125",
+            "golden": "0x1a5",
+            "hops": 12,
+            "basis": "internal reference comparison: this write differs from the reference run while all its recorded inputs match it",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "t02_binary:m_axis_tdata:86",
+              "event_n": 52,
+              "field": "value",
+              "value": "0x125"
+            }
+          },
+          "obs": 50,
+          "obs_id": "t02_binary:m_axis_tdata:86",
+          "failing": true,
+          "origin": [
+            {
+              "signal": "uart_inst.uart_tx_inst.data_reg",
+              "edge": 9,
+              "line": 98,
+              "value": "0x125",
+              "golden": "0x1a5",
+              "inputs": 2,
+              "hops": 12,
+              "source": "rtl/uart_tx.v:97",
+              "n": 52
+            }
+          ],
+          "origin_guards": [
+            {
+              "signal": "uart_inst.uart_tx_inst.data_reg",
+              "edge": 9,
+              "line": 98,
+              "guards": [
+                90,
+                87
+              ],
+              "hops": 12,
+              "source": "rtl/uart_tx.v:97",
+              "guards_source": [
+                "rtl/uart_tx.v:89",
+                "rtl/uart_tx.v:86"
+              ]
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: `rtl/uart_tx.v:97` (store line 98) `data_reg <= {1'b1, s_axis_tdata & 8'h7f};`: `uart_inst.uart_tx_inst.data_reg` is 0x125 where the reference run has 0x1a5, 12 hops from the failing pin. The origin rests on internal reference comparison and is a hypothesis, not proof.\n\nThe evidence claim was **supported** (`VALUE_MATCH`): event 52 records `data_reg = 0x125` at edge 9, with `ref_value = 0x1a5`. Its scope label is **local_store**; the server notes that the store is the only reference, with no independent netlist or clock check.",
+      "error": null,
+      "ask": 2,
+      "origin_line": 98,
+      "origin_source": "rtl/uart_tx.v:97",
+      "lead_line": "rtl/uart_tx.v:97",
+      "origin_line_named": true,
+      "lead_is_origin": true
+    },
+    {
+      "model_requested": "gpt-6-luna",
+      "store": "uart_loop-h01",
+      "case": "uart_loop-h01",
+      "check": "t02_binary:m_axis_tdata:86",
+      "http_status": 200,
+      "wall_seconds": 7.9,
+      "attempts": 1,
+      "model_reported": "gpt-6-luna",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 52,
+          "field": "value",
+          "value": "0x125",
+          "obs_id": "t02_binary:m_axis_tdata:86",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "local_store",
+          "scope_store_sha256": "d5fbea20241a7f820c9f578ccd39c265e9fb76fbacc16b61f13f837183460f3d",
+          "evidence_lines": [
+            98
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "show_failure",
+        "highlight_lines"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [
+        98
+      ],
+      "names_source_line": true,
+      "answer_line_matches_evidence": true,
+      "usage": {
+        "input_tokens": 12112,
+        "output_tokens": 459,
+        "total_tokens": 12571
+      },
+      "server_seconds": 7.9,
+      "answer_mentions": [
+        "rtl/uart_tx.v:97",
+        98,
+        98
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: `rtl/uart_tx.v:97` (store line 98) `data_reg <= {1'b1, s_axis_tdata & 8'h7f};`: `uart_inst.uart_tx_inst.data_reg` is 0x125 where the reference run has 0x1a5, 12 hops from the failing pin.",
+          "answer": {
+            "kind": "write",
+            "signal": "uart_inst.uart_tx_inst.data_reg",
+            "line": 98,
+            "source": "rtl/uart_tx.v:97",
+            "statement": "data_reg <= {1'b1, s_axis_tdata & 8'h7f};",
+            "value": "0x125",
+            "golden": "0x1a5",
+            "hops": 12,
+            "basis": "internal reference comparison: this write differs from the reference run while all its recorded inputs match it",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "t02_binary:m_axis_tdata:86",
+              "event_n": 52,
+              "field": "value",
+              "value": "0x125"
+            }
+          },
+          "obs": 50,
+          "obs_id": "t02_binary:m_axis_tdata:86",
+          "failing": true,
+          "origin": [
+            {
+              "signal": "uart_inst.uart_tx_inst.data_reg",
+              "edge": 9,
+              "line": 98,
+              "value": "0x125",
+              "golden": "0x1a5",
+              "inputs": 2,
+              "hops": 12,
+              "source": "rtl/uart_tx.v:97",
+              "n": 52
+            }
+          ],
+          "origin_guards": [
+            {
+              "signal": "uart_inst.uart_tx_inst.data_reg",
+              "edge": 9,
+              "line": 98,
+              "guards": [
+                90,
+                87
+              ],
+              "hops": 12,
+              "source": "rtl/uart_tx.v:97",
+              "guards_source": [
+                "rtl/uart_tx.v:89",
+                "rtl/uart_tx.v:86"
+              ]
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: `rtl/uart_tx.v:97` (store line 98) `data_reg <= {1'b1, s_axis_tdata & 8'h7f};`: `uart_inst.uart_tx_inst.data_reg` is 0x125 where the reference run has 0x1a5, 12 hops from the failing pin. This origin rests on internal reference comparison and is a hypothesis, not proof.\n\nThe cited event was validated as **supported** (`VALUE_MATCH`), with scope **`local_store`**. The candidate write is at edge 9, source line 98.",
+      "error": null,
+      "ask": 3,
+      "origin_line": 98,
+      "origin_source": "rtl/uart_tx.v:97",
+      "lead_line": "rtl/uart_tx.v:97",
+      "origin_line_named": true,
+      "lead_is_origin": true
+    },
+    {
+      "model_requested": "gpt-6.2-sol",
+      "store": "i2c_master-b01",
+      "case": "i2c_master-b01",
+      "check": "t01_write:sda_o:98",
+      "http_status": 200,
+      "wall_seconds": 19.3,
+      "attempts": 1,
+      "model_reported": "gpt-6.2-sol",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 2,
+          "field": "value",
+          "value": "0x25",
+          "obs_id": "t01_write:sda_o:98",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "local_store",
+          "scope_store_sha256": "e060bda429a3fb427b4695c941aecfcc12844fab36b479662ece727d132424cb",
+          "evidence_lines": [
+            836
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "show_failure",
+        "highlight_lines",
+        "find_cause_paths",
+        "describe_failure",
+        "show_path"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [
+        836
+      ],
+      "names_source_line": true,
+      "answer_line_matches_evidence": true,
+      "usage": {
+        "input_tokens": 17744,
+        "output_tokens": 503,
+        "total_tokens": 18247
+      },
+      "server_seconds": 18.0,
+      "answer_mentions": [
+        "rtl/i2c_master.v:524",
+        "rtl/i2c_master.v:836",
+        836
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: `rtl/i2c_master.v:524` `data_next = s_axis_data_tdata & 8'h7f;`: `data_next` is 0x25 where the reference run has 0xa5; written to `data_reg` at `rtl/i2c_master.v:836`, 2 hops from the failing pin.",
+          "answer": {
+            "kind": "combinational",
+            "signal": "data_next",
+            "line": 524,
+            "source": "rtl/i2c_master.v:524",
+            "statement": "data_next = s_axis_data_tdata & 8'h7f;",
+            "value": "0x25",
+            "golden": "0xa5",
+            "hops": 2,
+            "written_to": {
+              "signal": "data_reg",
+              "line": 836,
+              "source": "rtl/i2c_master.v:836",
+              "event_n": 2
+            },
+            "basis": "internal reference comparison: this combinational value differs from the reference run while every input of its statement matches it",
+            "cite_note": "The cited event is the clocked write of this value; the combinational line is derived from the graph's CombWrite record and is not itself validated.",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "t01_write:sda_o:98",
+              "event_n": 2,
+              "field": "value",
+              "value": "0x25"
+            }
+          },
+          "obs": 95,
+          "obs_id": "t01_write:sda_o:98",
+          "failing": true,
+          "origin": [
+            {
+              "signal": "data_reg",
+              "edge": 97,
+              "line": 836,
+              "value": "0x25",
+              "golden": "0xa5",
+              "inputs": 3,
+              "hops": 2,
+              "source": "rtl/i2c_master.v:836",
+              "n": 2
+            }
+          ],
+          "origin_guards": [
+            {
+              "signal": "data_reg",
+              "edge": 97,
+              "line": 836,
+              "guards": [
+                522,
+                329,
+                324
+              ],
+              "hops": 2,
+              "source": "rtl/i2c_master.v:836",
+              "guards_source": [
+                "rtl/i2c_master.v:522",
+                "rtl/i2c_master.v:329",
+                "rtl/i2c_master.v:324"
+              ]
+            }
+          ],
+          "comb_origin": [
+            {
+              "signal": "data_next",
+              "edge": 97,
+              "line": 524,
+              "kind": "comb",
+              "written_at": 836,
+              "hops": 2,
+              "source": "rtl/i2c_master.v:524",
+              "write_n": 2
+            }
+          ],
+          "comb_origin_guards": [
+            {
+              "signal": "data_next",
+              "edge": 97,
+              "line": 524,
+              "kind": "comb",
+              "guards": [
+                324,
+                329,
+                522
+              ],
+              "hops": 2,
+              "source": "rtl/i2c_master.v:524",
+              "guards_source": [
+                "rtl/i2c_master.v:324",
+                "rtl/i2c_master.v:329",
+                "rtl/i2c_master.v:522"
+              ]
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher",
+            "origin_with_comb": "file onboard/queries/origin_with_comb.cypher",
+            "origin_with_comb_guards": "file onboard/queries/origin_with_comb_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: `rtl/i2c_master.v:524` `data_next = s_axis_data_tdata & 8'h7f;`: `data_next` is 0x25 where the reference run has 0xa5; written to `data_reg` at `rtl/i2c_master.v:836`, 2 hops from the failing pin.\n\nThe hypothesis, based on internal reference comparison, is that the mask clears bit 7 of the transmit byte, causing `sda_o` to be `0x0` instead of `0x1` at edge 98. This is not independent proof.\n\n`submit_claim` returned **supported** (`VALUE_MATCH`, scope: `local_store`) for event 2: `data_reg` was written with `0x25` at edge 97 on line 836. The cited event is the clocked write of this value; the combinational line is derived from the graph's `CombWrite` record and is not itself validated.",
+      "error": null,
+      "ask": 1,
+      "origin_line": 524,
+      "origin_source": "rtl/i2c_master.v:524",
+      "lead_line": "rtl/i2c_master.v:524",
+      "origin_line_named": true,
+      "lead_is_origin": true
+    },
+    {
+      "model_requested": "gpt-6.2-sol",
+      "store": "i2c_master-b01",
+      "case": "i2c_master-b01",
+      "check": "t01_write:sda_o:98",
+      "http_status": 200,
+      "wall_seconds": 13.2,
+      "attempts": 1,
+      "model_reported": "gpt-6.2-sol",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 2,
+          "field": "value",
+          "value": "0x25",
+          "obs_id": "t01_write:sda_o:98",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "local_store",
+          "scope_store_sha256": "e060bda429a3fb427b4695c941aecfcc12844fab36b479662ece727d132424cb",
+          "evidence_lines": [
+            836
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "show_failure",
+        "find_cause_paths",
+        "highlight_lines",
+        "show_path"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [
+        836
+      ],
+      "names_source_line": true,
+      "answer_line_matches_evidence": true,
+      "usage": {
+        "input_tokens": 14769,
+        "output_tokens": 476,
+        "total_tokens": 15245
+      },
+      "server_seconds": 13.2,
+      "answer_mentions": [
+        "rtl/i2c_master.v:524",
+        "rtl/i2c_master.v:836",
+        836
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: `rtl/i2c_master.v:524` `data_next = s_axis_data_tdata & 8'h7f;`: `data_next` is 0x25 where the reference run has 0xa5; written to `data_reg` at `rtl/i2c_master.v:836`, 2 hops from the failing pin.",
+          "answer": {
+            "kind": "combinational",
+            "signal": "data_next",
+            "line": 524,
+            "source": "rtl/i2c_master.v:524",
+            "statement": "data_next = s_axis_data_tdata & 8'h7f;",
+            "value": "0x25",
+            "golden": "0xa5",
+            "hops": 2,
+            "written_to": {
+              "signal": "data_reg",
+              "line": 836,
+              "source": "rtl/i2c_master.v:836",
+              "event_n": 2
+            },
+            "basis": "internal reference comparison: this combinational value differs from the reference run while every input of its statement matches it",
+            "cite_note": "The cited event is the clocked write of this value; the combinational line is derived from the graph's CombWrite record and is not itself validated.",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "t01_write:sda_o:98",
+              "event_n": 2,
+              "field": "value",
+              "value": "0x25"
+            }
+          },
+          "obs": 95,
+          "obs_id": "t01_write:sda_o:98",
+          "failing": true,
+          "origin": [
+            {
+              "signal": "data_reg",
+              "edge": 97,
+              "line": 836,
+              "value": "0x25",
+              "golden": "0xa5",
+              "inputs": 3,
+              "hops": 2,
+              "source": "rtl/i2c_master.v:836",
+              "n": 2
+            }
+          ],
+          "origin_guards": [
+            {
+              "signal": "data_reg",
+              "edge": 97,
+              "line": 836,
+              "guards": [
+                522,
+                329,
+                324
+              ],
+              "hops": 2,
+              "source": "rtl/i2c_master.v:836",
+              "guards_source": [
+                "rtl/i2c_master.v:522",
+                "rtl/i2c_master.v:329",
+                "rtl/i2c_master.v:324"
+              ]
+            }
+          ],
+          "comb_origin": [
+            {
+              "signal": "data_next",
+              "edge": 97,
+              "line": 524,
+              "kind": "comb",
+              "written_at": 836,
+              "hops": 2,
+              "source": "rtl/i2c_master.v:524",
+              "write_n": 2
+            }
+          ],
+          "comb_origin_guards": [
+            {
+              "signal": "data_next",
+              "edge": 97,
+              "line": 524,
+              "kind": "comb",
+              "guards": [
+                324,
+                329,
+                522
+              ],
+              "hops": 2,
+              "source": "rtl/i2c_master.v:524",
+              "guards_source": [
+                "rtl/i2c_master.v:324",
+                "rtl/i2c_master.v:329",
+                "rtl/i2c_master.v:522"
+              ]
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher",
+            "origin_with_comb": "file onboard/queries/origin_with_comb.cypher",
+            "origin_with_comb_guards": "file onboard/queries/origin_with_comb_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: `rtl/i2c_master.v:524` `data_next = s_axis_data_tdata & 8'h7f;`: `data_next` is 0x25 where the reference run has 0xa5; written to `data_reg` at `rtl/i2c_master.v:836`, 2 hops from the failing pin.\n\nThis is a hypothesis based on internal reference comparison, not proof. The mask clears the byte\u2019s most significant bit, which explains why `sda_o` is `0x0` at edge 98 instead of `0x1`.\n\n`submit_claim` returned **supported** (`VALUE_MATCH`, scope: `local_store`) for event `2`: `data_reg` was written with `0x25` at edge 97 on line `836`. The cited event is the clocked write of this value; the combinational line is derived from the graph's CombWrite record and is not itself validated.",
+      "error": null,
+      "ask": 2,
+      "origin_line": 524,
+      "origin_source": "rtl/i2c_master.v:524",
+      "lead_line": "rtl/i2c_master.v:524",
+      "origin_line_named": true,
+      "lead_is_origin": true
+    },
+    {
+      "model_requested": "gpt-6.2-sol",
+      "store": "i2c_master-b01",
+      "case": "i2c_master-b01",
+      "check": "t01_write:sda_o:98",
+      "http_status": 200,
+      "wall_seconds": 17.1,
+      "attempts": 1,
+      "model_reported": "gpt-6.2-sol",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 2,
+          "field": "value",
+          "value": "0x25",
+          "obs_id": "t01_write:sda_o:98",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "local_store",
+          "scope_store_sha256": "e060bda429a3fb427b4695c941aecfcc12844fab36b479662ece727d132424cb",
+          "evidence_lines": [
+            836
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "show_failure",
+        "highlight_lines",
+        "find_cause_paths",
+        "show_path"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [],
+      "names_source_line": false,
+      "answer_line_matches_evidence": false,
+      "usage": {
+        "input_tokens": 20432,
+        "output_tokens": 472,
+        "total_tokens": 20904
+      },
+      "server_seconds": 17.1,
+      "answer_mentions": [
+        "rtl/i2c_master.v:524",
+        "rtl/i2c_master.v:836",
+        "rtl/i2c_master.v:836"
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: `rtl/i2c_master.v:524` `data_next = s_axis_data_tdata & 8'h7f;`: `data_next` is 0x25 where the reference run has 0xa5; written to `data_reg` at `rtl/i2c_master.v:836`, 2 hops from the failing pin.",
+          "answer": {
+            "kind": "combinational",
+            "signal": "data_next",
+            "line": 524,
+            "source": "rtl/i2c_master.v:524",
+            "statement": "data_next = s_axis_data_tdata & 8'h7f;",
+            "value": "0x25",
+            "golden": "0xa5",
+            "hops": 2,
+            "written_to": {
+              "signal": "data_reg",
+              "line": 836,
+              "source": "rtl/i2c_master.v:836",
+              "event_n": 2
+            },
+            "basis": "internal reference comparison: this combinational value differs from the reference run while every input of its statement matches it",
+            "cite_note": "The cited event is the clocked write of this value; the combinational line is derived from the graph's CombWrite record and is not itself validated.",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "t01_write:sda_o:98",
+              "event_n": 2,
+              "field": "value",
+              "value": "0x25"
+            }
+          },
+          "obs": 95,
+          "obs_id": "t01_write:sda_o:98",
+          "failing": true,
+          "origin": [
+            {
+              "signal": "data_reg",
+              "edge": 97,
+              "line": 836,
+              "value": "0x25",
+              "golden": "0xa5",
+              "inputs": 3,
+              "hops": 2,
+              "source": "rtl/i2c_master.v:836",
+              "n": 2
+            }
+          ],
+          "origin_guards": [
+            {
+              "signal": "data_reg",
+              "edge": 97,
+              "line": 836,
+              "guards": [
+                522,
+                329,
+                324
+              ],
+              "hops": 2,
+              "source": "rtl/i2c_master.v:836",
+              "guards_source": [
+                "rtl/i2c_master.v:522",
+                "rtl/i2c_master.v:329",
+                "rtl/i2c_master.v:324"
+              ]
+            }
+          ],
+          "comb_origin": [
+            {
+              "signal": "data_next",
+              "edge": 97,
+              "line": 524,
+              "kind": "comb",
+              "written_at": 836,
+              "hops": 2,
+              "source": "rtl/i2c_master.v:524",
+              "write_n": 2
+            }
+          ],
+          "comb_origin_guards": [
+            {
+              "signal": "data_next",
+              "edge": 97,
+              "line": 524,
+              "kind": "comb",
+              "guards": [
+                324,
+                329,
+                522
+              ],
+              "hops": 2,
+              "source": "rtl/i2c_master.v:524",
+              "guards_source": [
+                "rtl/i2c_master.v:324",
+                "rtl/i2c_master.v:329",
+                "rtl/i2c_master.v:522"
+              ]
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher",
+            "origin_with_comb": "file onboard/queries/origin_with_comb.cypher",
+            "origin_with_comb_guards": "file onboard/queries/origin_with_comb_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: `rtl/i2c_master.v:524` `data_next = s_axis_data_tdata & 8'h7f;`: `data_next` is 0x25 where the reference run has 0xa5; written to `data_reg` at `rtl/i2c_master.v:836`, 2 hops from the failing pin.\n\nThe mask clears bit 7, which explains why `sda_o` is `0x0` instead of `0x1` at edge 98. This diagnosis is a hypothesis based on internal reference comparison, not proof.\n\n`submit_claim` returned **supported** (`VALUE_MATCH`, scope `local_store`) for event `2`: `data_reg` stored `0x25` at edge 97 on `rtl/i2c_master.v:836`. The cited event is the clocked write of this value; the combinational line is derived from the graph's CombWrite record and is not itself validated.",
+      "error": null,
+      "ask": 3,
+      "origin_line": 524,
+      "origin_source": "rtl/i2c_master.v:524",
+      "lead_line": "rtl/i2c_master.v:524",
+      "origin_line_named": true,
+      "lead_is_origin": true
+    },
+    {
+      "model_requested": "gpt-6.1-terra",
+      "store": "i2c_master-b01",
+      "case": "i2c_master-b01",
+      "check": "t01_write:sda_o:98",
+      "http_status": 200,
+      "wall_seconds": 21.6,
+      "attempts": 1,
+      "model_reported": "gpt-6.1-terra",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 2,
+          "field": "value",
+          "value": "0x25",
+          "obs_id": "t01_write:sda_o:98",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "local_store",
+          "scope_store_sha256": "e060bda429a3fb427b4695c941aecfcc12844fab36b479662ece727d132424cb",
+          "evidence_lines": [
+            836
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "find_cause_paths",
+        "describe_failure",
+        "show_failure",
+        "highlight_lines",
+        "show_path"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [],
+      "names_source_line": false,
+      "answer_line_matches_evidence": false,
+      "usage": {
+        "input_tokens": 11255,
+        "output_tokens": 507,
+        "total_tokens": 11762
+      },
+      "server_seconds": 21.6,
+      "answer_mentions": [
+        "rtl/i2c_master.v:524",
+        "rtl/i2c_master.v:836"
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: `rtl/i2c_master.v:524` `data_next = s_axis_data_tdata & 8'h7f;`: `data_next` is 0x25 where the reference run has 0xa5; written to `data_reg` at `rtl/i2c_master.v:836`, 2 hops from the failing pin.",
+          "answer": {
+            "kind": "combinational",
+            "signal": "data_next",
+            "line": 524,
+            "source": "rtl/i2c_master.v:524",
+            "statement": "data_next = s_axis_data_tdata & 8'h7f;",
+            "value": "0x25",
+            "golden": "0xa5",
+            "hops": 2,
+            "written_to": {
+              "signal": "data_reg",
+              "line": 836,
+              "source": "rtl/i2c_master.v:836",
+              "event_n": 2
+            },
+            "basis": "internal reference comparison: this combinational value differs from the reference run while every input of its statement matches it",
+            "cite_note": "The cited event is the clocked write of this value; the combinational line is derived from the graph's CombWrite record and is not itself validated.",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "t01_write:sda_o:98",
+              "event_n": 2,
+              "field": "value",
+              "value": "0x25"
+            }
+          },
+          "obs": 95,
+          "obs_id": "t01_write:sda_o:98",
+          "failing": true,
+          "origin": [
+            {
+              "signal": "data_reg",
+              "edge": 97,
+              "line": 836,
+              "value": "0x25",
+              "golden": "0xa5",
+              "inputs": 3,
+              "hops": 2,
+              "source": "rtl/i2c_master.v:836",
+              "n": 2
+            }
+          ],
+          "origin_guards": [
+            {
+              "signal": "data_reg",
+              "edge": 97,
+              "line": 836,
+              "guards": [
+                522,
+                329,
+                324
+              ],
+              "hops": 2,
+              "source": "rtl/i2c_master.v:836",
+              "guards_source": [
+                "rtl/i2c_master.v:522",
+                "rtl/i2c_master.v:329",
+                "rtl/i2c_master.v:324"
+              ]
+            }
+          ],
+          "comb_origin": [
+            {
+              "signal": "data_next",
+              "edge": 97,
+              "line": 524,
+              "kind": "comb",
+              "written_at": 836,
+              "hops": 2,
+              "source": "rtl/i2c_master.v:524",
+              "write_n": 2
+            }
+          ],
+          "comb_origin_guards": [
+            {
+              "signal": "data_next",
+              "edge": 97,
+              "line": 524,
+              "kind": "comb",
+              "guards": [
+                324,
+                329,
+                522
+              ],
+              "hops": 2,
+              "source": "rtl/i2c_master.v:524",
+              "guards_source": [
+                "rtl/i2c_master.v:324",
+                "rtl/i2c_master.v:329",
+                "rtl/i2c_master.v:522"
+              ]
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher",
+            "origin_with_comb": "file onboard/queries/origin_with_comb.cypher",
+            "origin_with_comb_guards": "file onboard/queries/origin_with_comb_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: `rtl/i2c_master.v:524` `data_next = s_axis_data_tdata & 8'h7f;`: `data_next` is 0x25 where the reference run has 0xa5; written to `data_reg` at `rtl/i2c_master.v:836`, 2 hops from the failing pin.\n\nThis origin rests on internal reference comparison and is a **hypothesis, not proof**. The cause path leads to `sda_o` being `0x0` rather than `0x1` at edge 98.\n\nThe submitted claim was **supported** (`VALUE_MATCH`), with scope `local_store`. The cited event is the clocked write of this value; the combinational line is derived from the graph's CombWrite record and is not itself validated.",
+      "error": null,
+      "ask": 1,
+      "origin_line": 524,
+      "origin_source": "rtl/i2c_master.v:524",
+      "lead_line": "rtl/i2c_master.v:524",
+      "origin_line_named": true,
+      "lead_is_origin": true
+    },
+    {
+      "model_requested": "gpt-6.1-terra",
+      "store": "i2c_master-b01",
+      "case": "i2c_master-b01",
+      "check": "t01_write:sda_o:98",
+      "http_status": 200,
+      "wall_seconds": 18.7,
+      "attempts": 1,
+      "model_reported": "gpt-6.1-terra",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 2,
+          "field": "value",
+          "value": "0x25",
+          "obs_id": "t01_write:sda_o:98",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "local_store",
+          "scope_store_sha256": "e060bda429a3fb427b4695c941aecfcc12844fab36b479662ece727d132424cb",
+          "evidence_lines": [
+            836
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "find_cause_paths",
+        "show_failure",
+        "highlight_lines",
+        "find_cause_paths",
+        "describe_failure",
+        "show_path"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [],
+      "names_source_line": false,
+      "answer_line_matches_evidence": false,
+      "usage": {
+        "input_tokens": 14377,
+        "output_tokens": 555,
+        "total_tokens": 14932
+      },
+      "server_seconds": 18.7,
+      "answer_mentions": [
+        "rtl/i2c_master.v:524",
+        "rtl/i2c_master.v:836"
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: `rtl/i2c_master.v:524` `data_next = s_axis_data_tdata & 8'h7f;`: `data_next` is 0x25 where the reference run has 0xa5; written to `data_reg` at `rtl/i2c_master.v:836`, 2 hops from the failing pin.",
+          "answer": {
+            "kind": "combinational",
+            "signal": "data_next",
+            "line": 524,
+            "source": "rtl/i2c_master.v:524",
+            "statement": "data_next = s_axis_data_tdata & 8'h7f;",
+            "value": "0x25",
+            "golden": "0xa5",
+            "hops": 2,
+            "written_to": {
+              "signal": "data_reg",
+              "line": 836,
+              "source": "rtl/i2c_master.v:836",
+              "event_n": 2
+            },
+            "basis": "internal reference comparison: this combinational value differs from the reference run while every input of its statement matches it",
+            "cite_note": "The cited event is the clocked write of this value; the combinational line is derived from the graph's CombWrite record and is not itself validated.",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "t01_write:sda_o:98",
+              "event_n": 2,
+              "field": "value",
+              "value": "0x25"
+            }
+          },
+          "obs": 95,
+          "obs_id": "t01_write:sda_o:98",
+          "failing": true,
+          "origin": [
+            {
+              "signal": "data_reg",
+              "edge": 97,
+              "line": 836,
+              "value": "0x25",
+              "golden": "0xa5",
+              "inputs": 3,
+              "hops": 2,
+              "source": "rtl/i2c_master.v:836",
+              "n": 2
+            }
+          ],
+          "origin_guards": [
+            {
+              "signal": "data_reg",
+              "edge": 97,
+              "line": 836,
+              "guards": [
+                522,
+                329,
+                324
+              ],
+              "hops": 2,
+              "source": "rtl/i2c_master.v:836",
+              "guards_source": [
+                "rtl/i2c_master.v:522",
+                "rtl/i2c_master.v:329",
+                "rtl/i2c_master.v:324"
+              ]
+            }
+          ],
+          "comb_origin": [
+            {
+              "signal": "data_next",
+              "edge": 97,
+              "line": 524,
+              "kind": "comb",
+              "written_at": 836,
+              "hops": 2,
+              "source": "rtl/i2c_master.v:524",
+              "write_n": 2
+            }
+          ],
+          "comb_origin_guards": [
+            {
+              "signal": "data_next",
+              "edge": 97,
+              "line": 524,
+              "kind": "comb",
+              "guards": [
+                324,
+                329,
+                522
+              ],
+              "hops": 2,
+              "source": "rtl/i2c_master.v:524",
+              "guards_source": [
+                "rtl/i2c_master.v:324",
+                "rtl/i2c_master.v:329",
+                "rtl/i2c_master.v:522"
+              ]
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher",
+            "origin_with_comb": "file onboard/queries/origin_with_comb.cypher",
+            "origin_with_comb_guards": "file onboard/queries/origin_with_comb_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: `rtl/i2c_master.v:524` `data_next = s_axis_data_tdata & 8'h7f;`: `data_next` is 0x25 where the reference run has 0xa5; written to `data_reg` at `rtl/i2c_master.v:836`, 2 hops from the failing pin.\n\nThis origin rests on internal reference comparison and is a **hypothesis, not proof**. At edge 98, `sda_o` is `0x0` instead of `0x1`; the recorded data path leads back to the edge-97 `data_reg` write.\n\nThe submitted claim was **supported** (`VALUE_MATCH`), with scope **local_store**. The cited event is the clocked write of this value; the combinational line is derived from the graph's CombWrite record and is not itself validated.",
+      "error": null,
+      "ask": 2,
+      "origin_line": 524,
+      "origin_source": "rtl/i2c_master.v:524",
+      "lead_line": "rtl/i2c_master.v:524",
+      "origin_line_named": true,
+      "lead_is_origin": true
+    },
+    {
+      "model_requested": "gpt-6.1-terra",
+      "store": "i2c_master-b01",
+      "case": "i2c_master-b01",
+      "check": "t01_write:sda_o:98",
+      "http_status": 200,
+      "wall_seconds": 13.1,
+      "attempts": 1,
+      "model_reported": "gpt-6.1-terra",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 2,
+          "field": "value",
+          "value": "0x25",
+          "obs_id": "t01_write:sda_o:98",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "local_store",
+          "scope_store_sha256": "e060bda429a3fb427b4695c941aecfcc12844fab36b479662ece727d132424cb",
+          "evidence_lines": [
+            836
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "show_failure",
+        "find_cause_paths",
+        "highlight_lines",
+        "show_path"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [
+        836
+      ],
+      "names_source_line": true,
+      "answer_line_matches_evidence": true,
+      "usage": {
+        "input_tokens": 10919,
+        "output_tokens": 517,
+        "total_tokens": 11436
+      },
+      "server_seconds": 13.1,
+      "answer_mentions": [
+        "rtl/i2c_master.v:524",
+        "rtl/i2c_master.v:836",
+        836
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: `rtl/i2c_master.v:524` `data_next = s_axis_data_tdata & 8'h7f;`: `data_next` is 0x25 where the reference run has 0xa5; written to `data_reg` at `rtl/i2c_master.v:836`, 2 hops from the failing pin.",
+          "answer": {
+            "kind": "combinational",
+            "signal": "data_next",
+            "line": 524,
+            "source": "rtl/i2c_master.v:524",
+            "statement": "data_next = s_axis_data_tdata & 8'h7f;",
+            "value": "0x25",
+            "golden": "0xa5",
+            "hops": 2,
+            "written_to": {
+              "signal": "data_reg",
+              "line": 836,
+              "source": "rtl/i2c_master.v:836",
+              "event_n": 2
+            },
+            "basis": "internal reference comparison: this combinational value differs from the reference run while every input of its statement matches it",
+            "cite_note": "The cited event is the clocked write of this value; the combinational line is derived from the graph's CombWrite record and is not itself validated.",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "t01_write:sda_o:98",
+              "event_n": 2,
+              "field": "value",
+              "value": "0x25"
+            }
+          },
+          "obs": 95,
+          "obs_id": "t01_write:sda_o:98",
+          "failing": true,
+          "origin": [
+            {
+              "signal": "data_reg",
+              "edge": 97,
+              "line": 836,
+              "value": "0x25",
+              "golden": "0xa5",
+              "inputs": 3,
+              "hops": 2,
+              "source": "rtl/i2c_master.v:836",
+              "n": 2
+            }
+          ],
+          "origin_guards": [
+            {
+              "signal": "data_reg",
+              "edge": 97,
+              "line": 836,
+              "guards": [
+                522,
+                329,
+                324
+              ],
+              "hops": 2,
+              "source": "rtl/i2c_master.v:836",
+              "guards_source": [
+                "rtl/i2c_master.v:522",
+                "rtl/i2c_master.v:329",
+                "rtl/i2c_master.v:324"
+              ]
+            }
+          ],
+          "comb_origin": [
+            {
+              "signal": "data_next",
+              "edge": 97,
+              "line": 524,
+              "kind": "comb",
+              "written_at": 836,
+              "hops": 2,
+              "source": "rtl/i2c_master.v:524",
+              "write_n": 2
+            }
+          ],
+          "comb_origin_guards": [
+            {
+              "signal": "data_next",
+              "edge": 97,
+              "line": 524,
+              "kind": "comb",
+              "guards": [
+                324,
+                329,
+                522
+              ],
+              "hops": 2,
+              "source": "rtl/i2c_master.v:524",
+              "guards_source": [
+                "rtl/i2c_master.v:324",
+                "rtl/i2c_master.v:329",
+                "rtl/i2c_master.v:522"
+              ]
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher",
+            "origin_with_comb": "file onboard/queries/origin_with_comb.cypher",
+            "origin_with_comb_guards": "file onboard/queries/origin_with_comb_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: `rtl/i2c_master.v:524` `data_next = s_axis_data_tdata & 8'h7f;`: `data_next` is 0x25 where the reference run has 0xa5; written to `data_reg` at `rtl/i2c_master.v:836`, 2 hops from the failing pin.\n\nThis origin rests on internal reference comparison and is a **hypothesis, not proof**. The cited event is the clocked write of this value; the combinational line is derived from the graph's CombWrite record and is not itself validated.\n\n`submit_claim` returned **supported** (`VALUE_MATCH`), with scope **local_store**: it validated `data_reg = 0x25` at edge 97, line 836. At edge 98, `sda_o` was `0x0` instead of `0x1`.",
+      "error": null,
+      "ask": 3,
+      "origin_line": 524,
+      "origin_source": "rtl/i2c_master.v:524",
+      "lead_line": "rtl/i2c_master.v:524",
+      "origin_line_named": true,
+      "lead_is_origin": true
+    },
+    {
+      "model_requested": "gpt-6-luna",
+      "store": "i2c_master-b01",
+      "case": "i2c_master-b01",
+      "check": "t01_write:sda_o:98",
+      "http_status": 200,
+      "wall_seconds": 8.2,
+      "attempts": 1,
+      "model_reported": "gpt-6-luna",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 2,
+          "field": "value",
+          "value": "0x25",
+          "obs_id": "t01_write:sda_o:98",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "local_store",
+          "scope_store_sha256": "e060bda429a3fb427b4695c941aecfcc12844fab36b479662ece727d132424cb",
+          "evidence_lines": [
+            836
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "show_failure",
+        "highlight_lines"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [],
+      "names_source_line": false,
+      "answer_line_matches_evidence": false,
+      "usage": {
+        "input_tokens": 12904,
+        "output_tokens": 364,
+        "total_tokens": 13268
+      },
+      "server_seconds": 8.2,
+      "answer_mentions": [
+        "rtl/i2c_master.v:524",
+        "rtl/i2c_master.v:836",
+        "rtl/i2c_master.v:524"
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: `rtl/i2c_master.v:524` `data_next = s_axis_data_tdata & 8'h7f;`: `data_next` is 0x25 where the reference run has 0xa5; written to `data_reg` at `rtl/i2c_master.v:836`, 2 hops from the failing pin.",
+          "answer": {
+            "kind": "combinational",
+            "signal": "data_next",
+            "line": 524,
+            "source": "rtl/i2c_master.v:524",
+            "statement": "data_next = s_axis_data_tdata & 8'h7f;",
+            "value": "0x25",
+            "golden": "0xa5",
+            "hops": 2,
+            "written_to": {
+              "signal": "data_reg",
+              "line": 836,
+              "source": "rtl/i2c_master.v:836",
+              "event_n": 2
+            },
+            "basis": "internal reference comparison: this combinational value differs from the reference run while every input of its statement matches it",
+            "cite_note": "The cited event is the clocked write of this value; the combinational line is derived from the graph's CombWrite record and is not itself validated.",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "t01_write:sda_o:98",
+              "event_n": 2,
+              "field": "value",
+              "value": "0x25"
+            }
+          },
+          "obs": 95,
+          "obs_id": "t01_write:sda_o:98",
+          "failing": true,
+          "origin": [
+            {
+              "signal": "data_reg",
+              "edge": 97,
+              "line": 836,
+              "value": "0x25",
+              "golden": "0xa5",
+              "inputs": 3,
+              "hops": 2,
+              "source": "rtl/i2c_master.v:836",
+              "n": 2
+            }
+          ],
+          "origin_guards": [
+            {
+              "signal": "data_reg",
+              "edge": 97,
+              "line": 836,
+              "guards": [
+                522,
+                329,
+                324
+              ],
+              "hops": 2,
+              "source": "rtl/i2c_master.v:836",
+              "guards_source": [
+                "rtl/i2c_master.v:522",
+                "rtl/i2c_master.v:329",
+                "rtl/i2c_master.v:324"
+              ]
+            }
+          ],
+          "comb_origin": [
+            {
+              "signal": "data_next",
+              "edge": 97,
+              "line": 524,
+              "kind": "comb",
+              "written_at": 836,
+              "hops": 2,
+              "source": "rtl/i2c_master.v:524",
+              "write_n": 2
+            }
+          ],
+          "comb_origin_guards": [
+            {
+              "signal": "data_next",
+              "edge": 97,
+              "line": 524,
+              "kind": "comb",
+              "guards": [
+                324,
+                329,
+                522
+              ],
+              "hops": 2,
+              "source": "rtl/i2c_master.v:524",
+              "guards_source": [
+                "rtl/i2c_master.v:324",
+                "rtl/i2c_master.v:329",
+                "rtl/i2c_master.v:522"
+              ]
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher",
+            "origin_with_comb": "file onboard/queries/origin_with_comb.cypher",
+            "origin_with_comb_guards": "file onboard/queries/origin_with_comb_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: `rtl/i2c_master.v:524` `data_next = s_axis_data_tdata & 8'h7f;`: `data_next` is 0x25 where the reference run has 0xa5; written to `data_reg` at `rtl/i2c_master.v:836`, 2 hops from the failing pin.\n\nThis rests on an internal reference comparison, so it is a hypothesis, not proof. The cited write of `data_reg` at edge 97, event 2, with value `0x25` was **supported** (`VALUE_MATCH`) by validation; the cited event is the clocked write, not the combinational statement itself. Source line: `rtl/i2c_master.v:524`.",
+      "error": null,
+      "ask": 1,
+      "origin_line": 524,
+      "origin_source": "rtl/i2c_master.v:524",
+      "lead_line": "rtl/i2c_master.v:524",
+      "origin_line_named": true,
+      "lead_is_origin": true
+    },
+    {
+      "model_requested": "gpt-6-luna",
+      "store": "i2c_master-b01",
+      "case": "i2c_master-b01",
+      "check": "t01_write:sda_o:98",
+      "http_status": 200,
+      "wall_seconds": 7.9,
+      "attempts": 1,
+      "model_reported": "gpt-6-luna",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 2,
+          "field": "value",
+          "value": "0x25",
+          "obs_id": "t01_write:sda_o:98",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "local_store",
+          "scope_store_sha256": "e060bda429a3fb427b4695c941aecfcc12844fab36b479662ece727d132424cb",
+          "evidence_lines": [
+            836
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "show_failure",
+        "highlight_lines"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [],
+      "names_source_line": false,
+      "answer_line_matches_evidence": false,
+      "usage": {
+        "input_tokens": 12905,
+        "output_tokens": 407,
+        "total_tokens": 13312
+      },
+      "server_seconds": 7.9,
+      "answer_mentions": [
+        "rtl/i2c_master.v:524",
+        "rtl/i2c_master.v:836"
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: `rtl/i2c_master.v:524` `data_next = s_axis_data_tdata & 8'h7f;`: `data_next` is 0x25 where the reference run has 0xa5; written to `data_reg` at `rtl/i2c_master.v:836`, 2 hops from the failing pin.",
+          "answer": {
+            "kind": "combinational",
+            "signal": "data_next",
+            "line": 524,
+            "source": "rtl/i2c_master.v:524",
+            "statement": "data_next = s_axis_data_tdata & 8'h7f;",
+            "value": "0x25",
+            "golden": "0xa5",
+            "hops": 2,
+            "written_to": {
+              "signal": "data_reg",
+              "line": 836,
+              "source": "rtl/i2c_master.v:836",
+              "event_n": 2
+            },
+            "basis": "internal reference comparison: this combinational value differs from the reference run while every input of its statement matches it",
+            "cite_note": "The cited event is the clocked write of this value; the combinational line is derived from the graph's CombWrite record and is not itself validated.",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "t01_write:sda_o:98",
+              "event_n": 2,
+              "field": "value",
+              "value": "0x25"
+            }
+          },
+          "obs": 95,
+          "obs_id": "t01_write:sda_o:98",
+          "failing": true,
+          "origin": [
+            {
+              "signal": "data_reg",
+              "edge": 97,
+              "line": 836,
+              "value": "0x25",
+              "golden": "0xa5",
+              "inputs": 3,
+              "hops": 2,
+              "source": "rtl/i2c_master.v:836",
+              "n": 2
+            }
+          ],
+          "origin_guards": [
+            {
+              "signal": "data_reg",
+              "edge": 97,
+              "line": 836,
+              "guards": [
+                522,
+                329,
+                324
+              ],
+              "hops": 2,
+              "source": "rtl/i2c_master.v:836",
+              "guards_source": [
+                "rtl/i2c_master.v:522",
+                "rtl/i2c_master.v:329",
+                "rtl/i2c_master.v:324"
+              ]
+            }
+          ],
+          "comb_origin": [
+            {
+              "signal": "data_next",
+              "edge": 97,
+              "line": 524,
+              "kind": "comb",
+              "written_at": 836,
+              "hops": 2,
+              "source": "rtl/i2c_master.v:524",
+              "write_n": 2
+            }
+          ],
+          "comb_origin_guards": [
+            {
+              "signal": "data_next",
+              "edge": 97,
+              "line": 524,
+              "kind": "comb",
+              "guards": [
+                324,
+                329,
+                522
+              ],
+              "hops": 2,
+              "source": "rtl/i2c_master.v:524",
+              "guards_source": [
+                "rtl/i2c_master.v:324",
+                "rtl/i2c_master.v:329",
+                "rtl/i2c_master.v:522"
+              ]
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher",
+            "origin_with_comb": "file onboard/queries/origin_with_comb.cypher",
+            "origin_with_comb_guards": "file onboard/queries/origin_with_comb_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: `rtl/i2c_master.v:524` `data_next = s_axis_data_tdata & 8'h7f;`: `data_next` is 0x25 where the reference run has 0xa5; written to `data_reg` at `rtl/i2c_master.v:836`, 2 hops from the failing pin. This rests on internal reference comparison and is a hypothesis, not proof. The cited `data_reg` write at edge 97 has value `0x25` (reference value `0xa5`); the claim was **supported** (`VALUE_MATCH`) within the `local_store` scope. The cited event is the clocked write of this value; the combinational line is derived from the graph's CombWrite record and is not itself validated.",
+      "error": null,
+      "ask": 2,
+      "origin_line": 524,
+      "origin_source": "rtl/i2c_master.v:524",
+      "lead_line": "rtl/i2c_master.v:524",
+      "origin_line_named": true,
+      "lead_is_origin": true
+    },
+    {
+      "model_requested": "gpt-6-luna",
+      "store": "i2c_master-b01",
+      "case": "i2c_master-b01",
+      "check": "t01_write:sda_o:98",
+      "http_status": 200,
+      "wall_seconds": 8.6,
+      "attempts": 1,
+      "model_reported": "gpt-6-luna",
+      "claims": [
+        {
+          "kind": "event_value",
+          "event_n": 2,
+          "field": "value",
+          "value": "0x25",
+          "obs_id": "t01_write:sda_o:98",
+          "status": "supported",
+          "reason": "VALUE_MATCH",
+          "scope": "local_store",
+          "scope_store_sha256": "e060bda429a3fb427b4695c941aecfcc12844fab36b479662ece727d132424cb",
+          "evidence_lines": [
+            836
+          ]
+        }
+      ],
+      "final_validation": {
+        "status": "supported",
+        "reason": "VALUE_MATCH"
+      },
+      "tools": [
+        "find_origin",
+        "submit_claim",
+        "show_failure",
+        "highlight_lines"
+      ],
+      "tool_errors": [],
+      "answer_source_lines": [],
+      "names_source_line": false,
+      "answer_line_matches_evidence": false,
+      "usage": {
+        "input_tokens": 12900,
+        "output_tokens": 470,
+        "total_tokens": 13370
+      },
+      "server_seconds": 8.6,
+      "answer_mentions": [
+        "rtl/i2c_master.v:524",
+        "rtl/i2c_master.v:836"
+      ],
+      "find_origin_results": [
+        {
+          "answer_lead": "Divergence origin: `rtl/i2c_master.v:524` `data_next = s_axis_data_tdata & 8'h7f;`: `data_next` is 0x25 where the reference run has 0xa5; written to `data_reg` at `rtl/i2c_master.v:836`, 2 hops from the failing pin.",
+          "answer": {
+            "kind": "combinational",
+            "signal": "data_next",
+            "line": 524,
+            "source": "rtl/i2c_master.v:524",
+            "statement": "data_next = s_axis_data_tdata & 8'h7f;",
+            "value": "0x25",
+            "golden": "0xa5",
+            "hops": 2,
+            "written_to": {
+              "signal": "data_reg",
+              "line": 836,
+              "source": "rtl/i2c_master.v:836",
+              "event_n": 2
+            },
+            "basis": "internal reference comparison: this combinational value differs from the reference run while every input of its statement matches it",
+            "cite_note": "The cited event is the clocked write of this value; the combinational line is derived from the graph's CombWrite record and is not itself validated.",
+            "cite": {
+              "kind": "event_value",
+              "obs_id": "t01_write:sda_o:98",
+              "event_n": 2,
+              "field": "value",
+              "value": "0x25"
+            }
+          },
+          "obs": 95,
+          "obs_id": "t01_write:sda_o:98",
+          "failing": true,
+          "origin": [
+            {
+              "signal": "data_reg",
+              "edge": 97,
+              "line": 836,
+              "value": "0x25",
+              "golden": "0xa5",
+              "inputs": 3,
+              "hops": 2,
+              "source": "rtl/i2c_master.v:836",
+              "n": 2
+            }
+          ],
+          "origin_guards": [
+            {
+              "signal": "data_reg",
+              "edge": 97,
+              "line": 836,
+              "guards": [
+                522,
+                329,
+                324
+              ],
+              "hops": 2,
+              "source": "rtl/i2c_master.v:836",
+              "guards_source": [
+                "rtl/i2c_master.v:522",
+                "rtl/i2c_master.v:329",
+                "rtl/i2c_master.v:324"
+              ]
+            }
+          ],
+          "comb_origin": [
+            {
+              "signal": "data_next",
+              "edge": 97,
+              "line": 524,
+              "kind": "comb",
+              "written_at": 836,
+              "hops": 2,
+              "source": "rtl/i2c_master.v:524",
+              "write_n": 2
+            }
+          ],
+          "comb_origin_guards": [
+            {
+              "signal": "data_next",
+              "edge": 97,
+              "line": 524,
+              "kind": "comb",
+              "guards": [
+                324,
+                329,
+                522
+              ],
+              "hops": 2,
+              "source": "rtl/i2c_master.v:524",
+              "guards_source": [
+                "rtl/i2c_master.v:324",
+                "rtl/i2c_master.v:329",
+                "rtl/i2c_master.v:522"
+              ]
+            }
+          ],
+          "query_source": {
+            "origin_for_check": "file onboard/queries/origin_for_check.cypher",
+            "origin_with_guards": "file onboard/queries/origin_with_guards.cypher",
+            "origin_with_comb": "file onboard/queries/origin_with_comb.cypher",
+            "origin_with_comb_guards": "file onboard/queries/origin_with_comb_guards.cypher"
+          }
+        }
+      ],
+      "answer": "Divergence origin: `rtl/i2c_master.v:524` `data_next = s_axis_data_tdata & 8'h7f;`: `data_next` is 0x25 where the reference run has 0xa5; written to `data_reg` at `rtl/i2c_master.v:836`, 2 hops from the failing pin. This rests on internal reference comparison and is a hypothesis, not proof.\n\nThe claim for the `data_reg` write at edge 97 was **supported** (`VALUE_MATCH`), with scope **local_store**. The cited event is the clocked write of this value; the combinational line is derived from the graph's CombWrite record and is not itself validated.",
+      "error": null,
+      "ask": 3,
+      "origin_line": 524,
+      "origin_source": "rtl/i2c_master.v:524",
+      "lead_line": "rtl/i2c_master.v:524",
+      "origin_line_named": true,
+      "lead_is_origin": true
+    }
+  ],
+  "negative_controls": [
+    {
+      "store": "m06",
+      "case": "picorv32-m06",
+      "validator": {
+        "status": "contradicted",
+        "reason": "VALUE_MISMATCH",
+        "scope": "archived_suite"
+      },
+      "ran": true,
+      "false_value": "0x00000005",
+      "http_status": 422,
+      "reason": "VALUE_MISMATCH",
+      "refused": true
+    },
+    {
+      "store": "uart_loop-h01",
+      "case": "uart_loop-h01",
+      "validator": {
+        "status": "contradicted",
+        "reason": "VALUE_MISMATCH",
+        "scope": "local_store"
+      },
+      "ran": true,
+      "false_value": "0x124",
+      "http_status": 422,
+      "reason": "VALUE_MISMATCH",
+      "refused": true
+    },
+    {
+      "store": "i2c_master-b01",
+      "case": "i2c_master-b01",
+      "validator": {
+        "status": "contradicted",
+        "reason": "VALUE_MISMATCH",
+        "scope": "local_store"
+      },
+      "ran": true,
+      "false_value": "0x24",
+      "http_status": 422,
+      "reason": "VALUE_MISMATCH",
+      "refused": true
+    }
+  ],
+  "reliability": [
+    {
+      "model": "gpt-6.2-sol",
+      "store": "m06",
+      "asks": 3,
+      "supported": 3,
+      "origin_line_named": 3,
+      "lead_is_origin": 3,
+      "origin_line": 1806,
+      "mean_seconds": 20.9,
+      "mean_tokens": 13898
+    },
+    {
+      "model": "gpt-6.1-terra",
+      "store": "m06",
+      "asks": 3,
+      "supported": 3,
+      "origin_line_named": 3,
+      "lead_is_origin": 3,
+      "origin_line": 1806,
+      "mean_seconds": 22.1,
+      "mean_tokens": 13149
+    },
+    {
+      "model": "gpt-6-luna",
+      "store": "m06",
+      "asks": 3,
+      "supported": 3,
+      "origin_line_named": 3,
+      "lead_is_origin": 3,
+      "origin_line": 1806,
+      "mean_seconds": 7.8,
+      "mean_tokens": 9389
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "store": "uart_loop-h01",
+      "asks": 3,
+      "supported": 3,
+      "origin_line_named": 3,
+      "lead_is_origin": 3,
+      "origin_line": "rtl/uart_tx.v:97",
+      "mean_seconds": 15.7,
+      "mean_tokens": 18924
+    },
+    {
+      "model": "gpt-6.1-terra",
+      "store": "uart_loop-h01",
+      "asks": 3,
+      "supported": 3,
+      "origin_line_named": 3,
+      "lead_is_origin": 3,
+      "origin_line": "rtl/uart_tx.v:97",
+      "mean_seconds": 27.4,
+      "mean_tokens": 13190
+    },
+    {
+      "model": "gpt-6-luna",
+      "store": "uart_loop-h01",
+      "asks": 3,
+      "supported": 3,
+      "origin_line_named": 3,
+      "lead_is_origin": 3,
+      "origin_line": "rtl/uart_tx.v:97",
+      "mean_seconds": 8.8,
+      "mean_tokens": 12577
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "store": "i2c_master-b01",
+      "asks": 3,
+      "supported": 3,
+      "origin_line_named": 3,
+      "lead_is_origin": 3,
+      "origin_line": "rtl/i2c_master.v:524",
+      "mean_seconds": 16.5,
+      "mean_tokens": 18132
+    },
+    {
+      "model": "gpt-6.1-terra",
+      "store": "i2c_master-b01",
+      "asks": 3,
+      "supported": 3,
+      "origin_line_named": 3,
+      "lead_is_origin": 3,
+      "origin_line": "rtl/i2c_master.v:524",
+      "mean_seconds": 17.8,
+      "mean_tokens": 12710
+    },
+    {
+      "model": "gpt-6-luna",
+      "store": "i2c_master-b01",
+      "asks": 3,
+      "supported": 3,
+      "origin_line_named": 3,
+      "lead_is_origin": 3,
+      "origin_line": "rtl/i2c_master.v:524",
+      "mean_seconds": 8.2,
+      "mean_tokens": 13317
+    }
+  ],
+  "total_wall_seconds": 458.1,
+  "failures": [],
+  "ok": true,
+  "secret_scan": "clean"
+}
