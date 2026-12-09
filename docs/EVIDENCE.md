@@ -107,6 +107,24 @@ The mutation operators are regular expressions tuned to this coding style. The c
 
 They do not test a real OpenAI key or the real API. They do not show that a deployment reachable from a network is safe.
 
+### Third design, onboarded by an agent from the skill alone
+
+**The changed line is not named.** In `examples/i2c` the planted line (`rtl/i2c_master.v:524`, `data_next = s_axis_data_tdata;` changed to `... & 8'h7f;`, inside an `always @*` block) is not returned by the origin query, the guards query or "lines in every failing check". The origin is line 836, `data_reg <= data_next;`, the clocked write one step downstream. The design is in the two-process style (a combinational `*_next` block and one clocked block), and events are register writes.
+
+Facts, from `examples/i2c/stores/i2c_master-b01.rl` and a rebuild with `python3 onboard/build_store.py examples/i2c/i2c_master.json` (asserted by `tests/test_onboard_i2c.py`):
+
+| | |
+|---|---|
+| Design | `rtl/i2c_master.v` from alexforencich/verilog-i2c at commit `a65be4045e898a52e791c6ee71f8f79a7cd2e129` (MIT), 897 lines, unmodified, single clock |
+| Who | An agent that had read only `skills/onboard-design/SKILL.md` and `onboard/README.md`; no change to the product code. Config, 3 hand-written stimuli and the planted change are its work. |
+| Checks | 270, 2 failing: `t01_write:sda_o:98` and `t01_write:sda_t:98` (`t02_idle` and `t03_read`: 0 failing) |
+| `origin_for_check.cypher` | each failing check: `data_reg` at edge 97, line 836, `0x25` against golden `0xa5`, 3 inputs, 2 hops |
+| `origin_with_guards.cypher` | the same row, guards lines 522, 329, 324 (conditions) |
+| `lines_in_every_failing_check.cypher` | line 836 `data_reg <= data_next;` and line 861 `sda_o_reg <= sda_o_next;` |
+| Ochiai (build output) | `planted change L524: rank 1-3 of 71`; L524, L528 and L540 tie at 0.378 |
+
+To reach line 524 a reader opens the combinational block that drives `data_next`. This is one planted line on one design; no campaign was run on it. Details: [examples/i2c/README.md](../examples/i2c/README.md).
+
 ## MCP access and what it hides
 
 `rtl-graph mcp <store.rl>` starts Relate's read-only stdio MCP server (`relate serve --mcp stdio`) on a disposable snapshot of the store. With `--print-config` it only prints the MCP client configuration (and the skill path) and exits; it starts no server. Run the command without `--print-config`, or let an MCP client run the printed command, to start the server. The snapshot reduces `CaseMeta` to public fields, dropping `mutated_lines`, `mutant_note` and `has_ground_truth`. A case name containing an `at L<n>` line hint is replaced by the case ID (see `pipeline/mcp_blind.py` and `pipeline/case_metadata.py`).

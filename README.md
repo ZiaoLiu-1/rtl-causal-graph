@@ -184,6 +184,8 @@ A seeded campaign of 40 single-line mutants (seed 20261209) detected 39. The pla
 
 ![The viewer's Debug view on the uart_loop store: failing check txd at edge 73, its waveform, and the planted line highlighted in the source](docs/media/uart-loop-debug.png)
 
+A third design, an I2C master, was onboarded by an agent that had only the skill, with no product change. There the origin query names the clocked write one step downstream of the changed combinational line, not the changed line ([examples/i2c/README.md](examples/i2c/README.md)).
+
 Steps, config and stimulus format, queries and limits are in [docs/ONBOARD_A_DESIGN.md](docs/ONBOARD_A_DESIGN.md). A coding agent can follow [skills/onboard-design/SKILL.md](skills/onboard-design/SKILL.md). Numbers and tests are in [docs/EVIDENCE.md](docs/EVIDENCE.md#second-design-verilog-uart).
 
 ## Use it on your own design
