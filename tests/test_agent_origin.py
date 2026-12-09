@@ -117,7 +117,9 @@ class FindOriginToolTests(unittest.TestCase):
         passing = self.graph.q('A passing check', 'MATCH (o:Obs {fail: false}) RETURN o.n AS n LIMIT 1')[0]['n']
         res = self.tools.call('find_origin', {'obs': passing})
         self.assertEqual(res['origin'], [])
-        self.assertIn('no row', res['note'])
+        self.assertEqual(res['answer_lead'], 'The origin query returned no row for this check.')
+        self.assertNotIn('answer', res)
+        self.assertIn('trace_value', res['next_step'])
 
     def test_claim_schema_names_the_allowed_literals(self):
         spec = next(t for t in tools.SPECS if t['name'] == 'submit_claim')
@@ -154,7 +156,7 @@ class OriginLoopHttpTests(unittest.TestCase):
         self.assertEqual(code, 200, ask)
         return ask
 
-    def assert_loop(self, ask, line, scope_kind):
+    def assert_loop(self, ask, line, scope_kind, lead):
         self.assertEqual([s['tool'] for s in ask['steps']], ['find_origin', 'submit_claim'])
         [origin] = origin_steps(ask)[0]['origin_evidence']['origin']
         self.assertEqual(origin['line'], line)
@@ -164,19 +166,30 @@ class OriginLoopHttpTests(unittest.TestCase):
         self.assertEqual((validation['status'], validation['reason'], validation['scope']['kind']),
                          ('supported', 'VALUE_MATCH', scope_kind))
         self.assertEqual(validation['evidence_rows'][0]['line'], line)
-        self.assertIn(f'line `{line}`', ask['answer'])
-        return origin_steps(ask)[0]['origin_evidence']
+        # The answer leads with the tool's answer_lead: the origin as file:line (or line), the statement, values.
+        evidence = origin_steps(ask)[0]['origin_evidence']
+        self.assertEqual(list(evidence)[:2], ['answer_lead', 'answer'])
+        self.assertTrue(ask['answer'].startswith(evidence['answer_lead']), ask['answer'])
+        self.assertTrue(evidence['answer_lead'].startswith(lead), evidence['answer_lead'])
+        self.assertEqual(evidence['answer']['cite']['event_n'], ask['proposed_claim']['claim']['event_n'])
+        return evidence
 
     def test_m06_origin_loop(self):
         srv = self.start()
-        self.assert_loop(self.ask(srv, 'picorv32-m06', M06_OBS_N), 1806, 'archived_suite')
+        evidence = self.assert_loop(self.ask(srv, 'picorv32-m06', M06_OBS_N), 1806, 'archived_suite',
+                                    'Divergence origin: line 1806 `reg_out <= reg_pc - decoded_imm;`: `reg_out` is '
+                                    '0x00000004 where the reference run has 0x00000014, 1 hop from the failing pin.')
+        self.assertEqual(evidence['answer']['kind'], 'write')
 
     def test_uart_origin_loop_and_claim_retry(self):
         store = self.tmp / UART['store'].name
         shutil.copyfile(UART['store'], store)
         shutil.copyfile(UART['store'].with_name('uart_loop-h01.files.json'), self.tmp / 'uart_loop-h01.files.json')
         srv = self.start(store)
-        evidence = self.assert_loop(self.ask(srv, UART['case'], UART['obs_n']), 98, 'local_store')
+        evidence = self.assert_loop(self.ask(srv, UART['case'], UART['obs_n']), 98, 'local_store',
+                                    "Divergence origin: `rtl/uart_tx.v:97` (store line 98) "
+                                    "`data_reg <= {1'b1, s_axis_tdata & 8'h7f};`")
+        self.assertIn('12 hops from the failing pin', evidence['answer_lead'])
         self.assertEqual((evidence['origin'][0]['source'], evidence['origin'][0]['hops']), ('rtl/uart_tx.v:97', 12))
 
         # The cheapest-model failure: the signal name in `field`. The refusal goes back to the model with the
@@ -191,7 +204,7 @@ class OriginLoopHttpTests(unittest.TestCase):
         self.assertEqual((claims[1]['args']['field'], claims[1]['claim_validation']['status']), ('value', 'supported'))
         self.assertEqual((ask['claim_validation']['status'], ask['proposed_claim']['claim']['field']),
                          ('supported', 'value'))
-        self.assertIn('line `98`', ask['answer'])
+        self.assertTrue(ask['answer'].startswith('Divergence origin: `rtl/uart_tx.v:97` (store line 98)'))
 
     def test_i2c_combinational_origin_loop(self):
         fixture = comb_fixture(self.tmp)
@@ -199,7 +212,16 @@ class OriginLoopHttpTests(unittest.TestCase):
             self.skipTest('no I2C store with CombWrite nodes and comb query files (fable/general not available)')
         store, queries = fixture
         srv = self.start(store, query_dir=queries)
-        evidence = self.assert_loop(self.ask(srv, 'i2c_master-b01', I2C_OBS_N), 836, 'local_store')
+        ask = self.ask(srv, 'i2c_master-b01', I2C_OBS_N)
+        # The combinational line leads; the clocked write at 836 is named as where it is written, and is the
+        # event cited (the combinational line itself is not validated, and the answer says so).
+        evidence = self.assert_loop(ask, 836, 'local_store',
+                                    "Divergence origin: `rtl/i2c_master.v:524` `data_next = s_axis_data_tdata & "
+                                    "8'h7f;`: `data_next` is 0x25 where the reference run has 0xa5; written to "
+                                    "`data_reg` at `rtl/i2c_master.v:836`, 2 hops from the failing pin.")
+        self.assertEqual((evidence['answer']['kind'], evidence['answer']['written_to']['line']), ('combinational', 836))
+        self.assertIn('the combinational line is derived from the graph\'s CombWrite record and is not itself '
+                      'validated', ask['answer'])
         [comb] = evidence['comb_origin']
         self.assertEqual((comb['line'], comb['kind'], comb['written_at'], comb['source']),
                          (524, 'comb', 836, 'rtl/i2c_master.v:524'))
