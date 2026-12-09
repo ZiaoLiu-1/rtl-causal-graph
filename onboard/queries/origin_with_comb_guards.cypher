@@ -1,5 +1,6 @@
 // As origin_with_comb, plus guards: for a combinational statement, the if / case lines of the branches taken to
-// reach it (CombWrite.guards); for a write, the condition lines of its control CAUSED_BY edges.
+// reach it (CombWrite.guards); for a write, the condition lines of its control CAUSED_BY edges. A 'condition'
+// row has the same guards as the statement or write it leads to.
 MATCH (:Obs {id: $obs})-[:ROOT_EVENT]->(r:Event)
 MATCH p = ANY SHORTEST (r)-[:CAUSED_BY]->*(e:Event {delta: 'different'})
 WHERE (EXISTS { (e)-[:CAUSED_BY]->(:Event) }
@@ -10,7 +11,10 @@ MATCH (e)-[:AT]->(w:Line)
 OPTIONAL MATCH (e)-[:READS_COMB]->+(c:CombWrite {delta: 'different', diff_inputs: 0, unknown_inputs: 0})-[:COMB_AT]->(cl:Line)
 OPTIONAL MATCH (e)-[g:CAUSED_BY {via_kind: 'control'}]->(:Event)
 WITH e, w, c, cl, p, collect(DISTINCT g.via_line) AS write_guards
-RETURN DISTINCT coalesce(c.signal, e.signal) AS signal, coalesce(c.edge, e.edge) AS edge, coalesce(cl.no, w.no) AS line,
-       CASE WHEN c IS NULL THEN 'write' ELSE 'comb' END AS kind,
+WITH e, w, c, cl, p, write_guards,
+     CASE WHEN c IS NULL THEN coalesce(e.changed_guards, []) ELSE coalesce(c.changed_guards, []) END AS cg
+UNWIND CASE WHEN size(cg) > 0 THEN cg ELSE [coalesce(cl.no, w.no)] END AS line
+RETURN DISTINCT coalesce(c.signal, e.signal) AS signal, coalesce(c.edge, e.edge) AS edge, line,
+       CASE WHEN size(cg) > 0 THEN 'condition' WHEN c IS NULL THEN 'write' ELSE 'comb' END AS kind,
        CASE WHEN c IS NULL THEN write_guards ELSE coalesce(c.guards, []) END AS guards, length(p) AS hops, e.n AS n
 ORDER BY hops, edge DESC, line

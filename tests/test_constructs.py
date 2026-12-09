@@ -162,5 +162,79 @@ class Warnings(unittest.TestCase):
             self.assertIn('error: the changed design has failing checks but the graph has no cause edges', b.stderr)
 
 
+CLOCKED_COND = """module t (
+    input  wire       clk,
+    input  wire       rst,
+    input  wire [3:0] a,
+    output wire [3:0] q
+);
+reg [3:0] q_reg = 4'd0;
+always @(posedge clk) begin
+    if (rst) begin
+        q_reg <= 4'd0;
+    end else if (a > 4'd5) begin
+        q_reg <= q_reg + 4'd1;
+    end else begin
+        q_reg <= q_reg ^ a;
+    end
+end
+assign q = q_reg;
+endmodule
+"""
+COND_STIM = """inputs: rst a
+2 1 0
+1 0 3
+1 0 5
+1 0 7
+2 0 6
+1 0 2
+"""
+
+COMB_COND = """module t (
+    input  wire       clk,
+    input  wire       rst,
+    input  wire [3:0] a,
+    output wire [3:0] q
+);
+reg [3:0] q_reg = 4'd0, q_next;
+always @* begin
+    q_next = q_reg;
+    if (a > 4'd5) begin
+        q_next = q_reg + 4'd1;
+    end else begin
+        q_next = q_reg ^ a;
+    end
+end
+always @(posedge clk) begin
+    if (rst) begin
+        q_reg <= 4'd0;
+    end else begin
+        q_reg <= q_next;
+    end
+end
+assign q = q_reg;
+endmodule
+"""
+
+
+@unittest.skipUnless(TOOLS, 'iverilog, vvp and yosys are needed on PATH')
+class ChangedCondition(unittest.TestCase):
+    def check(self, rtl):
+        with tempfile.TemporaryDirectory() as td:
+            b = Built(td, rtl, COND_STIM, 'if (a > 4\'d5) begin', 'if (a > 4\'d4) begin', ['q'])
+            self.assertEqual(b.rc, 0, b.stdout + b.stderr)
+            comb = b.lines('origin_with_comb')
+            first = min(comb, key=lambda c: int(c.rsplit(':', 1)[1]))
+            self.assertEqual(comb[first], {b.line})
+            # the older queries name a write under the condition, not the condition
+            self.assertNotIn(b.line, b.lines('origin_for_check')[first])
+
+    def test_changed_condition_in_clocked_block_is_named(self):
+        self.check(CLOCKED_COND)
+
+    def test_changed_condition_in_always_star_is_named(self):
+        self.check(COMB_COND)
+
+
 if __name__ == '__main__':
     unittest.main()

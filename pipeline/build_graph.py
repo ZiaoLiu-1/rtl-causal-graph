@@ -19,6 +19,9 @@ Graph written to the store:
   (:CombWrite {id, obs, signal, edge, value, ref_value, delta, inputs, diff_inputs, ...})   a value of an
                                    `always @*` variable read by a divergent write, kept when it is not the
                                    same as in the reference run (see pipeline/comb_writes.py)
+  Event.changed_guards / CombWrite.changed_guards: if / case / ?: lines on the way to the write or statement
+                                   that took another branch than in the reference run while every signal they
+                                   read matched it (needs the reference run's pre.il; comb_writes.py)
   (Event)-[:READS_COMB {via_kind}]->(CombWrite), (CombWrite)-[:READS_COMB {via_kind}]->(CombWrite)
   (CombWrite)-[:COMB_AT]->(Line)   the combinational statement that executed (not AT: queries that
                                    count every AT relationship keep their result)
@@ -179,6 +182,7 @@ for test in tests:
                compress=config['compress'])
     first_slicer = first_slicer or S
     CW = CombWrites(S, Dm, Dg)
+    gold_il, gold_v = args.golden.resolve() / test / 'pre.il', args.golden.resolve() / 'project.v'
     E = Dm.edges
 
     def tns(e1):  # 1-based edge -> ns
@@ -195,6 +199,10 @@ for test in tests:
     for o in obs:
         nxt.setdefault(o['out'], []).append(o['k'])
     has_fail = any(o['fail'] for o in obs)
+    if has_fail and gold_il.is_file() and gold_v.is_file():
+        # the reference run's RTLIL, to compare decisions (if / case / ?:) with the run (comb_writes.py)
+        CW.set_golden(Slicer(Dg, gold_v.read_text(), str(gold_il), defines, hops=args.hops, cap=config['cap'],
+                             compress=config['compress']))
     for o in obs:
         if not o['bits']:
             continue
@@ -376,6 +384,9 @@ for test in tests:
         for key, row in zip(step, ev_rows[len(ev_rows) - len(step):]):
             if row['delta'] == 'same':
                 continue
+            if key != 0 and nodes[key]['kind'] in ('assign', 'hold'):
+                dbits, tw_ = write_inputs(key)
+                row['changed_guards'] = CW.write_decisions(dbits, tw_) or None
             begins = [(o["bits"], o["t"])] if key == 0 else [write_inputs(key)]
             if key == 0 and fold is not None:
                 begins.append(write_inputs(fold))
@@ -402,7 +413,8 @@ for test in tests:
                                   value=hexv(val, len(offs)), ref_value=hexv(ref, len(offs)) if ref is not None else None,
                                   delta=node['delta'], bit_mask=bits_mask(offs, node['width']),
                                   inputs=node['inputs'], diff_inputs=node['diff_inputs'],
-                                  unknown_inputs=node['unknown_inputs'], guards=node['guards'] or None))
+                                  unknown_inputs=node['unknown_inputs'], guards=node['guards'] or None,
+                                  changed_guards=sorted(node['changed']) or None))
             if node['line']:
                 comb_at_rows.append(dict(c=cid(node), l=node['line']))
         seen_reads = set()
@@ -492,7 +504,8 @@ load("UNWIND $rows AS r CREATE (:Obs {n: r.n, id: r.id, test: r.test, subcase: r
 load("UNWIND $rows AS r CREATE (:Event {n: r.n, id: r.id, obs: r.obs, kind: r.kind, signal: r.signal, "
      "edge: r.edge, time_ns: r.time_ns, rel_edge: r.rel_edge, value: r.value, pre_value: r.pre_value, "
      "expected_value: r.expected_value, step: r.step, bit_mask: r.bit_mask, ref_value: r.ref_value, delta: r.delta, "
-     "uncertainty: r.uncertainty, input_ports: r.input_ports, budget: r.budget})", ev_rows)
+     "uncertainty: r.uncertainty, input_ports: r.input_ports, budget: r.budget, "
+     "changed_guards: r.changed_guards})", [dict(r, changed_guards=r.get('changed_guards')) for r in ev_rows])
 for q in ("CREATE INDEX obs_id FOR (o:Obs) ON (o.id)", "CREATE INDEX obs_n FOR (o:Obs) ON (o.n)",
           "CREATE INDEX line_no FOR (l:Line) ON (l.no)", "CREATE INDEX ev_id FOR (e:Event) ON (e.id)",
           "CREATE INDEX ev_n FOR (e:Event) ON (e.n)", "CREATE INDEX wave_test FOR (w:WaveSample) ON (w.test)"):
@@ -508,7 +521,8 @@ load("UNWIND $rows AS r MATCH (e:Event {id: r.e}), (l:Line {no: r.l}) CREATE (e)
 if comb_rows:
     load("UNWIND $rows AS r CREATE (:CombWrite {id: r.id, obs: r.obs, signal: r.signal, edge: r.edge, "
          "time_ns: r.time_ns, value: r.value, ref_value: r.ref_value, delta: r.delta, bit_mask: r.bit_mask, "
-         "inputs: r.inputs, diff_inputs: r.diff_inputs, unknown_inputs: r.unknown_inputs, guards: r.guards})",
+         "inputs: r.inputs, diff_inputs: r.diff_inputs, unknown_inputs: r.unknown_inputs, guards: r.guards, "
+         "changed_guards: r.changed_guards})",
          comb_rows)
     db.execute("CREATE INDEX comb_id FOR (c:CombWrite) ON (c.id)")
     for label in ('Event', 'CombWrite'):

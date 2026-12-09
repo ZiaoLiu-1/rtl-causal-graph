@@ -42,7 +42,9 @@ class CombWrites:
         self.S, self.D, self.G = slicer, design, golden
         self.walk_memo = {}       # (start bits, t) -> immediate inputs
         self.node_memo = {}       # (reg, t, line) -> node dict
-        self.lines_memo = {}      # (proc, reg, t) -> {offset: (line, guards)}
+        self.lines_memo = {}      # (proc, reg, t) -> {offset: (line, guards, changed guards)}
+        self.decision_memo = {}
+        self.GS = None
         # bits of variables assigned in `always @*` processes; a process with `sync init` holds declaration
         # initialisers (`reg r = 0;`), not combinational logic
         self.params = constants(slicer.R.lines)
@@ -89,6 +91,10 @@ class CombWrites:
 
     def guards(self, proc, reg, bit, t):
         """decision lines (if / case) of the taken branches that lead to the active assignment of reg[bit]."""
+        return [ln for ln in (self.decision_line(sw) for sw in self.chain(proc, reg, bit, t)) if ln]
+
+    def chain(self, proc, reg, bit, t):
+        """the switches whose taken branches lead to the active assignment of reg[bit], outermost first."""
         S = self.S
 
         def selected(scope):
@@ -100,11 +106,101 @@ class CombWrites:
                 if case:
                     inner = selected(case)
                     if inner is not None:
-                        ln = self.decision_line(switch)
-                        return ([ln] if ln else []) + inner
+                        return [switch] + inner
             return [] if scope.assigns_bit(reg, bit) else None
 
         return selected(proc) or []
+
+    # ---- decisions that differ from the reference run --------------------------------------
+    def set_golden(self, golden_slicer):
+        """The reference run's Slicer (its RTLIL and netlist), for comparing decisions; None disables it."""
+        self.GS = golden_slicer
+        self.gswitch, self.gcell = {}, {}
+        if golden_slicer is None:
+            return
+        for sw in golden_slicer.P.switches:
+            if sw.src:
+                self.gswitch.setdefault(sw.src[:2], []).append(sw)
+        for cn, c in golden_slicer.D.cells.items():
+            if c['type'] == '$mux' and golden_slicer.sw_of.get(cn) is None:
+                r = golden_slicer.rng.get(cn)
+                if r:
+                    self.gcell.setdefault(r[:2], []).append(cn)
+
+    def inputs_match(self, bits, t, tg):
+        """every named signal the bits read (registers, inputs, combinational variables) matches the reference."""
+        comb, leaves = self.inputs(list(bits), t, False)
+        _, named = self.classify_inputs(comb, leaves, t, tg)
+        return bool(named) and all(v == 'same' for v in named.values())
+
+    def changed_switch(self, sw, t):
+        """decision line of switch sw when, at sample t, it takes another branch than the same switch (same
+        source position) in the reference run while every signal it reads matches the reference run."""
+        if getattr(self, 'GS', None) is None or not sw.src:
+            return None
+        key = ('sw', sw.index, t)
+        if key in self.decision_memo:
+            return self.decision_memo[key]
+        out = None
+        twins = self.gswitch.get(sw.src[:2], [])
+        tg = self.golden_time(t)
+        if len(twins) == 1 and tg is not None:
+            mine, theirs = self.S.case_at(sw, t), self.GS.case_at(twins[0], tg)
+            if mine is not None and theirs is not None:
+                index = lambda c: -1 if c is False else c.index  # noqa: E731
+                bits = self.S.sig_bits(sw.sig)
+                if index(mine) != index(theirs) and bits and self.inputs_match(bits, t, tg):
+                    out = self.decision_line(sw)
+        self.decision_memo[key] = out
+        return out
+
+    def changed_ternary(self, cn, t):
+        """source line of an expression mux (`c ? a : b`) whose select differs from the reference run's mux at
+        the same source position while the signals the select reads match."""
+        if getattr(self, 'GS', None) is None:
+            return None
+        r = self.S.rng.get(cn)
+        twins = self.gcell.get(r[:2], []) if r else []
+        tg = self.golden_time(t)
+        if len(twins) != 1 or tg is None:
+            return None
+        sel = self.D.cells[cn]['connections']['S'][0]
+        gsel = self.GS.D.cells[twins[0]]['connections']['S'][0]
+        if compare(self.D.bit(sel, t), self.GS.D.bit(gsel, tg)) == 'different' and self.inputs_match([sel], t, tg):
+            return r[0]
+        return None
+
+    def write_decisions(self, dbits, t):
+        """changed decision lines on the active mux chain in front of a register's D bits at sample t."""
+        D, S, lines = self.D, self.S, set()
+        for b in dbits:
+            for _ in range(96):
+                if isinstance(b, str) or b in D.inputs or b not in D.driver:
+                    break
+                cn, _, i = D.driver[b]
+                c = D.cells[cn]
+                if c['type'] == '$mux':
+                    s = D.bit(c['connections']['S'][0], t)
+                    sw = S.sw_of.get(cn)
+                    ln = self.changed_switch(sw, t) if sw is not None else self.changed_ternary(cn, t)
+                    if ln:
+                        lines.add(ln)
+                    if s not in ('0', '1'):
+                        break
+                    b = c['connections']['B' if s == '1' else 'A'][i]
+                elif c['type'] == '$pmux':
+                    if S.pmux_candidates(c['connections'], t) is not None:
+                        break
+                    k, _, _ = S.taken(cn, t)
+                    sw = S.sw_of.get(cn)
+                    ln = self.changed_switch(sw, t) if sw is not None else None
+                    if ln:
+                        lines.add(ln)
+                    W = S.width(c)
+                    b = c['connections']['A'][i] if k is None else c['connections']['B'][k * W + i]
+                else:
+                    break
+        return sorted(lines)
 
     # ---- the walk -----------------------------------------------------------------------
     def inputs(self, bits, t, start_comb):
@@ -235,16 +331,23 @@ class CombWrites:
         for off in offsets:
             if off not in memo:
                 line = self.statement_line(proc, reg, off, t)
-                memo[off] = (line, tuple(self.guards(proc, reg, off, t)))
-            line, guards = memo[off]
-            by_line.setdefault((line, guards), set()).add(off)
+                switches = self.chain(proc, reg, off, t)
+                guards = tuple(ln for ln in (self.decision_line(sw) for sw in switches) if ln)
+                changed = tuple(ln for ln in (self.changed_switch(sw, t) for sw in switches) if ln)
+                memo[off] = (line, guards, changed)
+            line, guards, changed = memo[off]
+            by_line.setdefault((line, guards), [set(), set()])
+            by_line[(line, guards)][0].add(off)
+            by_line[(line, guards)][1].update(changed)
         out = []
-        for (line, guards), offs in by_line.items():
+        for (line, guards), (offs, changed) in by_line.items():
             key = (reg, t, line)
             node = self.node_memo.get(key)
             if node is None:
                 node = self.node_memo[key] = dict(proc=proc, reg=reg, t=t, line=line, guards=list(guards),
-                                                  offsets=set(), expanded=set(), children=set(), leaf_inputs={})
+                                                  offsets=set(), expanded=set(), children=set(), leaf_inputs={},
+                                                  changed=set())
+            node['changed'].update(changed)
             node['offsets'].update(offs)
             out.append((node, offs))
         return out
