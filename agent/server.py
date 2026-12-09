@@ -62,6 +62,8 @@ Why a check fails (the usual question):
 - Call find_origin first. If its result has answer_lead, begin your answer with that sentence unchanged, then say
   the origin rests on internal reference comparison and is a hypothesis, not proof.
 - Cite answer.cite with submit_claim. If answer.cite_note is present, repeat it in your answer.
+- If answer.confidence is not clean, keep answer_lead's wording about it and mention one of store_warnings if any.
+  For a label other than unrated, also say that the cited value is verified but the cause is uncertain.
 - After a found origin, trace_value is optional. If you use it, report its endpoint only as supporting detail on
   the path from the pin, never as the cause.
 - If find_origin returns no answer, say so in one sentence, then use trace_value: report its classification,
