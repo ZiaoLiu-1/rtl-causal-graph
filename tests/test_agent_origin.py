@@ -304,14 +304,15 @@ class LeadRowPolicyTests(unittest.TestCase):
         self.addCleanup(graph.close)
         obs = graph.q('check', "MATCH (o:Obs {id: 't01_write:scl_o:167'}) RETURN o.n AS n")[0]['n']
         res = tools.Tools(graph, case_id='i2c_master-c01', source_store=store).call('find_origin', {'obs': obs})
-        self.assertEqual([r['kind'] for r in res['best_origin']][:2], ['write', 'write'])  # query order
+        # the query also lists nearer writes; their number and order can differ between tool versions
+        self.assertIn('write', [r['kind'] for r in res['best_origin']])
         found = res['answer']
         self.assertEqual((found['kind'], found['source'], found['confidence']),
                          ('condition', 'rtl/i2c_master.v:537', 'tied'))
-        self.assertTrue(res['answer_lead'].startswith(
-            'Several lines qualify as the divergence origin (`rtl/i2c_master.v:537`, `rtl/i2c_master.v:831`, '
-            '`rtl/i2c_master.v:843`); the graph does not single one out. First listed: the condition at '
-            '`rtl/i2c_master.v:537`'), res['answer_lead'])
+        # the other tied lines (831, 843 here) can differ between tool versions; the condition line leads either way
+        self.assertRegex(res['answer_lead'], r'^Several lines qualify as the divergence origin \(`rtl/i2c_master\.v:537`'
+                         r'[^)]*\); the graph does not single one out\. First listed: the condition at '
+                         r'`rtl/i2c_master\.v:537`')
         self.assertIn('whether the named line is the cause is uncertain (tied)', found['confidence_note'])
 
 

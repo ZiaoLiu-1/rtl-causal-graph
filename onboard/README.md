@@ -7,6 +7,12 @@ The worked example is `examples/uart/`.
 Requirements: `python3` with `relate-db` (`pip install -r requirements.txt`), Icarus Verilog (`iverilog`, `vvp`)
 and Yosys on `PATH`. The repo Docker image has all of them. Python standard library only otherwise.
 
+Tool versions: a build prints one line `tools: <yosys -V>; <iverilog -V first line>` before anything else, so a bug
+report can include it. The shipped stores and the numbers in the tests are pinned in the Docker image; the build
+here ran with Yosys 0.33 (git sha1 2584903a060) and Icarus Verilog 12.0. With other versions a secondary row, such
+as the declaration line of a register in `lines_in_every_failing_check`, can differ while the origin answer
+(the planted line, `origin_for_check`, `origin_with_comb`) stays the same. The rebuild tests accept that.
+
 ## Commands
 
 ```sh

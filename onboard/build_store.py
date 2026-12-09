@@ -49,6 +49,17 @@ def check_tools():
         raise OnboardError('python package relate-db is not installed (pip install -r requirements.txt)')
 
 
+def tool_versions():
+    """One line with the Yosys and Icarus Verilog version strings (for bug reports)."""
+    def first(cmd):
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            return (r.stdout.strip() or r.stderr.strip()).splitlines()[0] or 'unknown'
+        except (OSError, subprocess.SubprocessError, IndexError):
+            return 'unknown'
+    return f'tools: {first(["yosys", "-V"])}; {first(["iverilog", "-V"])}'
+
+
 def _need(cfg, key, kind, where):
     if key not in cfg:
         raise OnboardError(f'{where}: missing key "{key}"')
@@ -477,6 +488,8 @@ def main(argv=None):
         bug = load_bug(design, a.bug) if a.bug else None
         if a.out.suffix != '.rl':
             raise OnboardError('--out must end in .rl')
+        check_tools()
+        print(tool_versions())
         stdout, mut = build(design, a.out, bug=bug, dut_dir=a.dut_dir, case_id=a.case, work=a.work)
     except OnboardError as e:
         sys.exit(f'error: {e}')
