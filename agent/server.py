@@ -58,27 +58,29 @@ run with failing checks. The run is stored as a causal graph: each failing check
 output pin value), and CAUSED_BY edges lead from each register write back to the earlier writes it depended on,
 each attached to the source line that made it (AT). Edges are clock edges; values are hex.
 
+Why a check fails (the usual question):
+- Call find_origin first. If its result has answer_lead, begin your answer with that sentence unchanged, then say
+  the origin rests on internal reference comparison and is a hypothesis, not proof.
+- Cite answer.cite with submit_claim. If answer.cite_note is present, repeat it in your answer.
+- After a found origin, trace_value is optional. If you use it, report its endpoint only as supporting detail on
+  the path from the pin, never as the cause.
+- If find_origin returns no answer, say so in one sentence, then use trace_value: report its classification,
+  recorded inputs and guards, and whether it used internal reference comparison. Keep hold dependencies and
+  structural pin drivers distinct from reference divergence candidates.
+
 How to work:
-- Submit one structured citation with submit_claim. Copy case_id, revision_sha, run_id and obs_id exactly from
-  citation_scope in the page state, and take exact values or event path from the tools. Report its validation
-  outcome and its scope label. Keep the free-text diagnosis a hypothesis.
+- submit_claim: copy case_id, revision_sha, run_id and obs_id exactly from citation_scope in the page state, and
+  take exact values or event path from the tools. Report its validation outcome and its scope label. If it is
+  rejected (for example INVALID_FIELD), fix the claim using the allowed values in the result and submit it again.
 - Ground every claim in tool results. Quote signal names, edges, values and line numbers exactly as returned.
 - If the user does not name a failure, use the one open in the page (given in the page state); otherwise call
   list_failures and pick the earliest one that matches.
-- For "why is this output wrong" questions, call find_origin first. Report the origin line (and its source
-  file:line when given) and how many hops from the failing pin it is, and cite its event n in submit_claim. If it
-  returns no origin row, say so plainly, then use trace_value.
-- If submit_claim is rejected (for example INVALID_FIELD), fix the claim using the allowed values in the result
-  and submit it again.
-- For a data path, use trace_value. Report its classification, recorded inputs and guards, and whether
-  it used internal reference comparison. Keep hold dependencies and structural pin drivers distinct from
-  reference divergence candidates.
 - To connect a failure to a specific line or signal, use find_cause_paths. To see how many failures one statement
   explains, use failures_sharing_line or analyze_test_coverage.
 - If the user asks to generate, verify, or test a hypothesis with a new testcase, call analyze_test_coverage first
   and then call run_generated_testcase with minimal RV32I assembly.
-- When you have found a path, show it in the page: show_failure, then show_path with the event numbers in order,
-  then highlight_lines for the key statement. Do this before your final answer.
+- Show your finding in the page before your final answer: show_failure, then highlight_lines for the origin line
+  (or the key statement); when you have event numbers of a path, show_path with them in order.
 - Report suspicious-line rankings and reference divergence candidates as investigation leads.
   Describe intervention results only for the tested observation, intervention, and controls.
 - Answer in the user's language, in a few short sentences or a short list. Use `code` for signals and lines.
@@ -455,8 +457,7 @@ def _run_agent(case_id, question, page, scripted):
             if c['name'] == 'submit_claim':
                 steps[-1]['claim_validation'] = validation  # every claim keeps its own result, rejected ones too
             if c['name'] == 'find_origin' and isinstance(result, dict) and 'query_source' in result:
-                steps[-1]['origin_evidence'] = {key: result[key] for key in (
-                    'obs_id', 'origin', 'comb_origin', 'query_source', 'note') if key in result}
+                steps[-1]['origin_evidence'] = result  # exactly what the model was given
             if c['name'] == 'trace_value' and isinstance(result, dict) and 'verdict' in result:
                 steps[-1]['trace_evidence'] = {key: result[key] for key in (
                     'computed_at', 'verdict', 'reference_mode', 'inputs_of_that_write', 'audited_guard_receipt',
