@@ -9,7 +9,7 @@ services:
       - "${RTL_GRAPH_PORT:-8000}:8000"
     environment:
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
-      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-5-mini}
+      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-6.1-terra}
       - RTL_GRAPH_SKIP_SELFTEST=${RTL_GRAPH_SKIP_SELFTEST:-0}
     volumes:
       # Optional: mount your own Verilog repo at /workspace to run rtl-graph init/build

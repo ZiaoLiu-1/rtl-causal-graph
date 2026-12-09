@@ -20,7 +20,7 @@ Run the full test suite in the image: `docker run --rm rtl-causal-graph:latest s
 
 ## AI model: what judges need
 
-The server uses OpenAI's Responses API. In `agent/server.py`, `OPENAI_BASE_URL` defaults to `https://api.openai.com/v1` and `OPENAI_MODEL` defaults to `gpt-5-mini`.
+The server uses OpenAI's Responses API. In `agent/server.py`, `OPENAI_BASE_URL` defaults to `https://api.openai.com/v1` and `OPENAI_MODEL` defaults to `gpt-6.1-terra` (OpenAI retires the earlier default, `gpt-5-mini`, on December 11, 2026). An empty `OPENAI_MODEL` also uses the default.
 
 Set `OPENAI_API_KEY` in the environment of the process running `agent/server.py`. With Compose, export it in the shell before `docker compose up`. The `docker-compose.yml` passes `OPENAI_API_KEY` and `OPENAI_MODEL` into the container. With `docker run`, add `-e OPENAI_API_KEY -e OPENAI_MODEL`. Only the server reads the key for `responses_call`. `/api/status` reports agent and draft availability, the model name, the workflow role, whether the testcase runner is available, local source paths, supported runner cases, any custom store, the self-test state and workspace cases. It does not include the key.
 
