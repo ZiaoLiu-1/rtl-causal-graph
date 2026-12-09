@@ -12,7 +12,8 @@ Files: `uart_loop-seed20261209-n40.json` (headline, one row per mutant), `uart_l
 planted line in its source file. Store line = `uart_tx.v` line + 1 = `uart_rx.v` line + 117.
 The rows also have `comb_lines` and `comb_guard_lines` (lines of `origin_with_comb` and
 `origin_with_comb_guards`). `before/` holds the same campaign run with the builder of commit `9d28c16`, which
-records no `CombWrite` nodes (see "Before and after" below).
+records no `CombWrite` nodes, and the current `campaign.py` (see "Before and after" below); apart from the new
+columns and the timings it equals the result file committed at `9d28c16`.
 
 Design: `uart_tx.v`, `uart_rx.v`, `uart.v` (verilog-uart, unmodified) in the loopback wrapper
 `harness/uart_loop.v`, flattened; 4 hand-written stimuli; 8 checked outputs. Mutations: single-line edits of

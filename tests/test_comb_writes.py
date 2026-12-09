@@ -117,7 +117,7 @@ class TwoProcess(unittest.TestCase):
             con = relate.connect(str(store), read_only=True)
             try:
                 rows = [dict(r) for r in con.execute(
-                    "MATCH (c:CombWrite)-[:AT]->(l:Line) RETURN DISTINCT c.signal AS signal, l.no AS line, "
+                    "MATCH (c:CombWrite)-[:COMB_AT]->(l:Line) RETURN DISTINCT c.signal AS signal, l.no AS line, "
                     "c.delta AS delta, c.diff_inputs AS diff_inputs ORDER BY line")]
             finally:
                 con.close()

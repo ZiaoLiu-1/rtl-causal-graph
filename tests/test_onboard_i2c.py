@@ -70,7 +70,7 @@ class StoreChecks:
             self.assertNotIn(PLANTED_LINE, [r['line'] for r in every])
             # the CombWrite behind the answer: data_next differs (0x25 against 0xa5), its five inputs do not
             comb = [dict(r) for r in con.execute(
-                "MATCH (c:CombWrite)-[:AT]->(:Line {no: $no}) RETURN DISTINCT c.value AS value, "
+                "MATCH (c:CombWrite)-[:COMB_AT]->(:Line {no: $no}) RETURN DISTINCT c.value AS value, "
                 "c.ref_value AS golden, c.inputs AS inputs, c.diff_inputs AS diff_inputs", {'no': PLANTED_LINE})]
             self.assertEqual(comb, [dict(value='0x25', golden='0xa5', inputs=5, diff_inputs=0)])
         finally:

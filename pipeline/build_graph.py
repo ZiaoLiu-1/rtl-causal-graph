@@ -18,7 +18,8 @@ Graph written to the store:
                                    `always @*` variable read by a divergent write, kept when it is not the
                                    same as in the reference run (see pipeline/comb_writes.py)
   (Event)-[:READS_COMB {via_kind}]->(CombWrite), (CombWrite)-[:READS_COMB {via_kind}]->(CombWrite)
-  (CombWrite)-[:AT]->(Line)        the combinational statement that executed
+  (CombWrite)-[:COMB_AT]->(Line)   the combinational statement that executed (not AT: queries that
+                                   count every AT relationship keep their result)
   (Obs)-[:TOUCHES {first_edge, hop, role, sig, post_val}]->(Line)   lines in the observation's slice
 
 Observation and event numbers (n) are stored in the file, so the web page and the agent use the same ids.
@@ -500,7 +501,7 @@ if comb_rows:
     for label in ('Event', 'CombWrite'):
         load(f"UNWIND $rows AS r MATCH (a:{label} {{id: r.a}}), (b:CombWrite {{id: r.b}}) "
              "CREATE (a)-[:READS_COMB {via_kind: r.via_kind}]->(b)", [r for r in comb_read_rows if ('~' in r['a']) == (label == 'CombWrite')])
-    load("UNWIND $rows AS r MATCH (c:CombWrite {id: r.c}), (l:Line {no: r.l}) CREATE (c)-[:AT]->(l)", comb_at_rows)
+    load("UNWIND $rows AS r MATCH (c:CombWrite {id: r.c}), (l:Line {no: r.l}) CREATE (c)-[:COMB_AT]->(l)", comb_at_rows)
 keys = sorted(set(k for w in wave_rows for k in w))
 load("UNWIND $rows AS r CREATE (w:WaveSample) SET w = r", [{k: w.get(k) for k in keys} for w in wave_rows])
 db.commit()

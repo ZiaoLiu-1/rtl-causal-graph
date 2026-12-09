@@ -201,7 +201,7 @@ def measure(store, planted, all_checks_cap=60):
                    comb_guard_lines=comb_guard_set, comb_guard_n=len(comb_guard_set),
                    comb_guard_hit=planted in comb_guard_set)
         cw_at = [dict(x)['n'] for x in con.execute(
-            "MATCH (c:CombWrite {delta: 'different'})-[:AT]->(:Line {no: $no}) RETURN count(c) AS n", {'no': planted})][0]
+            "MATCH (c:CombWrite {delta: 'different'})-[:COMB_AT]->(:Line {no: $no}) RETURN count(c) AS n", {'no': planted})][0]
         row['comb_writes_at_planted'] = cw_at
         if not row['comb_hit']:
             row['comb_miss'] = ('no_origin' if not comb else
