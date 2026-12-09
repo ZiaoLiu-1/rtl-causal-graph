@@ -89,5 +89,6 @@ lines relies on the leaf-name lookup in `pipeline/rtlmap.py` `find_assign`; sing
   attributed to the register's declaration line.
 - With hierarchy, the same leaf register name in two modules is matched by name only inside the line range the
   builder already selected; the lookup does not check which module a line belongs to.
+- Events are register writes. If the changed line is in a combinational block that computes `*_next`, the origin query names the clocked `reg <= next` write one step downstream and not the changed line (`examples/i2c/README.md`).
 - `campaign.py` mutation operators are regular expressions tuned to the uart sources' coding style; another
   design may yield few or no candidates.

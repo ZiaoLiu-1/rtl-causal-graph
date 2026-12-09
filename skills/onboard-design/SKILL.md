@@ -32,6 +32,14 @@ Stop conditions, decided now. If the design has any of the following, do not pat
 - `` `include `` files, generate blocks, memories (`reg [..] mem [..]`): not tried;
 - SystemVerilog beyond `logic`, `always_ff`, `always_comb`: not tried. For those three set `"systemverilog": true`.
 
+Find them with this grep over every source file (it drops `//` comments first; `/* */` comments are not dropped, so read each hit):
+
+```sh
+for f in rtl/*.v; do sed 's://.*$::' "$f" | grep -nE '\binout\b|\bgenerate\b|\bgenvar\b|`include|\$readmem|\bnegedge\b|\breg[[:space:]]*(\[[^]]*\])?[[:space:]]*[A-Za-z_][A-Za-z0-9_]*[[:space:]]*\[' | sed "s|^|$f:|"; done
+```
+
+A hit inside a comment, or a name that only contains the word (`scl_negedge`, `sda_negedge`), is not a stop condition: `\bnegedge\b` does not match those names. A real hit is `inout`, `generate`, `` `include ``, `$readmem`, `@(negedge ...)` or a memory declaration. Then also list the clocks: `sed 's://.*$::' rtl/*.v | grep -oE '(pos|neg)edge[[:space:]]+[A-Za-z_0-9]+' | sort | uniq -c`. More than one name besides the clock and a reset means multiple clocks. If only a wrapper has the unsupported construct, set the inner module as `top` and list only the files it needs. If the module you need has it too, stop and report.
+
 ## 3. Write the design config
 
 Create `$W/design.json` (paths are relative to it; copy or reference the sources, do not edit them):
@@ -58,6 +66,8 @@ One file per test; the file stem is the test id. Write at least two:
 - one that exercises the feature you will change, and
 - one that does not touch it, so you can tell a detected change from a broken setup.
 
+Config paths (`sources`, `stimuli`, `bug`) resolve relative to the config file, not to your current directory.
+
 Format: first line `inputs: <every top input except the clock, in column order>`, then rows `<cycles> <hex value per input>`. Each row is applied on a falling edge and held for `<cycles>` cycles. `#` starts a comment. Hold reset high for the first rows. Example:
 
 ```
@@ -73,6 +83,10 @@ inputs: rst s_axis_tdata s_axis_tvalid m_axis_tready prescale
 
 The testbench is open loop: golden and changed design get identical inputs. Do not make an input depend on an output. Leave idle rows long enough for the response to reach the outputs.
 
+- Inputs that model a reactive external bus or handshake (an I2C `sda_i`, an acknowledge, a slave reply): the stimulus cannot react. Hold them at the idle level, or script a fixed pattern for the whole run. Check that the design does not wait forever on them: it must reach the state you want to test within your rows. In `examples/i2c/stim/t01_write.stim` the slave never acknowledges (`sda_i` stays 1) and the design still reaches the data write.
+- `valid`/`ready` pairs: the stimulus cannot wait for `ready`. Hold `valid` (and its data) for several cycles, longer than the design needs to raise `ready`.
+- The number of columns must match the `inputs:` line. The build rejects a bad row with an error that names the file and line, for example `error: .../t01_ascii.stim:4: expected <cycles> and 4 values, got 4 fields`, and `value 'zz' for prescale is not hex` for a non-hex value.
+
 ## 5. Sanity gate: the unchanged design must pass every check
 
 Copy each source, unmodified, into `$W/same/` (flat, same file names without directories), then:
@@ -81,7 +95,7 @@ Copy each source, unmodified, into `$W/same/` (flat, same file names without dir
 python3 onboard/build_store.py $W/design.json --dut-dir $W/same --out $W/same.rl
 ```
 
-Every line `<test>: N observations (0 failing)` and the final `dut: ... (0 failing), ... 0 events` line must show 0 failing. On `examples/uart/uart_tx.json` this prints `dut: 68 observations (0 failing), 0 + 988 TOUCHES, 0 events, 0 CAUSED_BY, 0 wave samples`. If it fails or prints an `error:` line, fix the config or the stimuli and repeat. Do not go further until it passes. If an `error:` names a construct the tools cannot handle, stop and report it (step 2).
+Every line `<test>: N observations (0 failing)` and the final `dut: ... (0 failing), ... 0 events` line must show 0 failing. On `examples/uart/uart_tx.json` this prints `dut: 68 observations (0 failing), 0 + 988 TOUCHES, 0 events, 0 CAUSED_BY, 0 wave samples`. The sanity-gate build prints `0 wave samples` by design: `watch` registers are sampled only for failing checks, so they appear in the build with the bug (for `examples/uart/uart_tx.json`, 558 wave samples) and never when nothing fails. If it fails or prints an `error:` line, fix the config or the stimuli and repeat. Do not go further until it passes. If an `error:` names a construct the tools cannot handle, stop and report it (step 2).
 
 ## 6. Plant or bring one bug
 
@@ -121,6 +135,7 @@ Each prints `# N rows` then one JSON row per line, with a `source` field (`file:
 - Query 1: lines with a divergent write in every failing check. The changed line is often here, together with the declaration line of the register it writes. Zero rows is normal when you changed a condition.
 - Query 2: per failing check, the nearest divergent write whose recorded inputs all match the golden run. Compare its `source` with your changed line. `value` against `golden` shows the wrong bits.
 - Query 3: the same rows plus `guards`: the condition lines the origin depends on (`guards_source` has `file:line`).
+- Two-process style (a combinational block that computes `*_next`, and one clocked block that does `reg <= next`): events are register writes. If the changed line is in the combinational block, query 2 names the clocked `reg <= next` write one step downstream, query 3 lists condition lines as guards (never the assignment itself), and query 1 lists the clocked writes. Then open the combinational block that drives that register and look for the change there. The Ochiai list printed by the build may rank the changed line near the top (in `examples/i2c`, line 524 is in a three-way tie for rank 1 to 3 of 71). Report both lines. Worked case: `examples/i2c/README.md`.
 
 Empty or off-target results:
 
@@ -138,7 +153,7 @@ Do not describe the Ochiai ranking printed by the build as more than a hint.
 env -u OPENAI_API_KEY node bin/rtl-graph.mjs open $W/b01.rl --port 8621 --scripted --no-browser &
 ```
 
-Open `http://127.0.0.1:8621/?app=1&case=b01&view=debug` (`case` is the store file name without `.rl`). `--scripted` needs no model key. The viewer shows the joined `project.v` with store line numbers. Its **+ Test** probes and some wording are specific to PicoRV32; do not use them on this store. When you are done, stop the server and its Python child (find them with `ps`; the CLI does not forward SIGTERM) and confirm nothing listens on the port.
+Open `http://127.0.0.1:8621/?app=1&case=b01&view=debug` (`case` is the store file name without `.rl`). `--scripted` needs no model key. The viewer shows the joined `project.v` with store line numbers. Its **+ Test** probes and some wording are specific to PicoRV32; do not use them on this store. When you are done, stop it with `pkill -f -- "--port 8621"` and `pkill -f agent/server.py` (the CLI does not forward SIGTERM to its Python child, so kill both), then confirm that nothing listens: `python3 -c "import socket;s=socket.socket();print('closed' if s.connect_ex(('127.0.0.1',8621)) else 'STILL LISTENING')"`. The viewer also leaves a working copy of the store in the system temp folder (`rtl-graph-store-*`); delete it if you want.
 
 ## 10. Report
 

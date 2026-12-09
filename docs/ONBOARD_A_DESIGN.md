@@ -87,7 +87,7 @@ Open the store in the viewer (Debug view; the server stays up until you stop it)
 env -u OPENAI_API_KEY node bin/rtl-graph.mjs open examples/uart/stores/uart_loop-h01.rl --port 8621 --scripted --no-browser
 ```
 
-Then open <http://127.0.0.1:8621/?app=1&case=uart_loop-h01&view=debug>. `--scripted` makes Ask run a fixed tool sequence, so no model key is needed. Stop the server with Ctrl+C. The CLI does not pass SIGTERM on to its Python child, so if you stop it any other way, check that nothing still listens on the port.
+Then open <http://127.0.0.1:8621/?app=1&case=uart_loop-h01&view=debug>. `--scripted` makes Ask run a fixed tool sequence, so no model key is needed. Stop the server with Ctrl+C. The CLI does not pass SIGTERM on to its Python child, so to stop it from another shell kill both: `pkill -f -- "--port 8621"` and `pkill -f agent/server.py`. Confirm that nothing listens: `python3 -c "import socket;s=socket.socket();print('closed' if s.connect_ex(('127.0.0.1',8621)) else 'STILL LISTENING')"`. The viewer leaves a working copy of the store in the system temp folder (`rtl-graph-store-*`).
 
 ![The viewer's Debug view on the uart_loop store: the failing check txd at edge 73, the waveform, and the planted line 98 highlighted in the source pane](media/uart-loop-debug.png)
 
@@ -139,7 +139,9 @@ inputs: rst s_axis_tdata s_axis_tvalid m_axis_tready prescale
 140 0 00 0 1 1
 ```
 
-The generated testbench is open loop: the golden and the changed design receive the same input values. These files are written by hand. Nothing generates them.
+The generated testbench is open loop: the golden and the changed design receive the same input values. These files are written by hand. Nothing generates them. The number of values in a row must match the `inputs:` line; otherwise the build stops with an error that names the file and line (`expected <cycles> and 4 values, got 4 fields`; `value 'zz' for prescale is not hex`).
+
+Because the testbench is open loop, an input that models a reactive bus or handshake (an I2C `sda_i`, an acknowledge) must be held at its idle level or follow a fixed pattern, and the design must not wait forever on it. `valid` inputs must be held for several cycles; the stimulus cannot wait for `ready`. `examples/i2c/stim/t01_write.stim` holds `sda_i` at 1 for the whole run, and the design still reaches the data write.
 
 ### The changed design
 
@@ -178,7 +180,7 @@ golden: 3 tests, 1 module(s), flatten=False
 dut: 68 observations (0 failing), 0 + 988 TOUCHES, 0 events, 0 CAUSED_BY, 0 wave samples; slicing 0s, store 0s, 163,840 bytes
 ```
 
-Every test must show `0 failing`. Anything else means the setup is wrong; do not go on to plant a change.
+Every test must show `0 failing`. Anything else means the setup is wrong; do not go on to plant a change. This build prints `0 wave samples` by design: the `watch` registers are sampled only for failing checks, so they appear in the build with a bug (558 for `uart_tx` above) and not when nothing fails.
 
 ### The three queries
 
@@ -217,4 +219,6 @@ From [onboard/README.md](../onboard/README.md#limits) and [examples/uart/campaig
 - The mutation operators in `campaign.py` are regular expressions tuned to the coding style of the uart sources. Another design may give few or no candidates.
 - On the flattened example, the fix in commit `58e9f49` (`pipeline/rtlmap.py`, leaf-name lookup) attributes more lines. The planted line's Ochiai rank is 4 to 6 of 47 there (1 to 3 of 20 on the single module), while the origin query still names it.
 - The 40-mutant campaign (seed 20261209) detected 39 of 40. The planted line is the origin line for 10 of 39, and the origin or one of its guard lines for 18 of 39. The other 21 are broken down in `RESULTS.md` (7 writes without cause edges, 6 changes with no event at the planted line, 5 with no origin row, 3 with the origin on another line). Numbers and traces are in [EVIDENCE.md](EVIDENCE.md#second-design-verilog-uart).
+- Two-process style. When the changed line is in a combinational block that computes `*_next`, events are still register writes: the origin query names the clocked `reg <= next` write one step downstream, the guards are condition lines, never the changed assignment, and "lines in every failing check" lists clocked writes. Read the combinational block that drives that register. The Ochiai list may put the changed line near the top. In `examples/i2c` (a third design, onboarded by an agent from the skill alone) the changed line 524 is not named by any query; the origin is line 836. See [examples/i2c/README.md](../examples/i2c/README.md).
+- Open-loop stimuli cannot react to the design: reactive bus inputs are held idle or follow a fixed pattern.
 - The viewer is built around PicoRV32 in places. The **+ Test** probes run PicoRV32 test programs and do not apply to a store built here. Some labels and wording in the page assume the PicoRV32 cases. The Debug view loads this store (screenshot above). The other views were not checked on it.
