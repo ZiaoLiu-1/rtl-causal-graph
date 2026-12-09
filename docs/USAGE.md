@@ -14,21 +14,47 @@ cd rtl-causal-graph
 docker compose up --build
 ```
 
-The image contains Icarus Verilog, Yosys, Python 3, Node 22 and the Relate CLI v1.5.0 (see the `Dockerfile`). The first build downloads packages and takes several minutes. `docker compose up` serves the app on <http://127.0.0.1:8000> and runs the self-tests in the background. Check the `selftest` field at `/api/status` for progress. Without `OPENAI_API_KEY`, the browser runs guided mode without a model. Stop with Ctrl+C, then run `docker compose down`.
+The image contains Icarus Verilog, Yosys, Python 3, Node 22 and the Relate CLI v1.5.0 (see the `Dockerfile`). The first build downloads packages and takes several minutes. `docker compose up` serves the app on <http://127.0.0.1:8000> and runs the self-tests in the background. Check the `selftest` field at `/api/status` for progress. Without a key, Ask runs in guided mode without a model; add a key under **Model** in the page (see below). Stop with Ctrl+C, then run `docker compose down`.
 
 Run the full test suite in the image: `docker run --rm rtl-causal-graph:latest self-test`.
 
 ## AI model: what judges need
 
-The server uses OpenAI's Responses API. In `agent/server.py`, `OPENAI_BASE_URL` defaults to `https://api.openai.com/v1` and `OPENAI_MODEL` defaults to `gpt-6.2-sol` (OpenAI retires the earlier default, `gpt-5-mini`, on December 11, 2026). An empty `OPENAI_MODEL` also uses the default.
+The server uses OpenAI's Responses API. You do not need to edit a config file or set an environment variable.
 
-Set `OPENAI_API_KEY` in the environment of the process running `agent/server.py`. With Compose, export it in the shell before `docker compose up`. The `docker-compose.yml` passes `OPENAI_API_KEY` and `OPENAI_MODEL` into the container. With `docker run`, add `-e OPENAI_API_KEY -e OPENAI_MODEL`. Only the server reads the key for `responses_call`. `/api/status` reports agent and draft availability, the model name, the workflow role, whether the testcase runner is available, local source paths, supported runner cases, any custom store, the self-test state and workspace cases. It does not include the key.
+1. Start the app with no key: `docker compose up --build`, `python3 agent/server.py`, or `rtl-graph open <store.rl>`.
+2. Open <http://127.0.0.1:8000/?app=1&case=picorv32-m06>. The header shows **Model: no key**.
+3. Click **Model**, paste your OpenAI API key and click **Test connection**. The server calls `GET {OPENAI_BASE_URL}/models` with the key. The panel reports success or the error, marks which suggested models the key can use, and lists the other model ids it returned.
+4. Choose a model. If the selected model is not available to the key, the server switches to the first suggested model that is, and the panel says so. **Custom model id…** accepts any other id.
+5. Close the panel and use **Ask**. No restart is needed. AI-drafted testcases use the same key.
+
+The suggested models are `gpt-6.2-sol` (the default), `gpt-6.1-terra` and `gpt-6-luna`; the list is `SUGGESTED_MODELS` in `agent/server.py`. `OPENAI_MODEL` sets the starting model, and an empty value uses the default. `OPENAI_BASE_URL` defaults to `https://api.openai.com/v1`.
+
+`OPENAI_API_KEY` in the server's environment still works as before. With Compose, export it in the shell before `docker compose up`; `docker-compose.yml` passes `OPENAI_API_KEY` and `OPENAI_MODEL` into the container. With `docker run`, add `-e OPENAI_API_KEY -e OPENAI_MODEL`. A key pasted in the page replaces the environment key while the server runs. **Forget key** goes back to the environment key, or to no key.
+
+On the hosted demo (GitHub Pages) there is no server, so the Model panel shows no key field. It says that live Ask needs the local server and shows the command to start it.
+
+![The Model panel with no key: password field, model chooser, Test connection and Forget key](media/model-panel-no-key.png)
+
+![The Model panel on the hosted demo: no key field, only the command to start the local server](media/model-panel-hosted.png)
+
+### Where the key goes
+
+- The page sends the key once, in the body of `POST /api/model/connect` to the server that served the page, and clears the field. The page does not keep it in local storage, session storage, cookies or IndexedDB. The field has autocomplete off, but check that your browser's password manager does not offer to save it.
+- The server keeps the key in process memory only. It does not write it to the workspace store, verdicts, exports, handoff files or logs, does not print it, and does not put it in a URL. No endpoint returns the key or any part of it; `/api/status` reports only where the key came from (`key_source`: `page`, `environment` or none).
+- The key is gone when the server stops or when you click **Forget key**.
+- The server sends the key only to `OPENAI_BASE_URL`, as an `Authorization` header. Error text from that API is passed to the page with anything that looks like a key or an `Authorization` header replaced by `[redacted]`.
+- `POST /api/model/connect`, `POST /api/model/select` and `DELETE /api/model/key` accept only `Content-Type: application/json`. They refuse a `Host` header other than `localhost`, `127.0.0.1` or `[::1]` (any port) with 403, which blocks DNS-rebinding pages, and refuse a request whose `Origin` is not this page's own origin, which blocks other sites. A key must be 8 to 512 printable characters with no spaces; a model id is up to 100 letters, digits and `. _ : / -`.
+- A key that the API rejects with 401 is not kept. A key that gets 403 on `/models` is kept, because some restricted keys cannot list models but can still call the Responses API.
+- In Docker the server listens on `0.0.0.0` inside the container, and `docker-compose.yml` publishes port 8000 on `127.0.0.1` only. Requests from your browser then carry `Host: 127.0.0.1:8000` or `localhost:8000` and pass the check. If you publish the port on another interface and open the page by a LAN address, the Model panel's requests are refused; set `OPENAI_API_KEY` instead.
+- Scripted mode (`--scripted`) and DV sessions (`--workflow-role DV`) refuse these endpoints: scripted mode never calls a model, and a DV session has no live Ask.
 
 | Mode | How to run | What it shows | Model call |
 |---|---|---|---|
 | Scripted | `agent/server.py --scripted` (see the [DV → RTL → DV walkthrough](WALKTHROUGH.md)) | A fixed tool sequence. Answers start with “Scripted test run, no language model.” | None |
 | Mocked | `npm test` (`test_mocked_openai_wrong_and_unsupported_claims_remain_verbatim` in `tests/test_claim_validator.py`) | Replaces `responses_call` in-process and checks that wrong and unsupported model claims are kept verbatim and rejected. | None (no network) |
-| Real model | Set `OPENAI_API_KEY` and start the server without `--scripted`. | Open-ended questions and AI-drafted testcases. | Yes, paid by the key owner |
+| Real model | Start the server without `--scripted` and paste a key under **Model**, or set `OPENAI_API_KEY`. | Open-ended questions and AI-drafted testcases. | Yes, paid by the key owner |
+| Stub model | `npm test` (`tests/test_model_panel.py` with `tests/openai_stub.py`) | Runs the server against a local OpenAI stub with fake keys: key handling, guards, model fallback and a claim-checked Ask. | None (127.0.0.1 only) |
 
 The acceptance runs for the walkthrough used scripted mode or mocked tests. One real-model round trip is recorded for one m06 example; its scope and result are in [AI agent and Claim Validator](../README.md#ai-agent-and-claim-validator). Without a key, the browser's guided mode and all graph queries work.
 
@@ -51,7 +77,7 @@ The browser imports a compact export into a fresh **in-memory Relate WASM graph*
 | Load a custom native store | `rtl-graph open <store.rl>` exports it for the browser |
 | Copy the focused file and line | Yes, with a VS Code link for verified local source |
 | Run RV32I probes and append results | Supported bundled cases with Icarus Verilog and Yosys |
-| Open-ended agent and AI-drafted probes | Optional, server-side `OPENAI_API_KEY` (see [AI model: what judges need](#ai-model-what-judges-need)) |
+| Open-ended agent and AI-drafted probes | Optional: a key pasted under **Model**, or `OPENAI_API_KEY` (see [AI model: what judges need](#ai-model-what-judges-need)) |
 | Native MCP access | `rtl-graph mcp <store.rl>` with the Relate CLI |
 
 Select **Graph**, then **Event graph**, for the selected observation's cone (Graph opens on **Suite convergence**): recorded dependencies within two `CAUSED_BY` relationships of its failed pin (`*0..2`). Suite-wide views use other traversals. Arrows point from driver to consumer. The slicer's separate budget allows two **control** hops plus intervening data dependencies. The waveform and datapath can follow these longer paths.

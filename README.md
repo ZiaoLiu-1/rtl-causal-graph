@@ -37,7 +37,7 @@ Open the same address. Stop with Ctrl+C, then `docker compose down`. More option
 |---|---|---|---|
 | Static Guided mode | The Pages links above, or any static host of `web/` | Triage, Debug, Graph, Browse RTL, Cypher console. Ask answers from preset Relate queries in the tab (Guided mode). Bug filing, verdicts and probes show a notice that they need the local server. | None |
 | DV and RTL report workflow | `python3 agent/server.py` or Docker | DV files a bug from a failing check, RTL writes a verdict, the Claim Validator checks any structured citation before the verdict is saved, and DV reads the result back. Works without a key; `--scripted` runs the agent's tool sequence with no model. | None |
-| Server-side model | The same server with `OPENAI_API_KEY` set in its environment | Open-ended Ask with graph tools, and AI-drafted testcases. See [AI agent and Claim Validator](#ai-agent-and-claim-validator). | Yes, paid by the key owner |
+| Server-side model | The same server, with a key pasted under **Model** in the page or `OPENAI_API_KEY` in its environment | Open-ended Ask with graph tools, and AI-drafted testcases. See [Run Ask with your own key](#run-ask-with-your-own-key). | Yes, paid by the key owner |
 
 ## The problem
 
@@ -134,8 +134,18 @@ The m06 store holds 28,349 nodes and 214,327 relationships. Bugs, verdicts and c
 
 ## AI agent and Claim Validator
 
-- **Provider and model:** the OpenAI Responses API. The default model is `gpt-6.2-sol` (`gpt-5-mini` is retired on December 11, 2026); set `OPENAI_MODEL` to change it.
-- **Where the key goes:** set `OPENAI_API_KEY` in the environment of the process that runs `agent/server.py`. With Compose, export it before `docker compose up`. With `docker run`, add `-e OPENAI_API_KEY -e OPENAI_MODEL`. The key stays on the server, and `/api/status` does not return it.
+### Run Ask with your own key
+
+1. Start the app with no key: `docker compose up --build` or `python3 agent/server.py`.
+2. Open <http://127.0.0.1:8000/?app=1&case=picorv32-m06> and click **Model** in the header.
+3. Paste your OpenAI API key and click **Test connection**. The panel lists which models the key can use.
+4. Choose a model, close the panel and use **Ask**.
+
+![The Model panel after Test connection: the key came from the page, gpt-6.2-sol is selected, and the three suggested models are marked available](docs/media/model-panel-connected.png)
+
+The key goes only to the server on your machine and stays in its memory until you click **Forget key** or stop the server. `OPENAI_API_KEY` in the server's environment still works; a key pasted in the page replaces it until **Forget key**. The hosted demo has no server and does not take a key. Details and security notes: [docs/USAGE.md](docs/USAGE.md#ai-model-what-judges-need).
+
+- **Provider and model:** the OpenAI Responses API. The default model is `gpt-6.2-sol`; the panel also suggests `gpt-6.1-terra` and `gpt-6-luna` and accepts any other model id. `OPENAI_MODEL` sets the starting model.
 - **Without a key:** Guided mode and every graph query still work. `python3 agent/server.py --scripted` runs the agent's tool sequence without a model.
 - **What the validator checks:** a structured claim (an event's value, or an upstream path) must resolve to the right store, revision, run and observation, and match the recorded value at its bit width. A wrong value is refused with `VALUE_MISMATCH` and writes nothing, even when the wrong value equals the golden value. Free-text answers are labelled as hypotheses and are not validated.
 - **What the agent can see:** the shipped stores name the planted change in `CaseMeta` so results can be checked. The agent tools and the MCP server read a snapshot without it (`mutated_lines`, `mutant_note`, and case names with line hints). Values, golden values and `delta` stay queryable, so this is a diagnostic mode that relies on the golden run, not a blind evaluation.
@@ -242,7 +252,7 @@ Developed for the Relate by Neo4j Hackathon after November 11, 2026. The persist
   - Commits authored as `Codex <codex@localhost>` were made by OpenAI Codex. List authors with `git log --format='%an' | sort | uniq -c`.
   - `CLAUDE.md` is the project instruction file for Anthropic's Claude Code.
   - By the author's statement, the commits authored as `ZiaoLiu-1` were also written with AI coding assistants (Anthropic Claude and Google Gemini), and AI agents (Claude and Codex) reviewed changes by re-running the tests and queries. These review records are not part of this repository.
-- **AI use at runtime:** the optional debugging agent and testcase drafting call OpenAI with the server operator's own `OPENAI_API_KEY` (see [AI agent and Claim Validator](#ai-agent-and-claim-validator)). Guided tracing, graph queries and preset local simulations work without an OpenAI key.
+- **AI use at runtime:** the optional debugging agent and testcase drafting call OpenAI with the user's own key, pasted in the page or set as `OPENAI_API_KEY` (see [AI agent and Claim Validator](#ai-agent-and-claim-validator)). Guided tracing, graph queries and preset local simulations work without an OpenAI key.
 
 | Component | Role | License |
 |---|---|---|
