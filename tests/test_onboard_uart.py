@@ -74,6 +74,12 @@ class StoreChecks:
                 self.assertEqual(rows, [dict(signal=exp['signal'], edge=edge, line=exp['line'], value=value,
                                              golden=golden, inputs=inputs, hops=hops, source='rtl/uart_tx.v:97')],
                                  check)
+            # single-process style: no combinational statement is named, the answer is the write (line 97)
+            q = load_query(QD / 'origin_with_comb.cypher')
+            for check, (edge, value, golden, inputs, hops) in exp['origins'].items():
+                rows = run(con, q, {'obs': check}, lm)
+                self.assertEqual(rows, [dict(signal=exp['signal'], edge=edge, line=exp['line'], kind='write',
+                                             written_at=exp['line'], hops=hops, source='rtl/uart_tx.v:97')], check)
         finally:
             con.close()
 
