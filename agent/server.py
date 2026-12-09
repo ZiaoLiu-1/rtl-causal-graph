@@ -2,16 +2,20 @@
 
   python agent/server.py                           # http://127.0.0.1:8000 (bundled examples)
   python agent/server.py --store path/to/out.rl    # inspect any user-built .rl store
-  OPENAI_API_KEY=... python agent/server.py        # enable live OpenAI debugging & testcase agent
+  OPENAI_API_KEY=... python agent/server.py        # optional: a key from the environment
 
 Serves web/ and answers:
   GET  /api/status          agent + local testcase runner availability
   POST /api/ask             run the Cypher debugging agent against the active .rl store
   POST /api/testcase/draft  draft a targeted RV32I testcase from graph relationships
   POST /api/testcase/run    simulate Golden vs DUT and return graph delta to append live
+  POST /api/model/connect   test the key (one pasted in the page, or the current one) against GET {base}/models
+  POST /api/model/select    choose the model id
+  DELETE /api/model/key     forget the key pasted in the page
 
-OPENAI_MODEL defaults to the first of SUGGESTED_MODELS (gpt-5-mini is retired by OpenAI on 2026-12-11).
-The API key is read from the environment on this machine and is never sent to the browser.
+OPENAI_MODEL sets the starting model (default: the first of SUGGESTED_MODELS).
+A key pasted in the page is kept only in this process's memory and overrides OPENAI_API_KEY until
+"Forget key" or until the server stops. No endpoint returns any part of a key.
 """
 import argparse
 import atexit
@@ -21,10 +25,12 @@ import hmac
 import json
 import mimetypes
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -40,9 +46,9 @@ import workspace_store  # noqa: E402
 import claim_validator  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-# The one list of suggested models; the first is the default.
+# The one list of suggested models; the first is the default. The page reads it from /api/status.
 SUGGESTED_MODELS = ('gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna')
-MODEL = os.environ.get('OPENAI_MODEL') or SUGGESTED_MODELS[0]
+MODEL = os.environ.get('OPENAI_MODEL') or SUGGESTED_MODELS[0]  # starting model
 BASE_URL = os.environ.get('OPENAI_BASE_URL', 'https://api.openai.com/v1').rstrip('/')
 MAX_ROUNDS = 12
 _CLAIM_SIGNING_KEY = os.urandom(32)
@@ -78,10 +84,52 @@ class ModelError(Exception):
     pass
 
 
+# Model settings changed from the page. Process memory only: never written to disk, logged or returned.
+_model_lock = threading.Lock()
+_model_state = {'page_key': None, 'model': MODEL}
+_KEY_RE = re.compile(r'[\x21-\x7e]{8,512}')  # printable ASCII, no whitespace or control characters
+_MODEL_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}')
+_SECRET_PATTERNS = (
+    re.compile(r'(?i)(authorization["\']?\s*[:=]\s*["\']?)[^\s,"\'}]+(\s+[^\s,"\'}]+)?'),
+    re.compile(r'(?i)\bbearer\s+[^\s,"\'}]+'),
+    re.compile(r'sk-[A-Za-z0-9_\-*.]{3,}'),
+    re.compile(r'[^\s"\']*\*{3,}[^\s"\']*'),  # masked echoes such as abcd****wxyz
+)
+
+
+def active_key():
+    with _model_lock:
+        return _model_state['page_key'] or os.environ.get('OPENAI_API_KEY') or None
+
+
+def key_source():
+    with _model_lock:
+        if _model_state['page_key']:
+            return 'page'
+    return 'environment' if os.environ.get('OPENAI_API_KEY') else None
+
+
+def current_model():
+    with _model_lock:
+        return _model_state['model']
+
+
+def redact(text, *keys):
+    """Remove anything that looks like an API key or an Authorization header from upstream text."""
+    text = str(text)
+    for k in (*keys, _model_state['page_key'], os.environ.get('OPENAI_API_KEY')):
+        if k:
+            text = text.replace(k, '[redacted]')
+    for pat in _SECRET_PATTERNS:
+        text = pat.sub(lambda m: (m.group(1) if pat.groups and m.group(1) else '') + '[redacted]', text)
+    return text
+
+
 def responses_call(payload):
-    key = os.environ.get('OPENAI_API_KEY')
+    key = active_key()
     if not key:
-        raise ModelError('OPENAI_API_KEY is not set on the machine running the server.')
+        raise ModelError('No OpenAI API key: open Model in the page and paste a key, '
+                         'or set OPENAI_API_KEY on the machine running the server.')
     req = urllib.request.Request(
         f'{BASE_URL}/responses',
         data=json.dumps(payload).encode(),
@@ -91,19 +139,42 @@ def responses_call(payload):
         with urllib.request.urlopen(req, timeout=120) as r:
             return json.loads(r.read())
     except urllib.error.HTTPError as e:
-        body = e.read().decode(errors='replace')[:600]
+        body = redact(e.read().decode(errors='replace')[:600], key)
         raise ModelError(f'model API returned {e.code}: {body}') from None
     except urllib.error.URLError as e:
-        raise ModelError(f'cannot reach the model API at {BASE_URL}: {e.reason}') from None
+        raise ModelError(redact(f'cannot reach the model API at {BASE_URL}: {e.reason}', key)) from None
     except TimeoutError:
         raise ModelError(f'the model API at {BASE_URL} did not answer within 120 seconds') from None
     except ValueError:
         raise ModelError(f'the model API at {BASE_URL} returned a response that is not JSON') from None
 
 
-def openai_turn(history):
+def list_models(key):
+    """GET {BASE_URL}/models with this key; returns (ids, None) or (None, (status, message))."""
+    req = urllib.request.Request(f'{BASE_URL}/models', headers={'Authorization': f'Bearer {key}'})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            data = json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        body = redact(e.read().decode(errors='replace')[:400], key)
+        hint = {401: 'The key was rejected (401). Check that it is complete and still active.',
+                403: 'The key is valid but may not list models (403).'}.get(e.code, f'The model API returned {e.code}.')
+        return None, (e.code, f'{hint} {body}'.strip())
+    except urllib.error.URLError as e:
+        return None, (0, redact(f'Cannot reach the model API at {BASE_URL}: {e.reason}', key))
+    except TimeoutError:
+        return None, (0, f'The model API at {BASE_URL} did not answer within 30 seconds.')
+    except ValueError:
+        return None, (0, f'The model API at {BASE_URL} returned a model list that is not JSON.')
+    rows = data.get('data') if isinstance(data, dict) else None
+    ids = [r['id'] for r in rows or [] if isinstance(r, dict) and isinstance(r.get('id'), str)
+           and _MODEL_RE.fullmatch(r['id'])]
+    return sorted(set(ids))[:500], None
+
+
+def openai_turn(history, model=None):
     """One model call over the conversation items; returns (text, calls, output_items, usage)."""
-    resp = responses_call({'model': MODEL, 'instructions': INSTRUCTIONS, 'input': history, 'tools': SPECS})
+    resp = responses_call({'model': model or current_model(), 'instructions': INSTRUCTIONS, 'input': history, 'tools': SPECS})
     out = resp.get('output') or []
     text = ''.join(c.get('text', '') for it in out if it.get('type') == 'message'
                    for c in it.get('content') or [] if c.get('type') == 'output_text')
@@ -340,13 +411,13 @@ def _run_agent(case_id, question, page, scripted):
             model = ScriptedModel(target_obs, mode='trace')
         else:
             model = ScriptedModel(page.get('obs'), claim_scope=scope if 'obs_id' in scope else None)
-    model_id = 'scripted test sequence' if scripted else MODEL
+    model_id = 'scripted test sequence' if scripted else current_model()
     input_source = 'scripted_model' if scripted else 'live_model'
     proposal = validation = None
     steps, usage, text = [], {}, ''
     t0 = time.time()
     for _ in range(MAX_ROUNDS):
-        text, calls, out, u = model.turn(history) if model else openai_turn(history)
+        text, calls, out, u = model.turn(history) if model else openai_turn(history, model_id)
         for k, v in u.items():
             if isinstance(v, int):
                 usage[k] = usage.get(k, 0) + v
@@ -682,8 +753,9 @@ def draft_testcase(case_id, focus_line, page):
 
 
 def _draft_testcase(case_id, focus_line, page):
-    if not os.environ.get('OPENAI_API_KEY'):
-        raise ModelError('OPENAI_API_KEY is required for AI-drafted testcases; select one of the preset RV32I probes instead.')
+    if not active_key():
+        raise ModelError('AI-drafted testcases need an OpenAI API key (Model in the page, or OPENAI_API_KEY); '
+                         'select one of the preset RV32I probes instead.')
 
     g = _get_graph(case_id)
     g.log = []
@@ -704,7 +776,7 @@ def _draft_testcase(case_id, focus_line, page):
         f"{target} in PicoRV32.\nGraph evidence:\n{json.dumps(evidence, indent=2)}\n\n"
         "Return strictly JSON with keys: name (identifier), description (1 sentence), rationale (1 sentence), asm (string)."
     )
-    resp = responses_call({'model': MODEL, 'input': [{'role': 'user', 'content': prompt}]})
+    resp = responses_call({'model': current_model(), 'input': [{'role': 'user', 'content': prompt}]})
     raw = ''.join(c.get('text', '') for it in resp.get('output') or [] if it.get('type') == 'message'
                   for c in it.get('content') or [] if c.get('type') == 'output_text').strip()
     if raw.startswith('```') and raw.endswith('```'):
@@ -808,9 +880,7 @@ class Handler(SimpleHTTPRequestHandler):
             sources, supported = ({}, []) if dv_session else local_case_resources()
             return self.send_json(200, {
                 'workflow_role': self.workflow_role,
-                'agent': not dv_session and (bool(os.environ.get('OPENAI_API_KEY')) or self.scripted),
-                'draft': not dv_session and bool(os.environ.get('OPENAI_API_KEY')),
-                'model': 'scripted test sequence' if self.scripted else MODEL,
+                **self.model_status(),
                 'runner': not dv_session and _runner_available(),
                 'local_sources': sources,
                 'supported_runner_cases': supported,
@@ -871,10 +941,117 @@ class Handler(SimpleHTTPRequestHandler):
                     ctype = 'application/gzip' if fname.endswith('.gz') else 'application/json; charset=utf-8'
                     return self.send_bytes(200, cand.read_bytes(), ctype)
                 return self.send_error(404, 'Case data unavailable')
+        if path_only.startswith('/api/model/'):
+            return self.send_json(405, {'error': 'use POST or DELETE with a JSON body'})
         return super().do_GET()
+
+    # ---------------------------------------------------------------------------------- model settings
+    def model_status(self):
+        dv_session = self.workflow_role == 'DV'
+        has_key = bool(active_key())
+        return {
+            'agent': not dv_session and (has_key or self.scripted),
+            'draft': not dv_session and has_key,
+            'model': 'scripted test sequence' if self.scripted else current_model(),
+            'key_source': key_source(),
+            'suggested_models': list(SUGGESTED_MODELS),
+        }
+
+    def model_request_refusal(self):
+        """Guards for the key and model endpoints: local Host, same Origin, JSON body, RTL live sessions."""
+        host = (self.headers.get('Host') or '').strip().lower()
+        m = re.fullmatch(r'(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?', host)
+        if not m:
+            return 403, {'error': 'Model settings accept requests only for localhost, 127.0.0.1 or [::1].'}
+        origin = self.headers.get('Origin')
+        if origin is not None and origin.strip().lower() != f'http://{host}':
+            return 403, {'error': 'Model settings accept requests only from this page.'}
+        if self.headers.get_content_type() != 'application/json':
+            return 415, {'error': 'Content-Type must be application/json.'}
+        if self.workflow_role == 'DV':
+            return 403, {'reason': 'ROLE_FORBIDDEN'}
+        if self.scripted:
+            return 409, {'error': 'This server runs the scripted test sequence. Restart it without --scripted to use a model.'}
+        return None
+
+    def read_model_request(self):
+        n = int(self.headers.get('Content-Length') or 0)
+        if n > 4096:
+            raise ValueError('request too large')
+        try:
+            req = json.loads(self.rfile.read(n) or b'{}')
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise ValueError('invalid JSON body') from None
+        if not isinstance(req, dict):
+            raise ValueError('expected a JSON object')
+        return req
+
+    def handle_model_request(self, method, path_only):
+        refusal = self.model_request_refusal()
+        if refusal:
+            return self.send_json(*refusal)
+        try:
+            req = self.read_model_request()
+        except ValueError as e:
+            return self.send_json(400, {'error': str(e)})
+        if (method, path_only) == ('DELETE', '/api/model/key'):
+            with _model_lock:
+                _model_state['page_key'] = None
+            return self.send_json(200, {'ok': True, **self.model_status()})
+        if (method, path_only) == ('POST', '/api/model/select'):
+            model = req.get('model')
+            if not isinstance(model, str) or not _MODEL_RE.fullmatch(model):
+                return self.send_json(400, {'error': 'A model id is 1 to 100 characters: letters, digits and . _ : / -'})
+            with _model_lock:
+                _model_state['model'] = model
+            return self.send_json(200, {'ok': True, **self.model_status()})
+        if (method, path_only) == ('POST', '/api/model/connect'):
+            return self.connect_model(req.get('key'))
+        if path_only in ('/api/model/key', '/api/model/select', '/api/model/connect'):
+            return self.send_json(405, {'error': 'method not allowed'})
+        return self.send_json(404, {'error': 'not found'})
+
+    def connect_model(self, new_key):
+        if new_key is not None and (not isinstance(new_key, str) or not _KEY_RE.fullmatch(new_key)):
+            return self.send_json(400, {'error': 'The key must be 8 to 512 printable characters with no spaces or line breaks.'})
+        key = new_key or active_key()
+        if not key:
+            return self.send_json(400, {'error': 'Paste an OpenAI API key first.'})
+        ids, err = list_models(key)
+        # A key the API rejects (401) or that cannot be checked is not kept; a 403 on /models still allows Ask.
+        if new_key and (ids is not None or (err and err[0] == 403)):
+            with _model_lock:
+                _model_state['page_key'] = new_key
+        if ids is None:
+            return self.send_json(502 if err[0] != 403 else 200, {
+                'ok': False, 'error': redact(err[1], key), 'key_saved': bool(new_key) and err[0] == 403,
+                **self.model_status()})
+        note = None
+        with _model_lock:
+            chosen = _model_state['model']
+            if chosen not in ids:
+                fallback = next((m for m in SUGGESTED_MODELS if m in ids), None)
+                if fallback:
+                    _model_state['model'] = fallback
+                    note = f'{chosen} is not available to this key, so the model is now {fallback}.'
+                else:
+                    note = f'{chosen} is not available to this key, and neither is any suggested model. Choose one it lists.'
+        return self.send_json(200, {
+            'ok': True, 'key_saved': bool(new_key), 'note': note,
+            'available_suggested': [m for m in SUGGESTED_MODELS if m in ids],
+            'other_models': [m for m in ids if m not in SUGGESTED_MODELS],
+            **self.model_status()})
+
+    def do_DELETE(self):
+        path_only = self.path.split('?', 1)[0]
+        if path_only.startswith('/api/model/'):
+            return self.handle_model_request('DELETE', path_only)
+        return self.send_json(405, {'error': 'method not allowed'})
 
     def do_POST(self):
         path_only = self.path.split('?', 1)[0]
+        if path_only.startswith('/api/model/'):
+            return self.handle_model_request('POST', path_only)
         n = int(self.headers.get('Content-Length') or 0)
         if n > 200_000:
             return self.send_json(413, {'error': 'request too large'})
@@ -959,11 +1136,11 @@ class Handler(SimpleHTTPRequestHandler):
 
             return self.send_json(404, {'error': 'not found'})
         except ModelError as e:
-            return self.send_json(503, {'error': str(e)})
+            return self.send_json(503, {'error': redact(e)})
         except ValueError as e:
-            return self.send_json(400, {'error': str(e)})
+            return self.send_json(400, {'error': redact(e)})
         except Exception as e:
-            return self.send_json(500, {'error': f'{type(e).__name__}: {e}'})
+            return self.send_json(500, {'error': redact(f'{type(e).__name__}: {e}')})
 
 
 class FastThreadingHTTPServer(ThreadingHTTPServer):
@@ -990,7 +1167,7 @@ def main():
     Handler.workflow_role = a.workflow_role
     srv = FastThreadingHTTPServer((a.host, a.port), Handler)
     who = 'scripted test sequence' if a.scripted else (MODEL if os.environ.get('OPENAI_API_KEY')
-                                                         else 'guided WASM mode (set OPENAI_API_KEY for LLM)')
+                                                         else 'no key yet (open Model in the page to add one)')
     runner = 'ready (iverilog + yosys)' if _runner_available() else 'off (install iverilog + yosys)'
     print(f'RTL causal graph on http://{a.host}:{a.port}   agent: {who}   runner: {runner}', flush=True)
     try:
