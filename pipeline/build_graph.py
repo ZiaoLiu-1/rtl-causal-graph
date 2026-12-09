@@ -6,9 +6,12 @@ recorded waveform. Failing observations also get their causal events (register a
 CAUSED_BY, so a cause path is a graph path from the wrong pin back to a source line.
 
 Graph written to the store:
-  (:CaseMeta)                      design, tests, outputs, counts, and the planted change when there is one
+  (:CaseMeta)                      design, tests, outputs, counts, and the planted change when there is one;
+                                   warnings (the build's warning lines) and folded_constants (named nets that
+                                   are constants differing from the reference run)
   (:Line {no, text})               the source, one node per line
-  (:Obs {n, id, test, out, ...})   one checked output value
+  (:Obs {n, id, test, out, ...})   one checked output value; for a failing one, weak_causes (cause events whose
+                                   value has no reference or is unknown) and capped (the slice hit the step cap)
   (:Event {n, id, signal, edge, value, pre_value, budget, ...})   one register or memory write on a failure's cause
                                    tree; budget = control hops that were still followed from it (0: its
                                    conditions were not traced)
@@ -50,6 +53,7 @@ from tracer import Design  # noqa: E402
 from event_contraction import contract_events  # noqa: E402
 from comb_writes import CombWrites, key_of as comb_key  # noqa: E402
 from slicer import Slicer, UNSUPPORTED_SEQ  # noqa: E402
+from rtlil import parse_src  # noqa: E402
 import spectrum as engine  # noqa: E402
 
 ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
@@ -171,6 +175,7 @@ line_rows, obs_rows, touch_rows, ev_rows, cause_rows, root_rows, at_rows, wave_r
 comb_rows, comb_read_rows, comb_at_rows = [], [], []
 unsupported = {}          # cell type -> {cell name: source line} for sequential cells the slicer cannot follow
 truncated_slices = 0
+folded = {}               # named constant nets that differ from the reference run -> declaration line
 pass_rows = []
 ef, ep, F, P = {}, {}, 0, 0
 default_info = {}
@@ -201,6 +206,16 @@ for test in tests:
     for o in obs:
         nxt.setdefault(o['out'], []).append(o['k'])
     has_fail = any(o['fail'] for o in obs)
+    for nm, net in Dm.m['netnames'].items():
+        # a named net that Yosys reduced to constant bits, with other constant bits in the reference run: a change
+        # to a parameter-only expression, folded away, so no event or statement in the graph carries it
+        gnet = Dg.m['netnames'].get(nm) if Dg else None
+        bits = net.get('bits', [])
+        if (nm.startswith('$') or gnet is None or not bits or not all(isinstance(b, str) for b in bits)
+                or not all(isinstance(b, str) for b in gnet['bits']) or bits == gnet['bits']):
+            continue
+        rg = parse_src(net.get('attributes', {}).get('src', ''))
+        folded[nm] = rg[0] if rg else None
     if has_fail and gold_il.is_file() and gold_v.is_file():
         # the reference run's RTLIL, to compare decisions (if / case / ?:) with the run (comb_writes.py)
         CW.set_golden(Slicer(Dg, gold_v.read_text(), str(gold_il), defines, hops=args.hops, cap=config['cap'],
@@ -222,6 +237,7 @@ for test in tests:
         L = S.slice(o['bits'], o['t'], record=True, signal=out)
         G = S.G
         truncated_slices += S.truncated
+        obs_rows[-1]['capped'] = bool(S.truncated) if o['fail'] else None
         if o['fail']:
             F += 1
         else:
@@ -346,6 +362,9 @@ for test in tests:
             ln = ev_lines.get(key)
             if ln:
                 at_rows.append(dict(e=eid(key), l=ln))
+
+        obs_rows[-1]['weak_causes'] = sum(1 for row in ev_rows[len(ev_rows) - len(step):]
+                                          if row['delta'] in ('no_ref', 'unknown'))
 
         # Preserve full observation-scoped multi-parent DAG (acyclic: step[u] < step[v])
         emitted_edges = set()
@@ -479,12 +498,46 @@ for i, r in enumerate(obs_rows):
 for i, r in enumerate(ev_rows):
     r['n'] = i
 
+# ---- warnings: constructs the trace could not follow, said once per build (onboard/build_store.py repeats them)
+warnings = []
+
+
+def warn(msg):
+    warnings.append(msg)
+    print(f'warning: {msg}')
+
+
+for ty, cells in sorted(unsupported.items()):
+    lines = sorted({ln for ln in cells.values() if ln})
+    warn(f'{len(cells)} {ty} cell(s) are not traced (sequential cell type not supported); writes through them '
+         f'have no event. Source lines: {", ".join(f"L{ln}" for ln in lines) or "unknown"}')
+if truncated_slices:
+    warn(f'{truncated_slices} slice(s) stopped at the step cap (graph.cap = {config["cap"]}); their cause trees are incomplete')
+no_ref = [r for r in ev_rows if r['delta'] == 'no_ref' and r['kind'] == 'mem_write']
+if no_ref:
+    sigs = sorted({r['signal'].split('[', 1)[0] for r in no_ref})
+    warn(f'{len(no_ref)} memory-word write event(s) have no reference value (delta no_ref): {", ".join(sigs)}; '
+         'an origin query stops before them')
+if F and not cause_rows:
+    warn(f'{F} failing check(s) but 0 CAUSED_BY edges: the graph has no cause paths, every origin query is empty')
+if folded:
+    warn(f'{len(folded)} named net(s) are constants that differ from the reference run (a change Yosys folded '
+         f'into a constant; no event carries it): '
+         + ', '.join(f'{nm} (L{ln})' if ln else nm for nm, ln in sorted(folded.items())))
+if bug and F:
+    at_bug = any(r['l'] in bug for r in at_rows) or any(r['l'] in bug for r in comb_at_rows)
+    touched = any(r['l'] in bug for r in touch_rows)
+    if not at_bug and not touched:
+        warn(f'planted line L{bug[0]} has no event, no combinational write and is in no failing slice')
+
+
 name = args.name or (f"{meta.get('id', args.case)}: {meta.get('op', '')} at L{meta.get('line', '?')}" if meta else args.case)
 case = dict(id=args.case, name=name, design=config.get('design', config['top']), top=config['top'],
             tests=tests, outputs=outputs, watch=[short.get(w, w) for w in watch],
             total_tests=len(tests), total_obs=F + P, fail_obs=F, pass_obs=P,
             has_ground_truth=bool(bug), mutated_lines=bug,
-            mutant_note=(f"{meta.get('before', '').strip()}  ->  {meta.get('after', '').strip()}" if meta else ''))
+            mutant_note=(f"{meta.get('before', '').strip()}  ->  {meta.get('after', '').strip()}" if meta else ''),
+            warnings=warnings, folded_constants=sorted(folded))
 
 # ---- write the store
 import relate  # noqa: E402
@@ -506,7 +559,8 @@ load("UNWIND $rows AS r CREATE (:Line {no: r.no, text: r.text, is_default: r.is_
      "block_start: r.block_start, block_end: r.block_end})", line_rows)
 load("UNWIND $rows AS r CREATE (:Obs {n: r.n, id: r.id, test: r.test, subcase: r.subcase, out: r.out, "
      "diff_mask: r.diff_mask, start_edge: r.start_edge, end_edge: r.end_edge, rel_edge: r.rel_edge, "
-     "time_ns: r.time_ns, expected: r.expected, actual: r.actual, fail: r.fail})", obs_rows)
+     "time_ns: r.time_ns, expected: r.expected, actual: r.actual, fail: r.fail, weak_causes: r.weak_causes, "
+     "capped: r.capped})", [dict(r, weak_causes=r.get('weak_causes'), capped=r.get('capped')) for r in obs_rows])
 load("UNWIND $rows AS r CREATE (:Event {n: r.n, id: r.id, obs: r.obs, kind: r.kind, signal: r.signal, "
      "edge: r.edge, time_ns: r.time_ns, rel_edge: r.rel_edge, value: r.value, pre_value: r.pre_value, "
      "expected_value: r.expected_value, step: r.step, bit_mask: r.bit_mask, ref_value: r.ref_value, delta: r.delta, "
@@ -542,30 +596,6 @@ db.commit()
 print(f"{args.case}: {len(obs_rows)} observations ({F} failing), {len(touch_rows)} + {len(pass_rows)} TOUCHES, {len(ev_rows)} events, "
       f"{len(cause_rows)} CAUSED_BY, {len(comb_rows)} combinational writes, {len(wave_rows)} wave samples; slicing {t0 - t_start:.0f}s, "
       f"store {time.time() - t0:.0f}s, {args.out.stat().st_size:,} bytes")
-
-# ---- warnings: constructs the trace could not follow, said once per build (onboard/build_store.py repeats them)
-def warn(msg):
-    print(f'warning: {msg}')
-
-
-for ty, cells in sorted(unsupported.items()):
-    lines = sorted({ln for ln in cells.values() if ln})
-    warn(f'{len(cells)} {ty} cell(s) are not traced (sequential cell type not supported); writes through them '
-         f'have no event. Source lines: {", ".join(f"L{ln}" for ln in lines) or "unknown"}')
-if truncated_slices:
-    warn(f'{truncated_slices} slice(s) stopped at the step cap (graph.cap = {config["cap"]}); their cause trees are incomplete')
-no_ref = [r for r in ev_rows if r['delta'] == 'no_ref' and r['kind'] == 'mem_write']
-if no_ref:
-    sigs = sorted({r['signal'].split('[', 1)[0] for r in no_ref})
-    warn(f'{len(no_ref)} memory-word write event(s) have no reference value (delta no_ref): {", ".join(sigs)}; '
-         'an origin query stops before them')
-if F and not cause_rows:
-    warn(f'{F} failing check(s) but 0 CAUSED_BY edges: the graph has no cause paths, every origin query is empty')
-if bug and F:
-    at_bug = any(r['l'] in bug for r in at_rows) or any(r['l'] in bug for r in comb_at_rows)
-    touched = any(r['l'] in bug for r in touch_rows)
-    if not at_bug and not touched:
-        warn(f'planted line L{bug[0]} has no event, no combinational write and is in no failing slice')
 
 # reference ranking from Python, for checking the Cypher ranking in the page
 score = {ln: ef[ln] / math.sqrt(F * (ef[ln] + ep.get(ln, 0))) for ln in ef} if F else {}

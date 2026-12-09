@@ -304,5 +304,59 @@ class Includes(unittest.TestCase):
             self.assertIn('include_dirs', b.stderr)
 
 
+FOLDED = """module t #(parameter MODE = 2) (
+    input  wire       clk,
+    input  wire [3:0] a,
+    output wire [3:0] q
+);
+wire inv;
+reg [3:0] q_reg = 4'd0;
+assign inv = (MODE == 2) | (MODE == 3);
+always @(posedge clk) begin
+    q_reg <= inv ? ~a : a;
+end
+assign q = q_reg;
+endmodule
+"""
+
+
+@unittest.skipUnless(TOOLS, 'iverilog, vvp and yosys are needed on PATH')
+class Confidence(unittest.TestCase):
+    def rows(self, b, query='origin_with_comb'):
+        con = relate.connect(str(b.store), read_only=True)
+        try:
+            check = failing_checks(con)[0]
+            return [dict(r) for r in con.execute(load_query(QD / f'{query}.cypher'), {'obs': check})]
+        finally:
+            con.close()
+
+    def test_clean_answer_is_labelled_clean(self):
+        with tempfile.TemporaryDirectory() as td:
+            b = Built(td, ASSIGN, ASSIGN_STIM, 'assign s = a + b;', 'assign s = a - b;', ['q'])
+            for query in ('origin_with_comb', 'origin_with_comb_guards'):
+                rows = self.rows(b, query)
+                self.assertEqual([(r['line'], r['confidence'], r['lines_named'], r['diff_inputs']) for r in rows],
+                                 [(b.line, 'clean', 1, 0)])
+
+    def test_folded_constant_is_recorded_and_the_answer_is_partial(self):
+        with tempfile.TemporaryDirectory() as td:
+            b = Built(td, FOLDED, 'inputs: a\n1 1\n1 3\n2 5\n', 'assign inv = (MODE == 2) | (MODE == 3);',
+                      'assign inv = (MODE == 1) | (MODE == 3);', ['q'])
+            self.assertEqual(b.rc, 0, b.stdout + b.stderr)
+            self.assertIn('constants that differ from the reference run', b.stderr)
+            con = relate.connect(str(b.store), read_only=True)
+            try:
+                meta = [dict(r) for r in con.execute(
+                    'MATCH (m:CaseMeta) RETURN m.warnings AS warnings, m.folded_constants AS folded')][0]
+                flags = [dict(r) for r in con.execute(
+                    'MATCH (o:Obs {fail: true}) RETURN DISTINCT o.weak_causes AS weak, o.capped AS capped')]
+            finally:
+                con.close()
+            self.assertEqual(meta['folded'], ['inv'])
+            self.assertTrue(any('inv' in w for w in meta['warnings']))
+            self.assertEqual(flags, [dict(weak=0, capped=False)])
+            self.assertTrue(all(r['confidence'] == 'partial' for r in self.rows(b)))
+
+
 if __name__ == '__main__':
     unittest.main()
