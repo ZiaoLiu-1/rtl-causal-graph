@@ -93,6 +93,10 @@ def responses_call(payload):
         raise ModelError(f'model API returned {e.code}: {body}') from None
     except urllib.error.URLError as e:
         raise ModelError(f'cannot reach the model API at {BASE_URL}: {e.reason}') from None
+    except TimeoutError:
+        raise ModelError(f'the model API at {BASE_URL} did not answer within 120 seconds') from None
+    except ValueError:
+        raise ModelError(f'the model API at {BASE_URL} returned a response that is not JSON') from None
 
 
 def openai_turn(history):
