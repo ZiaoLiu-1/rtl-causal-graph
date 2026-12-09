@@ -358,5 +358,24 @@ class Confidence(unittest.TestCase):
             self.assertTrue(all(r['confidence'] == 'partial' for r in self.rows(b)))
 
 
+@unittest.skipUnless(TOOLS, 'iverilog, vvp and yosys are needed on PATH')
+class CommandLine(unittest.TestCase):
+    def test_relative_out_and_sidecar_land_in_the_current_folder(self):
+        with tempfile.TemporaryDirectory() as td:
+            b = Built(td, ASSIGN, ASSIGN_STIM, 'assign s = a + b;', 'assign s = a - b;', ['q'])
+            r = subprocess.run([sys.executable, str(ROOT / 'onboard' / 'build_store.py'), str(b.cfg),
+                                '--out', 'sub/rel.rl'], cwd=td, capture_output=True, text=True, timeout=600)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertTrue((Path(td) / 'sub' / 'rel.rl').is_file())
+            self.assertTrue((Path(td) / 'sub' / 'rel.files.json').is_file())
+            self.assertFalse((ROOT / 'sub').exists())
+            # query.py piped into head: no traceback
+            p = subprocess.run(f'"{sys.executable}" "{ROOT / "onboard" / "query.py"}" sub/rel.rl '
+                               f'"{QD / "origin_with_comb.cypher"}" --each-failing obs | head -1',
+                               shell=True, cwd=td, capture_output=True, text=True, timeout=120)
+            self.assertNotIn('Traceback', p.stderr)
+            self.assertNotIn('BrokenPipe', p.stderr)
+
+
 if __name__ == '__main__':
     unittest.main()
