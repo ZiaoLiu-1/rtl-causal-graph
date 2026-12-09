@@ -6,5 +6,5 @@ WHERE EXISTS { (e)-[:CAUSED_BY]->(:Event) }
 MATCH (e)-[:AT]->(l:Line)
 OPTIONAL MATCH (e)-[g:CAUSED_BY {via_kind: 'control'}]->(:Event)
 WITH e, l, p, collect(DISTINCT g.via_line) AS guards
-RETURN e.signal AS signal, e.edge AS edge, l.no AS line, guards, length(p) AS hops, e.n AS n
+RETURN e.signal AS signal, e.edge AS edge, l.no AS line, guards, length(p) AS hops
 ORDER BY hops, edge DESC

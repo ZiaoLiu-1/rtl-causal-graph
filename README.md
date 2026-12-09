@@ -188,7 +188,7 @@ A seeded campaign of 40 single-line mutants (seed 20261209) detected 39. The pla
 
 ![The viewer's Debug view on the uart_loop store: failing check txd at edge 73, its waveform, and the planted line highlighted in the source](docs/media/uart-loop-debug.png)
 
-A third design, an I2C master, was onboarded by an agent that had only the skill, with no product change. There the agent found that the origin query names the clocked write one step downstream of the changed combinational line, not the changed line. The builder now records combinational writes, and `onboard/queries/origin_with_comb.cypher` names the changed line, alone, for both failing checks; in a 40-mutant campaign on that design it names the changed line for 16 of 26 detected mutants, against 1 of 26 for the origin query ([examples/i2c/README.md](examples/i2c/README.md)).
+A third design, an I2C master, was onboarded by an agent that had only the skill, with no product change. There the agent found that the origin query names the clocked write one step downstream of the changed combinational line, not the changed line. The builder now records combinational writes, and `onboard/queries/origin_with_comb.cypher` names the changed line, alone, for both failing checks; in a 40-mutant campaign on that design it names the changed line for 25 of 26 detected mutants (changed assignments and conditions), against 1 of 26 for the origin query ([examples/i2c/README.md](examples/i2c/README.md)).
 
 Steps, config and stimulus format, queries and limits are in [docs/ONBOARD_A_DESIGN.md](docs/ONBOARD_A_DESIGN.md). A coding agent can follow [skills/onboard-design/SKILL.md](skills/onboard-design/SKILL.md). Numbers and tests are in [docs/EVIDENCE.md](docs/EVIDENCE.md#second-design-verilog-uart).
 

@@ -18,12 +18,12 @@
   "median_origin_n": 1,
   "median_guard_n": 2,
   "max_guard_n": 4,
-  "comb_hit": 10,
-  "comb_guard_hit": 18,
+  "comb_hit": 28,
+  "comb_guard_hit": 28,
   "median_comb_n": 1,
-  "max_comb_n": 2,
-  "median_comb_guard_n": 2,
-  "max_comb_guard_n": 4,
+  "max_comb_n": 1,
+  "median_comb_guard_n": 1,
+  "max_comb_guard_n": 3,
   "by_kind": {
    "assignment": {
     "detected": 20,
@@ -35,8 +35,8 @@
     "median_origin_n": 1.0,
     "median_guard_n": 1.0,
     "max_guard_n": 3,
-    "comb_hit": 9,
-    "comb_guard_hit": 9,
+    "comb_hit": 14,
+    "comb_guard_hit": 14,
     "median_comb_n": 1.0,
     "max_comb_n": 1,
     "median_comb_guard_n": 1.0,
@@ -52,12 +52,12 @@
     "median_origin_n": 1,
     "median_guard_n": 3,
     "max_guard_n": 4,
-    "comb_hit": 1,
-    "comb_guard_hit": 9,
+    "comb_hit": 14,
+    "comb_guard_hit": 14,
     "median_comb_n": 1,
-    "max_comb_n": 2,
-    "median_comb_guard_n": 3,
-    "max_comb_guard_n": 4
+    "max_comb_n": 1,
+    "median_comb_guard_n": 2,
+    "max_comb_guard_n": 3
    }
   },
   "miss_reasons": {
@@ -67,14 +67,13 @@
    "origin_elsewhere": 3
   },
   "comb_misses": {
-   "no_divergent_write_at_planted_line": 7,
-   "no_origin": 12,
-   "origin_elsewhere": 2,
-   "planted_is_guard": 8
+   "no_divergent_write_at_planted_line": 3,
+   "no_origin": 7,
+   "origin_elsewhere": 1
   },
-  "golden_s": 0.56,
-  "median_mutant_s": 2.6500000000000004,
-  "total_s": 114.2,
+  "golden_s": 0.57,
+  "median_mutant_s": 2.705,
+  "total_s": 118.1,
   "design": "uart_loop",
   "n_requested": 40
  },
@@ -126,7 +125,7 @@
    "comb_guard_n": 1,
    "comb_guard_hit": true,
    "comb_writes_at_planted": 0,
-   "wall_s": 2.61
+   "wall_s": 2.62
   },
   {
    "id": "x02",
@@ -162,16 +161,19 @@
    "diff_events_at_planted": 4,
    "diff_events_at_planted_with_causes": 0,
    "planted_as_guard": 0,
-   "comb_lines": [],
-   "comb_n": 0,
-   "comb_hit": false,
-   "comb_guard_lines": [],
-   "comb_guard_n": 0,
-   "comb_guard_hit": false,
+   "comb_lines": [
+    211
+   ],
+   "comb_n": 1,
+   "comb_hit": true,
+   "comb_guard_lines": [
+    211
+   ],
+   "comb_guard_n": 1,
+   "comb_guard_hit": true,
    "comb_writes_at_planted": 0,
-   "comb_miss": "no_origin",
    "miss_reason": "no_origin:write_without_cause_edges",
-   "wall_s": 2.53
+   "wall_s": 2.37
   },
   {
    "id": "x03",
@@ -224,7 +226,7 @@
    "comb_guard_n": 3,
    "comb_guard_hit": true,
    "comb_writes_at_planted": 0,
-   "wall_s": 3.19
+   "wall_s": 3.25
   },
   {
    "id": "x04",
@@ -277,7 +279,7 @@
    "comb_writes_at_planted": 0,
    "comb_miss": "origin_elsewhere",
    "miss_reason": "origin_elsewhere",
-   "wall_s": 3.05
+   "wall_s": 3.03
   },
   {
    "id": "x05",
@@ -319,21 +321,19 @@
    "diff_events_at_planted_with_causes": 0,
    "planted_as_guard": 24,
    "comb_lines": [
-    183
+    239
    ],
    "comb_n": 1,
-   "comb_hit": false,
+   "comb_hit": true,
    "comb_guard_lines": [
-    183,
     222,
     224,
     239
    ],
-   "comb_guard_n": 4,
+   "comb_guard_n": 3,
    "comb_guard_hit": true,
    "comb_writes_at_planted": 0,
-   "comb_miss": "planted_is_guard",
-   "wall_s": 2.62
+   "wall_s": 2.53
   },
   {
    "id": "x06",
@@ -374,20 +374,18 @@
    "diff_events_at_planted_with_causes": 0,
    "planted_as_guard": 48,
    "comb_lines": [
-    183
+    224
    ],
    "comb_n": 1,
-   "comb_hit": false,
+   "comb_hit": true,
    "comb_guard_lines": [
-    183,
     222,
     224
    ],
-   "comb_guard_n": 3,
+   "comb_guard_n": 2,
    "comb_guard_hit": true,
    "comb_writes_at_planted": 0,
-   "comb_miss": "planted_is_guard",
-   "wall_s": 2.47
+   "wall_s": 2.37
   },
   {
    "id": "x07",
@@ -428,20 +426,18 @@
    "diff_events_at_planted_with_causes": 0,
    "planted_as_guard": 49,
    "comb_lines": [
-    64
+    90
    ],
    "comb_n": 1,
-   "comb_hit": false,
+   "comb_hit": true,
    "comb_guard_lines": [
-    64,
     87,
     90
    ],
-   "comb_guard_n": 3,
+   "comb_guard_n": 2,
    "comb_guard_hit": true,
    "comb_writes_at_planted": 0,
-   "comb_miss": "planted_is_guard",
-   "wall_s": 2.31
+   "wall_s": 2.47
   },
   {
    "id": "x08",
@@ -487,7 +483,7 @@
    "comb_writes_at_planted": 0,
    "comb_miss": "no_origin",
    "miss_reason": "no_origin:write_without_cause_edges",
-   "wall_s": 3.26
+   "wall_s": 3.33
   },
   {
    "id": "x09",
@@ -536,7 +532,7 @@
    "comb_guard_n": 1,
    "comb_guard_hit": true,
    "comb_writes_at_planted": 0,
-   "wall_s": 6.85
+   "wall_s": 7.14
   },
   {
    "id": "x10",
@@ -573,16 +569,19 @@
    "diff_events_at_planted": 5,
    "diff_events_at_planted_with_causes": 0,
    "planted_as_guard": 0,
-   "comb_lines": [],
-   "comb_n": 0,
-   "comb_hit": false,
-   "comb_guard_lines": [],
-   "comb_guard_n": 0,
-   "comb_guard_hit": false,
+   "comb_lines": [
+    209
+   ],
+   "comb_n": 1,
+   "comb_hit": true,
+   "comb_guard_lines": [
+    209
+   ],
+   "comb_guard_n": 1,
+   "comb_guard_hit": true,
    "comb_writes_at_planted": 0,
-   "comb_miss": "no_origin",
    "miss_reason": "no_origin:write_without_cause_edges",
-   "wall_s": 2.7
+   "wall_s": 2.53
   },
   {
    "id": "x11",
@@ -623,21 +622,20 @@
    "diff_events_at_planted_with_causes": 0,
    "planted_as_guard": 0,
    "comb_lines": [
-    66
+    107
    ],
    "comb_n": 1,
-   "comb_hit": false,
+   "comb_hit": true,
    "comb_guard_lines": [
-    66,
     87,
-    90
+    90,
+    107
    ],
    "comb_guard_n": 3,
-   "comb_guard_hit": false,
+   "comb_guard_hit": true,
    "comb_writes_at_planted": 0,
-   "comb_miss": "no_divergent_write_at_planted_line",
    "miss_reason": "no_event_at_planted_line",
-   "wall_s": 3.34
+   "wall_s": 3.45
   },
   {
    "id": "x12",
@@ -678,20 +676,18 @@
    "diff_events_at_planted_with_causes": 0,
    "planted_as_guard": 49,
    "comb_lines": [
-    64
+    90
    ],
    "comb_n": 1,
-   "comb_hit": false,
+   "comb_hit": true,
    "comb_guard_lines": [
-    64,
     87,
     90
    ],
-   "comb_guard_n": 3,
+   "comb_guard_n": 2,
    "comb_guard_hit": true,
    "comb_writes_at_planted": 0,
-   "comb_miss": "planted_is_guard",
-   "wall_s": 2.34
+   "wall_s": 2.49
   },
   {
    "id": "x13",
@@ -742,7 +738,7 @@
    "comb_guard_n": 1,
    "comb_guard_hit": true,
    "comb_writes_at_planted": 0,
-   "wall_s": 2.49
+   "wall_s": 2.39
   },
   {
    "id": "x14",
@@ -784,20 +780,18 @@
    "diff_events_at_planted_with_causes": 22,
    "planted_as_guard": 0,
    "comb_lines": [
-    234
+    235
    ],
    "comb_n": 1,
-   "comb_hit": false,
+   "comb_hit": true,
    "comb_guard_lines": [
-    222,
-    234
+    235
    ],
-   "comb_guard_n": 2,
-   "comb_guard_hit": false,
+   "comb_guard_n": 1,
+   "comb_guard_hit": true,
    "comb_writes_at_planted": 0,
-   "comb_miss": "origin_elsewhere",
    "miss_reason": "origin_elsewhere",
-   "wall_s": 2.72
+   "wall_s": 2.74
   },
   {
    "id": "x15",
@@ -831,16 +825,19 @@
    "diff_events_at_planted": 0,
    "diff_events_at_planted_with_causes": 0,
    "planted_as_guard": 0,
-   "comb_lines": [],
-   "comb_n": 0,
-   "comb_hit": false,
-   "comb_guard_lines": [],
-   "comb_guard_n": 0,
-   "comb_guard_hit": false,
+   "comb_lines": [
+    80
+   ],
+   "comb_n": 1,
+   "comb_hit": true,
+   "comb_guard_lines": [
+    80
+   ],
+   "comb_guard_n": 1,
+   "comb_guard_hit": true,
    "comb_writes_at_planted": 0,
-   "comb_miss": "no_origin",
    "miss_reason": "no_origin:other",
-   "wall_s": 1.76
+   "wall_s": 1.75
   },
   {
    "id": "x16",
@@ -881,21 +878,20 @@
    "diff_events_at_planted_with_causes": 0,
    "planted_as_guard": 5,
    "comb_lines": [
-    184
+    218
    ],
    "comb_n": 1,
-   "comb_hit": false,
+   "comb_hit": true,
    "comb_guard_lines": [
-    184,
+    218,
     222,
     224
    ],
    "comb_guard_n": 3,
-   "comb_guard_hit": false,
+   "comb_guard_hit": true,
    "comb_writes_at_planted": 0,
-   "comb_miss": "no_divergent_write_at_planted_line",
    "miss_reason": "origin_elsewhere",
-   "wall_s": 2.55
+   "wall_s": 2.69
   },
   {
    "id": "x17",
@@ -950,7 +946,7 @@
    "comb_writes_at_planted": 0,
    "comb_miss": "no_divergent_write_at_planted_line",
    "miss_reason": "no_event_at_planted_line",
-   "wall_s": 2.35
+   "wall_s": 2.52
   },
   {
    "id": "x18",
@@ -991,21 +987,20 @@
    "diff_events_at_planted_with_causes": 0,
    "planted_as_guard": 0,
    "comb_lines": [
-    66
+    103
    ],
    "comb_n": 1,
-   "comb_hit": false,
+   "comb_hit": true,
    "comb_guard_lines": [
-    66,
     87,
-    90
+    90,
+    103
    ],
    "comb_guard_n": 3,
-   "comb_guard_hit": false,
+   "comb_guard_hit": true,
    "comb_writes_at_planted": 0,
-   "comb_miss": "no_divergent_write_at_planted_line",
    "miss_reason": "no_event_at_planted_line",
-   "wall_s": 3.25
+   "wall_s": 3.43
   },
   {
    "id": "x19",
@@ -1097,20 +1092,18 @@
    "diff_events_at_planted_with_causes": 0,
    "planted_as_guard": 241,
    "comb_lines": [
-    227
+    222
    ],
    "comb_n": 1,
-   "comb_hit": false,
+   "comb_hit": true,
    "comb_guard_lines": [
     222,
-    226,
-    227
+    226
    ],
-   "comb_guard_n": 3,
+   "comb_guard_n": 2,
    "comb_guard_hit": true,
    "comb_writes_at_planted": 0,
-   "comb_miss": "planted_is_guard",
-   "wall_s": 3.24
+   "wall_s": 3.33
   },
   {
    "id": "x21",
@@ -1151,20 +1144,18 @@
    "diff_events_at_planted_with_causes": 0,
    "planted_as_guard": 24,
    "comb_lines": [
-    188
+    224
    ],
    "comb_n": 1,
-   "comb_hit": false,
+   "comb_hit": true,
    "comb_guard_lines": [
-    188,
     222,
     224
    ],
-   "comb_guard_n": 3,
+   "comb_guard_n": 2,
    "comb_guard_hit": true,
    "comb_writes_at_planted": 0,
-   "comb_miss": "planted_is_guard",
-   "wall_s": 2.37
+   "wall_s": 2.39
   },
   {
    "id": "x22",
@@ -1181,7 +1172,7 @@
    "checks": 176,
    "failing_checks": 0,
    "detected": false,
-   "wall_s": 2.14
+   "wall_s": 2.12
   },
   {
    "id": "x23",
@@ -1236,7 +1227,7 @@
    "comb_writes_at_planted": 0,
    "comb_miss": "no_divergent_write_at_planted_line",
    "miss_reason": "no_event_at_planted_line",
-   "wall_s": 2.72
+   "wall_s": 2.78
   },
   {
    "id": "x24",
@@ -1283,7 +1274,7 @@
    "comb_writes_at_planted": 0,
    "comb_miss": "no_origin",
    "miss_reason": "no_origin:other",
-   "wall_s": 2.71
+   "wall_s": 2.72
   },
   {
    "id": "x25",
@@ -1326,7 +1317,7 @@
    "comb_writes_at_planted": 0,
    "comb_miss": "no_origin",
    "miss_reason": "no_origin:other",
-   "wall_s": 2.45
+   "wall_s": 2.46
   },
   {
    "id": "x26",
@@ -1372,7 +1363,7 @@
    "comb_writes_at_planted": 0,
    "comb_miss": "no_origin",
    "miss_reason": "no_origin:write_without_cause_edges",
-   "wall_s": 3.19
+   "wall_s": 3.2
   },
   {
    "id": "x27",
@@ -1425,7 +1416,7 @@
    "comb_guard_n": 2,
    "comb_guard_hit": true,
    "comb_writes_at_planted": 0,
-   "wall_s": 2.43
+   "wall_s": 2.59
   },
   {
    "id": "x28",
@@ -1466,20 +1457,18 @@
    "diff_events_at_planted_with_causes": 0,
    "planted_as_guard": 24,
    "comb_lines": [
-    188
+    224
    ],
    "comb_n": 1,
-   "comb_hit": false,
+   "comb_hit": true,
    "comb_guard_lines": [
-    188,
     222,
     224
    ],
-   "comb_guard_n": 3,
+   "comb_guard_n": 2,
    "comb_guard_hit": true,
    "comb_writes_at_planted": 0,
-   "comb_miss": "planted_is_guard",
-   "wall_s": 2.57
+   "wall_s": 2.45
   },
   {
    "id": "x29",
@@ -1522,7 +1511,7 @@
    "comb_writes_at_planted": 0,
    "comb_miss": "no_origin",
    "miss_reason": "no_origin:other",
-   "wall_s": 2.74
+   "wall_s": 3.01
   },
   {
    "id": "x30",
@@ -1568,7 +1557,7 @@
    "comb_writes_at_planted": 0,
    "comb_miss": "no_origin",
    "miss_reason": "no_origin:write_without_cause_edges",
-   "wall_s": 3.28
+   "wall_s": 3.46
   },
   {
    "id": "x31",
@@ -1621,7 +1610,7 @@
    "comb_guard_n": 3,
    "comb_guard_hit": true,
    "comb_writes_at_planted": 0,
-   "wall_s": 3.05
+   "wall_s": 3.49
   },
   {
    "id": "x32",
@@ -1676,7 +1665,7 @@
    "comb_writes_at_planted": 0,
    "comb_miss": "no_divergent_write_at_planted_line",
    "miss_reason": "no_event_at_planted_line",
-   "wall_s": 2.51
+   "wall_s": 2.88
   },
   {
    "id": "x33",
@@ -1727,7 +1716,7 @@
    "comb_guard_n": 1,
    "comb_guard_hit": true,
    "comb_writes_at_planted": 0,
-   "wall_s": 2.15
+   "wall_s": 2.62
   },
   {
    "id": "x34",
@@ -1767,19 +1756,17 @@
    "diff_events_at_planted_with_causes": 0,
    "planted_as_guard": 527,
    "comb_lines": [
-    88
+    87
    ],
    "comb_n": 1,
-   "comb_hit": false,
+   "comb_hit": true,
    "comb_guard_lines": [
-    87,
-    88
+    87
    ],
-   "comb_guard_n": 2,
+   "comb_guard_n": 1,
    "comb_guard_hit": true,
    "comb_writes_at_planted": 0,
-   "comb_miss": "planted_is_guard",
-   "wall_s": 2.91
+   "wall_s": 3.26
   },
   {
    "id": "x35",
@@ -1813,16 +1800,19 @@
    "diff_events_at_planted": 9,
    "diff_events_at_planted_with_causes": 0,
    "planted_as_guard": 0,
-   "comb_lines": [],
-   "comb_n": 0,
-   "comb_hit": false,
-   "comb_guard_lines": [],
-   "comb_guard_n": 0,
-   "comb_guard_hit": false,
+   "comb_lines": [
+    82
+   ],
+   "comb_n": 1,
+   "comb_hit": true,
+   "comb_guard_lines": [
+    82
+   ],
+   "comb_guard_n": 1,
+   "comb_guard_hit": true,
    "comb_writes_at_planted": 0,
-   "comb_miss": "no_origin",
    "miss_reason": "no_origin:write_without_cause_edges",
-   "wall_s": 2.68
+   "wall_s": 2.94
   },
   {
    "id": "x36",
@@ -1858,16 +1848,19 @@
    "diff_events_at_planted": 5,
    "diff_events_at_planted_with_causes": 0,
    "planted_as_guard": 0,
-   "comb_lines": [],
-   "comb_n": 0,
-   "comb_hit": false,
-   "comb_guard_lines": [],
-   "comb_guard_n": 0,
-   "comb_guard_hit": false,
+   "comb_lines": [
+    206
+   ],
+   "comb_n": 1,
+   "comb_hit": true,
+   "comb_guard_lines": [
+    206
+   ],
+   "comb_guard_n": 1,
+   "comb_guard_hit": true,
    "comb_writes_at_planted": 0,
-   "comb_miss": "no_origin",
    "miss_reason": "no_origin:write_without_cause_edges",
-   "wall_s": 2.56
+   "wall_s": 2.62
   },
   {
    "id": "x37",
@@ -1908,21 +1901,20 @@
    "diff_events_at_planted_with_causes": 0,
    "planted_as_guard": 0,
    "comb_lines": [
-    183
+    237
    ],
    "comb_n": 1,
-   "comb_hit": false,
+   "comb_hit": true,
    "comb_guard_lines": [
-    183,
     222,
-    224
+    224,
+    237
    ],
    "comb_guard_n": 3,
-   "comb_guard_hit": false,
+   "comb_guard_hit": true,
    "comb_writes_at_planted": 0,
-   "comb_miss": "no_divergent_write_at_planted_line",
    "miss_reason": "no_event_at_planted_line",
-   "wall_s": 2.41
+   "wall_s": 2.64
   },
   {
    "id": "x38",
@@ -1978,7 +1970,7 @@
    "comb_guard_n": 3,
    "comb_guard_hit": true,
    "comb_writes_at_planted": 0,
-   "wall_s": 2.61
+   "wall_s": 2.57
   },
   {
    "id": "x39",
@@ -2026,7 +2018,7 @@
    "comb_writes_at_planted": 0,
    "comb_miss": "no_origin",
    "miss_reason": "no_origin:other",
-   "wall_s": 2.8
+   "wall_s": 3.07
   },
   {
    "id": "x40",
@@ -2070,20 +2062,18 @@
    "diff_events_at_planted_with_causes": 7,
    "planted_as_guard": 673,
    "comb_lines": [
-    222,
-    227
+    222
    ],
-   "comb_n": 2,
+   "comb_n": 1,
    "comb_hit": true,
    "comb_guard_lines": [
     222,
-    226,
-    227
+    226
    ],
-   "comb_guard_n": 3,
+   "comb_guard_n": 2,
    "comb_guard_hit": true,
    "comb_writes_at_planted": 0,
-   "wall_s": 4.89
+   "wall_s": 5.05
   }
  ],
  "discarded": []

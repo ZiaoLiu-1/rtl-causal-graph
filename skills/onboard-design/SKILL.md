@@ -27,10 +27,11 @@ Read the Verilog and write down:
 
 Stop conditions, decided now. If the design has any of the following, do not patch the pipeline or the scripts: stop and report which construct and where.
 
-- more than one clock, or a negative-edge clock;
+- more than one clock, or a negative-edge clock (`@(posedge clk or negedge rst_n)` is an asynchronous reset, which is supported: not a stop);
 - `inout` ports (the build refuses them: `inout ports are not handled`);
-- `` `include `` files, generate blocks, memories (`reg [..] mem [..]`): not tried;
-- SystemVerilog beyond `logic`, `always_ff`, `always_comb`: not tried. For those three set `"systemverilog": true`.
+- SystemVerilog packages with functions (Yosys rejects them) and SystemVerilog beyond `logic`, `always_ff`, `always_comb`: not tried. For those set `"systemverilog": true`.
+
+Not stops, but write them down: `` `include `` files (list their folders under `"include_dirs"`), generate blocks, memories (`reg [..] mem [..]`; the build warns that memory words have no reference value, and an origin query stops there).
 
 Find them with this grep over every source file (it drops `//` comments first; `/* */` comments are not dropped, so read each hit):
 
@@ -38,7 +39,7 @@ Find them with this grep over every source file (it drops `//` comments first; `
 for f in rtl/*.v; do sed 's://.*$::' "$f" | grep -nE '\binout\b|\bgenerate\b|\bgenvar\b|`include|\$readmem|\bnegedge\b|\breg[[:space:]]*(\[[^]]*\])?[[:space:]]*[A-Za-z_][A-Za-z0-9_]*[[:space:]]*\[' | sed "s|^|$f:|"; done
 ```
 
-A hit inside a comment, or a name that only contains the word (`scl_negedge`, `sda_negedge`), is not a stop condition: `\bnegedge\b` does not match those names. A real hit is `inout`, `generate`, `` `include ``, `$readmem`, `@(negedge ...)` or a memory declaration. Then also list the clocks: `sed 's://.*$::' rtl/*.v | grep -oE '(pos|neg)edge[[:space:]]+[A-Za-z_0-9]+' | sort | uniq -c`. More than one name besides the clock and a reset means multiple clocks. If only a wrapper has the unsupported construct, set the inner module as `top` and list only the files it needs. If the module you need has it too, stop and report.
+A hit inside a comment, or a name that only contains the word (`scl_negedge`, `sda_negedge`), is not a stop condition: `\bnegedge\b` does not match those names. A real hit is `inout`, `generate`, `` `include ``, `$readmem`, `@(negedge ...)` or a memory declaration; only `inout` and a negedge clock stop you. Then also list the clocks: `sed 's://.*$::' rtl/*.v | grep -oE '(pos|neg)edge[[:space:]]+[A-Za-z_0-9]+' | sort | uniq -c`. More than one name besides the clock and a reset means multiple clocks. If only a wrapper has the unsupported construct, set the inner module as `top` and list only the files it needs. If the module you need has it too, stop and report.
 
 ## 3. Write the design config
 
@@ -121,6 +122,7 @@ python3 onboard/build_store.py $W/design.json --bug $W/bug.json --out $W/b01.rl
 - Test lines show which stimulus failed. Expect `0 failing` on the test that does not exercise the change.
 - `F = 0` and `0 events`: no stimulus makes the change reach a checked output. The store is empty. Change the stimulus (drive the feature, add rows) or the change, then rebuild. Do not query that store. If three attempts give `F = 0`, stop and report it.
 - Write down the store line `L` and the source `file:line`. Store lines number the joined `project.v`; `$W/b01.files.json` maps them back.
+- Copy every `warning:` line into your report (they are repeated on stderr): constructs the trace cannot follow (with source lines), memory words without a reference value, a planted line with no event. If the build ends with `error: the changed design has failing checks but the graph has no cause edges`, the store is empty of causes: report the warning above it and do not query further.
 
 ## 8. Run the four queries
 
@@ -136,7 +138,7 @@ Each prints `# N rows` then one JSON row per line, with a `source` field (`file:
 - Query 1: lines with a divergent write in every failing check. The changed line is often here, together with the declaration line of the register it writes. Zero rows is normal when you changed a condition.
 - Query 2: per failing check, the nearest divergent write whose recorded inputs all match the golden run. Compare its `source` with your changed line. `value` against `golden` shows the wrong bits.
 - Query 3: the same rows plus `guards`: the condition lines the origin depends on (`guards_source` has `file:line`).
-- Query 4: the origin of query 2, or, when that write reads a value of an `always @*` variable that differs from the golden run while every input of its statement matches, that combinational statement (`kind: comb`, `written_at` = the write's line). For a changed line in a single always block it gives the rows of query 2 (`kind: write`).
+- Query 4 (the best answer): the origin write (also one that reads only constants or top-level inputs, which query 2 skips), then inside it the combinational statement (`kind: comb`, an `always @*` variable or a continuous `assign`) or the changed if / case / `?:` (`kind: condition`) where the divergence starts; otherwise the write (`kind: write`). `written_at` is the write's line, `n` its event number.
 - Two-process style (a combinational block that computes `*_next`, and one clocked block that does `reg <= next`): events are register writes. If the changed line is in the combinational block, query 2 names the clocked `reg <= next` write one step downstream, query 3 lists condition lines as guards (never the assignment itself), and query 1 lists the clocked writes; an agent onboarding `examples/i2c` found this. Query 4 is for this case: in `examples/i2c` it names the changed line 524, alone, for both failing checks. If query 4 also names only the clocked write, open the combinational block that drives that register, and run `origin_with_comb_guards.cypher` for the if / case lines on the branch. Worked case: `examples/i2c/README.md`.
 
 Empty or off-target results:
@@ -173,6 +175,7 @@ Query 3: guards <guards_source lines>
 Query 4: <source> (<kind>) for <k> of <F> failing checks
 Verdict: planted line is the origin / is a guard / is not named (say which), nothing more
 Viewer: <url> or "not opened"
+Warnings: <every warning: line of the build, or "none">
 Not done / limits: <unsupported constructs, anything you skipped>
 ```
 

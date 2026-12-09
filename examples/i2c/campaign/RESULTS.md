@@ -28,12 +28,12 @@ candidates are unchanged by it. Each detected mutant is judged on its earliest f
 | planted line in "lines in every failing check" | 1 / 26 | 1 / 26 |
 | planted line is an origin line (`origin_for_check`) | 1 / 26 | 1 / 26 |
 | planted line is an origin line or a guard line (`origin_with_guards`) | 5 / 26 | 5 / 26 |
-| planted line is a line of `origin_with_comb` | 1 / 26 | 16 / 26 |
+| planted line is a line of `origin_with_comb` | 1 / 26 | 25 / 26 |
 | planted line is a line or guard line of `origin_with_comb_guards` | 5 / 26 | 25 / 26 |
 | candidate lines (median): every / origin / origin + guards | 1 / 1 / 5 | 1 / 1 / 5 |
 | candidate lines, origin + guards, maximum | 7 | 7 |
-| candidate lines (median / maximum): `origin_with_comb` | 1 / 2 | 1 / 2 |
-| candidate lines (median / maximum): `origin_with_comb_guards` | 5 / 7 | 5 / 10 |
+| candidate lines (median / maximum): `origin_with_comb` | 1 / 2 | 1 / 3 |
+| candidate lines (median / maximum): `origin_with_comb_guards` | 5 / 7 | 4.5 / 10 |
 
 Misses of origin + guards, by reason (before / after):
 
@@ -49,7 +49,7 @@ Misses of `origin_with_comb` (line column), by reason (before / after):
 |---|---|---|
 | `no_divergent_write_at_planted_line` | 20 | 1 |
 | `no_origin` | 1 | 0 |
-| `planted_is_guard` | 4 | 9 |
+| `planted_is_guard` | 4 | 0 |
 
 By kind of planted line, after (detected mutants):
 
@@ -59,22 +59,21 @@ By kind of planted line, after (detected mutants):
 | every failing check | 1 | 0 |
 | origin | 1 | 0 |
 | origin + guards | 1 | 4 |
-| `origin_with_comb` | 16 | 0 |
+| `origin_with_comb` | 16 | 9 |
 | `origin_with_comb_guards` | 16 | 9 |
 
 ## Reading the numbers
 
-- The four older columns are the same before and after: the new nodes do not change `origin_for_check`,
-  `origin_with_guards` or "lines in every failing check".
+- The four older columns are the same before and after: the new nodes and properties do not change
+  `origin_for_check`, `origin_with_guards` or "lines in every failing check".
+- "after" is the builder of round 2: `CombWrite` for `always @*` variables and continuous assigns, decisions
+  compared with the reference run (`changed_guards`), writes with no recorded cause, and candidate writes
+  preferred by their differing data inputs (`onboard/queries/origin_with_comb.cypher`).
 - All 16 detected assignment mutants are named by `origin_with_comb` (1 of 16 by `origin_for_check`); 15 of
-  them are in the `always @*` blocks, x40 (`busy_reg <= ...`, line 866) is in the clocked block and was
-  already an origin line.
-- Changed conditions are not assignment lines, so the line column of `origin_with_comb` does not name them.
-  9 of the 10 are guard lines of `origin_with_comb_guards` (the if / case lines on the branch to the
-  combinational statement). The other, x16 (`delay_reg > 0` to `>= 0`, line 629), has its origin at the clocked
-  write `delay_reg <= delay_next;` (843) and no divergent `CombWrite` at line 629.
-- `origin_with_comb_guards` names more lines than `origin_with_comb` (median 5, at most 10), because a
-  combinational statement's guards are every if / case line on the taken branch, not only the decisions that
-  changed.
+  them are in the `always @*` blocks, x40 (`busy_reg <= ...`, line 866) is in the clocked block.
+- 9 of the 10 changed conditions are named by the line column of `origin_with_comb` (`kind: condition`): the if
+  took another branch than in the reference run while the signals it reads matched. The other, x16
+  (`delay_reg > 0` to `>= 0`, line 629), has its origin at the clocked write `delay_reg <= delay_next;` (843).
+- `origin_with_comb` names at most 3 lines per check (median 1).
 - The 14 undetected mutants change values that no stimulus carries to a checked output. The stimuli are the three
   hand-written ones from the onboarding; none was added for the campaign.

@@ -39,5 +39,5 @@ inputs differ. A divergent value whose inputs all match the reference run is whe
 is what `origin_with_comb.cypher` names. `tests/test_onboard_i2c.py` asserts the rows of all five queries.
 
 Campaign: 40 seeded single-line mutants (`examples/i2c/campaign/RESULTS.md`), 26 detected. `origin_with_comb`
-names the planted line for 16 of 26 (all 16 changed assignments), `origin_for_check` for 1 of 26. Changed
-conditions are named only as guard lines (`origin_with_comb_guards`, 9 of 10). Not tried here: other stimuli.
+names the planted line for 25 of 26 (all 16 changed assignments and 9 of the 10 changed conditions, the latter
+as `kind: condition`), `origin_for_check` for 1 of 26. Not tried here: other stimuli.

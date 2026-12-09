@@ -43,12 +43,22 @@ golden and case folders that `pipeline/build_graph.py` reads).
 | `lines_in_every_failing_check.cypher` | none | lines with a divergent write in every failing check |
 | `origin_for_check.cypher` | `obs` | the nearest divergent write on the cause path whose recorded inputs all match the reference run |
 | `origin_with_guards.cypher` | `obs` | the same rows, plus the condition lines (`guards`) of the origin's control edges |
-| `origin_with_comb.cypher` | `obs` | the same origin write, or, when it reads an `always @*` value that differs from the reference run while every input of that statement matches it, that combinational statement (`kind: comb`; `written_at` is the write's line) |
+| `origin_with_comb.cypher` | `obs` | the best answer: the origin write (as above, and also a divergent write with no recorded cause when its conditions were traced, preferring writes whose data inputs match the reference run), then inside it the combinational statement (`kind: comb`) or the changed condition (`kind: condition`) where the divergence starts, else the write (`kind: write`); `written_at` is the write's line |
 | `origin_with_comb_guards.cypher` | `obs` | as `origin_with_comb`, plus `guards`: the if / case lines on the branch to the combinational statement, or the write's condition lines |
 
-`origin_with_comb` reads `CombWrite` nodes, which the builder adds for the values of `always @*` variables read
-by divergent writes (`pipeline/comb_writes.py`); only values that are not the same as in the reference run are
-kept. On a store without them it returns the rows of `origin_for_check`, with `kind: write`.
+The origin queries also return `n`, the origin write's `Event.n`.
+
+`origin_with_comb` reads what the builder adds (`pipeline/comb_writes.py`), compared with the reference run at the
+sample before each divergent write's clock edge:
+- `CombWrite` nodes: values of `always @*` variables and of wires driven by continuous `assign`s (also in flattened
+  submodules) that a divergent write reads; kept when not the same as in the reference run, with how many of the
+  statement's inputs differ;
+- `changed_guards` on events and `CombWrite`s: if / case / `?:` lines that took another branch than in the
+  reference run while every signal they read matched it (needs the reference run's `pre.il`, which
+  `build_store.py` writes);
+- `Event.diff_inputs` and `Event.budget`: differing registers and inputs on a write's data paths, and the control
+  hops still traced from it.
+On a store built before these were added it returns the rows of `origin_for_check`, with `kind: write`.
 
 `query.py` opens the store read-only, drops `//` comment lines from the `.cypher` file, and prints one JSON object
 per row. `bin/rtl-graph.mjs` has no command that runs a Cypher file, hence this script.
@@ -71,6 +81,7 @@ Paths are relative to the config file.
 | `flatten` | no | `"auto"` (default: flatten when the top has submodules), `true`, `false` |
 | `systemverilog` | no | `true` reads with `read_verilog -sv` and `iverilog -g2012` |
 | `watch`, `watch_short` | no | registers sampled into `WaveSample` nodes; flattened names look like `inst.sub.reg` |
+| `include_dirs` | no | folders (relative to the config) searched for `` `include `` files, nested includes too; passed to iverilog and Yosys as `-I` |
 | `graph` | no | overrides for builder settings: `valid_when`, `defines`, `case_defines`, `cap`, `compress`, `validate_unknowns`, `validation_extra`, `max_truncated_fraction` |
 
 Planted-bug file: `{"id": "u01", "file": "rtl/uart_tx.v", "line": 97, "before": "...", "after": "...", "op": "MASK"}`.
@@ -93,15 +104,29 @@ The generated testbench is open loop: the golden and the changed design get the 
    the recorded pins with `sim` into `full.vcd`. Flattened process temporaries in `pre.il` are renamed back to the
    unflattened form.
 3. `pipeline/build_graph.py` compares the changed run with the golden run and writes the store.
+4. The build prints a `warning:` line (also on stderr) for what the trace cannot follow: sequential cell types it
+   does not trace (count and source lines), slices stopped at the step cap, memory-word writes without a
+   reference value, a planted line with no event, and failing checks with no cause edge. In the last case
+   `build_store.py` exits with an error after writing the store. A planted line that Ochiai did not rank is
+   printed as `not in the ranked list`.
 
 Flattened register names are hierarchical (`uart_inst.uart_tx_inst.data_reg`). Attributing their writes to source
 lines relies on the leaf-name lookup in `pipeline/rtlmap.py` `find_assign`; single-module designs do not.
 
 ## Limits
 
-- Tried on the three `alexforencich/verilog-uart` modules (single module, and three modules in a wrapper).
-  Not tried: multiple clocks, `include` files, generate blocks, memories, inout ports (rejected).
-- `systemverilog`: only `logic`, `always_ff` and `always_comb` have been tried.
+- Tried on the uart and i2c examples, and on a matrix of 13 designs onboarded by two independent agents
+  (verilog-axis FIFOs, register and arbiter, simpleuart, spimemio, nandland SPI master, siphash, common_cells
+  counter, i2c slave, SERV). `inout` ports are rejected.
+- One clock, rising edge. Flops with an asynchronous reset or load (`always @(posedge clk or negedge rst)`,
+  Yosys `$adff` / `$aldff`) are traced: the reset is a control cause of every write, and a reset seen at the
+  sample before an edge or before the next edge gives the reset value. A reset pulse between two samples is not
+  seen. Other sequential cells (`$dffsr`, `$sdff`, latches `$dlatch`, ...) are not traced; the build warns.
+- Memories (`reg [..] mem [..]`): memory-word writes have no reference value (`delta: no_ref`), so origin queries
+  stop before them; the build warns. Giving them a reference value would change the cause deltas that the
+  PicoRV32 answers rest on (its register file is a memory), so it was not done.
+- `systemverilog`: `logic`, `always_ff`, `always_comb` and macros from included headers have been tried.
+  Packages with functions are rejected by Yosys 0.33 (`syntax error`); the build says so.
 - Stimuli are written by hand. A planted change must reach a checked output during a stimulus to be detected.
 - Writes from a concatenated left-hand side (`{data_reg, txd_reg} <= ...`) carry no Yosys `src` and are
   attributed to the register's declaration line.
@@ -109,9 +134,15 @@ lines relies on the leaf-name lookup in `pipeline/rtlmap.py` `find_assign`; sing
   builder already selected; the lookup does not check which module a line belongs to.
 - Events are register writes. If the changed line is in a combinational block that computes `*_next`,
   `origin_for_check` names the clocked `reg <= next` write one step downstream and not the changed line; an
-  agent onboarding `examples/i2c` found this. `origin_with_comb` names the changed combinational statement there
-  (line 524, alone, for both failing checks; `examples/i2c/README.md`). It needs a store built with the current
-  builder, and only `always @*` variables are looked at: a changed continuous `assign` is not named.
+  agent onboarding `examples/i2c` found this. `origin_with_comb` names the changed statement there (line 524,
+  alone, for both failing checks; `examples/i2c/README.md`). It needs a store built with the current builder.
+- A changed condition is named only when the reference run's switch at the same source position took another
+  branch at the same sample while every signal it read matched; a changed line that shifts other lines (a
+  `--dut-dir` with added lines) defeats the position match.
+- A change that Yosys folds to a constant (an `assign` of parameters only) leaves no event; the origin is the
+  first write that reads the constant.
+- Loop compression in the slicer can leave the first divergent write off the recorded cause path; then
+  `origin_with_comb` returns nothing or a later write (siphash in the matrix).
 - `campaign.py` mutation operators are regular expressions tuned to the uart sources' coding style, plus one for
   blocking writes of `1'b0` / `1'b1` (added for `examples/i2c/campaign`); another design may yield few or no
   candidates.

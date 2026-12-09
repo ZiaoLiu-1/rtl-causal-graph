@@ -68,13 +68,15 @@ The 21 detected mutants whose planted line is neither an origin line nor a guard
   neighbouring `uart_rx.v:117` (`bit_cnt <= bit_cnt - 1;`) in the same branch; x16 changes the condition at
   `uart_rx.v:101`, which is a guard on 5 cause edges in the store, but not on the origin's edges for this check.
 
-## Before and after the CombWrite change
+## Before and after the builder changes
 
-The builder now also records `CombWrite` nodes (values of `always @*` variables read by divergent writes,
-`pipeline/comb_writes.py`), and `campaign.py` also runs `origin_with_comb` and `origin_with_comb_guards`. The
-same 40 mutants were run with the builder of commit `9d28c16` (`before/`) and with the current one. Every row is
-the same in both files except the timings: the uart sources are written in the single-process style (every
-`always` block is clocked), so there are no `CombWrite` nodes and the new queries return the rows of the old ones.
+The builder now also records `CombWrite` nodes, decisions compared with the reference run, `Event.budget` and
+`Event.diff_inputs` (`pipeline/comb_writes.py`), and `campaign.py` also runs `origin_with_comb` and
+`origin_with_comb_guards`. The same 40 mutants were run with the builder of commit `9d28c16` (`before/`) and with
+the current one. The four older columns are the same. The uart sources have no `always @*` block; the gain of
+`origin_with_comb` comes from writes that read only constants or top-level inputs (4 of the 7
+`write_without_cause_edges` misses above are now named; x08, x26 and x30, `prescale_reg <= (prescale << 2)-2;`,
+still get no row) and from changed conditions named as `kind: condition` (14 of 19).
 
 | | before | after |
 |---|---|---|
@@ -82,22 +84,32 @@ the same in both files except the timings: the uart sources are written in the s
 | planted line in "lines in every failing check" | 10 / 39 | 10 / 39 |
 | planted line is an origin line (`origin_for_check`) | 10 / 39 | 10 / 39 |
 | planted line is an origin line or a guard line (`origin_with_guards`) | 18 / 39 | 18 / 39 |
-| planted line is a line of `origin_with_comb` | 10 / 39 | 10 / 39 |
-| planted line is a line or guard line of `origin_with_comb_guards` | 18 / 39 | 18 / 39 |
+| planted line is a line of `origin_with_comb` | 10 / 39 | 28 / 39 |
+| planted line is a line or guard line of `origin_with_comb_guards` | 18 / 39 | 28 / 39 |
 | candidate lines (median): every / origin / origin + guards | 0 / 1 / 2 | 0 / 1 / 2 |
 | candidate lines, origin + guards, maximum | 4 | 4 |
-| candidate lines (median / maximum): `origin_with_comb` | 1 / 2 | 1 / 2 |
-| candidate lines (median / maximum): `origin_with_comb_guards` | 2 / 4 | 2 / 4 |
+| candidate lines (median / maximum): `origin_with_comb` | 1 / 2 | 1 / 1 |
+| candidate lines (median / maximum): `origin_with_comb_guards` | 2 / 4 | 1 / 3 |
 
-Misses of `origin_with_comb` (line column), by reason (before / after; the classes are defined in the
-`onboard/campaign.py` docstring):
+Misses of `origin_with_comb` (line column), by reason (before / after):
 
 | reason | before | after |
 |---|---|---|
-| `no_divergent_write_at_planted_line` | 7 | 7 |
-| `no_origin` | 12 | 12 |
-| `origin_elsewhere` | 2 | 2 |
-| `planted_is_guard` | 8 | 8 |
+| `no_divergent_write_at_planted_line` | 7 | 3 |
+| `no_origin` | 12 | 7 |
+| `origin_elsewhere` | 2 | 1 |
+| `planted_is_guard` | 8 | 0 |
+
+By kind of planted line, after (detected mutants):
+
+| | assignment | condition |
+|---|---|---|
+| detected | 20 | 19 |
+| every failing check | 10 | 0 |
+| origin | 9 | 1 |
+| origin + guards | 9 | 9 |
+| `origin_with_comb` | 14 | 14 |
+| `origin_with_comb_guards` | 14 | 14 |
 
 The numbers in the first part of this file are the same before and after.
 
