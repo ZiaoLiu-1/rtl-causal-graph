@@ -14,6 +14,11 @@ Graph written to the store:
   (Obs)-[:ROOT_EVENT]->(Event)     the wrong pin value
   (Event)-[:CAUSED_BY {hop, via_kind, via_line}]->(Event)
   (Event)-[:AT]->(Line)            the statement that made the write
+  (:CombWrite {id, obs, signal, edge, value, ref_value, delta, inputs, diff_inputs, ...})   a value of an
+                                   `always @*` variable read by a divergent write, kept when it is not the
+                                   same as in the reference run (see pipeline/comb_writes.py)
+  (Event)-[:READS_COMB {via_kind}]->(CombWrite), (CombWrite)-[:READS_COMB {via_kind}]->(CombWrite)
+  (CombWrite)-[:AT]->(Line)        the combinational statement that executed
   (Obs)-[:TOUCHES {first_edge, hop, role, sig, post_val}]->(Line)   lines in the observation's slice
 
 Observation and event numbers (n) are stored in the file, so the web page and the agent use the same ids.
@@ -35,6 +40,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tracer import Design  # noqa: E402
 from event_contraction import contract_events  # noqa: E402
+from comb_writes import CombWrites, key_of as comb_key  # noqa: E402
 from slicer import Slicer  # noqa: E402
 import spectrum as engine  # noqa: E402
 
@@ -154,6 +160,7 @@ def run_starts(Dg, E):
 
 t_start = time.time()
 line_rows, obs_rows, touch_rows, ev_rows, cause_rows, root_rows, at_rows, wave_rows = [], [], [], [], [], [], [], []
+comb_rows, comb_read_rows, comb_at_rows = [], [], []
 pass_rows = []
 ef, ep, F, P = {}, {}, 0, 0
 default_info = {}
@@ -166,6 +173,7 @@ for test in tests:
     S = Slicer(Dm, rtl, f'{case_dir}/{test}/pre.il', defines, hops=args.hops, cap=config['cap'],
                compress=config['compress'])
     first_slicer = first_slicer or S
+    CW = CombWrites(S, Dm, Dg)
     E = Dm.edges
 
     def tns(e1):  # 1-based edge -> ns
@@ -344,6 +352,62 @@ for test in tests:
                     via_line=vl, is_primary=False, edge_uid=f'{oid}:{order[u]}->{order[v]}:{hop}:{vl or 0}'
                 ))
 
+        # ---- combinational writes read by the divergent writes of this check
+        def write_inputs(key):
+            """(input bits, sample time) of an event's write, or None."""
+            n = nodes[key]
+            if n['kind'] == 'mem':
+                wc = Dm.cells[n['cell']]['connections']
+                ii = sorted(merged_bits.get(key) or n['bits'])
+                return [wc['DATA'][i] for i in ii] + list(wc['ADDR']) + [wc['EN'][i] for i in ii], n['t']
+            d = Dm.cells[n['cell']]['connections']['D']
+            ii = sorted(merged_bits.get(key) or n['bits'])
+            return [d[i] for i in ii if i < len(d)], E[n['k']] - 1
+
+        comb_nodes, comb_direct = {}, []
+        for key, row in zip(step, ev_rows[len(ev_rows) - len(step):]):
+            if row['delta'] == 'same':
+                continue
+            begins = [(o["bits"], o["t"])] if key == 0 else [write_inputs(key)]
+            if key == 0 and fold is not None:
+                begins.append(write_inputs(fold))
+            for bits_, t_ in begins:
+                direct = CW.cone(bits_, t_)
+                comb_direct.extend((row['id'], node, via) for node, via in direct)
+                comb_nodes.update(CW.reachable(direct))
+
+        def cid(node):
+            return f"{oid}~{node['reg']}@{bisect.bisect_right(E, node['t']) + 1}:{node['line']}"
+
+        kept = {}
+        for ck, node in comb_nodes.items():
+            CW.finish(node)
+            if node['delta'] == 'same':
+                continue
+            kept[ck] = node
+            offs = sorted(node['offsets'])
+            val = int(node['value_bits'], 2) if set(node['value_bits']) <= set('01') else node['value_bits']
+            ref = node['ref_bits']
+            ref = int(ref, 2) if ref and set(ref) <= set('01') else ref
+            e1 = bisect.bisect_right(E, node["t"]) + 1  # as Event.edge: 1-based edge after the sample
+            comb_rows.append(dict(id=cid(node), obs=oid, signal=node['reg'], edge=e1, time_ns=tns(e1),
+                                  value=hexv(val, len(offs)), ref_value=hexv(ref, len(offs)) if ref is not None else None,
+                                  delta=node['delta'], bit_mask=bits_mask(offs, node['width']),
+                                  inputs=node['inputs'], diff_inputs=node['diff_inputs'],
+                                  unknown_inputs=node['unknown_inputs'], guards=node['guards'] or None))
+            if node['line']:
+                comb_at_rows.append(dict(c=cid(node), l=node['line']))
+        seen_reads = set()
+        for eid_, node, via in comb_direct:
+            if comb_key(node) in kept and (eid_, cid(node), via) not in seen_reads:
+                seen_reads.add((eid_, cid(node), via))
+                comb_read_rows.append(dict(a=eid_, b=cid(node), via_kind=via))
+        for ck, node in kept.items():
+            for child_key, via in sorted(node['children'], key=str):
+                if child_key in kept and (cid(node), cid(kept[child_key]), via) not in seen_reads:
+                    seen_reads.add((cid(node), cid(kept[child_key]), via))
+                    comb_read_rows.append(dict(a=cid(node), b=cid(kept[child_key]), via_kind=via))
+
     # ---- wave samples for tests with failures
     if has_fail:
         for e1 in range(1, len(E)):
@@ -427,11 +491,21 @@ load("UNWIND $rows AS r MATCH (o:Obs {id: r.o}), (e:Event {id: r.e}) CREATE (o)-
 load("UNWIND $rows AS r MATCH (a:Event {id: r.a}), (b:Event {id: r.b}) "
      "CREATE (a)-[:CAUSED_BY {hop: r.hop, via_kind: r.via_kind, via_line: r.via_line, is_primary: r.is_primary, edge_uid: r.edge_uid}]->(b)", cause_rows)
 load("UNWIND $rows AS r MATCH (e:Event {id: r.e}), (l:Line {no: r.l}) CREATE (e)-[:AT]->(l)", at_rows)
+if comb_rows:
+    load("UNWIND $rows AS r CREATE (:CombWrite {id: r.id, obs: r.obs, signal: r.signal, edge: r.edge, "
+         "time_ns: r.time_ns, value: r.value, ref_value: r.ref_value, delta: r.delta, bit_mask: r.bit_mask, "
+         "inputs: r.inputs, diff_inputs: r.diff_inputs, unknown_inputs: r.unknown_inputs, guards: r.guards})",
+         comb_rows)
+    db.execute("CREATE INDEX comb_id FOR (c:CombWrite) ON (c.id)")
+    for label in ('Event', 'CombWrite'):
+        load(f"UNWIND $rows AS r MATCH (a:{label} {{id: r.a}}), (b:CombWrite {{id: r.b}}) "
+             "CREATE (a)-[:READS_COMB {via_kind: r.via_kind}]->(b)", [r for r in comb_read_rows if ('~' in r['a']) == (label == 'CombWrite')])
+    load("UNWIND $rows AS r MATCH (c:CombWrite {id: r.c}), (l:Line {no: r.l}) CREATE (c)-[:AT]->(l)", comb_at_rows)
 keys = sorted(set(k for w in wave_rows for k in w))
 load("UNWIND $rows AS r CREATE (w:WaveSample) SET w = r", [{k: w.get(k) for k in keys} for w in wave_rows])
 db.commit()
 print(f"{args.case}: {len(obs_rows)} observations ({F} failing), {len(touch_rows)} + {len(pass_rows)} TOUCHES, {len(ev_rows)} events, "
-      f"{len(cause_rows)} CAUSED_BY, {len(wave_rows)} wave samples; slicing {t0 - t_start:.0f}s, "
+      f"{len(cause_rows)} CAUSED_BY, {len(comb_rows)} combinational writes, {len(wave_rows)} wave samples; slicing {t0 - t_start:.0f}s, "
       f"store {time.time() - t0:.0f}s, {args.out.stat().st_size:,} bytes")
 
 # reference ranking from Python, for checking the Cypher ranking in the page
