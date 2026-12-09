@@ -199,6 +199,8 @@ Result: 182 observations, 8 failing. For each of the 8 failing checks, the origi
 
 Per failing check, `origin_with_comb` names the changed line on 1070 of 1594 (earlier query 831); one change accounts for 740 of those checks, and without it the counts are 330 of 854 and 94 of 854. Each answer carries a confidence label; on stores built with the current builder (12 designs, 40 changes), a lead row rated `clean` named the changed line on 968 of 1,038 checks (93.3%); the rule that picks the lead row was chosen on this same matrix, so that figure is in-sample. Designs, commits, licences and the scoring rules: [docs/evidence/matrix/](docs/evidence/matrix/README.md); the full table and the confidence counts: [docs/EVIDENCE.md](docs/EVIDENCE.md#twelve-design-re-measure).
 
+With `gpt-6.1-terra` answering one failing check per change (40 Asks, 0 errors), the first line the answer named was the changed line for 28 of 40; 2 answers named a wrong line without a hedge. One model, one Ask per change, and the rule and labels were developed on this same matrix (in-sample): [docs/EVIDENCE.md](docs/EVIDENCE.md#the-agent-on-the-twelve-design-matrix).
+
 Known limits:
 - Memory arrays cut the trace: memory words have no reference value, so the cause tree stops there (the build prints a warning).
 - Constants computed only from parameters are folded away by Yosys; the build records them and the answer is rated `partial`.
@@ -291,7 +293,7 @@ Developed for the Relate by Neo4j Hackathon after November 11, 2026. The persist
 
 - **Relate capabilities used:** single-file native stores read through `relate-db` and the Relate CLI, Relate WASM in the browser, Relate's read-only MCP server, and variable-length and shortest-path Cypher.
 - **Third-party tools:** Yosys and Icarus Verilog for simulation and replay, PicoRV32 as the example design, and the browser libraries listed below.
-- **AI use in development and review.** AI coding agents wrote most of this code and its documentation under the author's direction. What you can check in this repository:
+- **AI use in development and review.** AI coding agents wrote and tested most of this code and its documentation under the author's direction. What you can check in this repository:
   - Commits authored as `Codex <codex@localhost>` were made by OpenAI Codex. List authors with `git log --format='%an' | sort | uniq -c`.
   - `CLAUDE.md` is the project instruction file for Anthropic's Claude Code.
   - By the author's statement, the commits authored as `ZiaoLiu-1` were also written with AI coding assistants (Anthropic Claude and Google Gemini), and AI agents (Claude and Codex) reviewed changes by re-running the tests and queries. These review records are not part of this repository.

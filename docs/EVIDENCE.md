@@ -248,6 +248,22 @@ Result files, key-free (the script scans them for every 12-character piece of th
 
 The condition store (`rtl/i2c_master.v:537`, `if (bit_count_reg > 0)` changed to `> 1`) was built from `examples/i2c` with `onboard/build_store.py --bug` into a temporary folder and is not shipped. Both of its answers began with the condition and said that the condition line is not itself validated. Result files, key-free and without an `sk-` string: [`round2-main.json`](evidence/live-model/round2-main.json) and [`round2-condition.json`](evidence/live-model/round2-condition.json). No real-model run has yet exercised the confidence labels.
 
+### The agent on the twelve-design matrix
+
+`scripts/live_model_check.py --models gpt-6.1-terra --expect-file <manifest>` on the 40 changes of the twelve-design matrix, with stores rebuilt by this branch's builder (commit `4046885`), normal (not scripted) mode, one Ask per store about one failing check. 40 Asks, 0 errors, mean 16.1 s and 12.8k tokens per Ask, 742 s in all. The Claim Validator's final verdict was `supported` for 39 of 40 answers. The exception is `serv_sub/b03_cond` (the origin query has no row for its check): its claims were `INVALID_PATH`, `PATH_MATCH` and `INDETERMINATE_VALUE`, and the last one is the final verdict. (On `spimemio/b01_clocked` a first claim was `SCOPE_UNVERIFIED`; the final one was `supported`.)
+
+The first line the answer names is the known changed line for 28 of 40: clocked data 12 of 15, combinational data 8 of 13, condition 8 of 12, the same totals as the query alone. By the confidence the tool gave the model:
+
+| Lead row's confidence | Answers | Right | Hedged in the answer text |
+|---|---|---|---|
+| `clean` | 27 | 25 | 0 |
+| any other rating | 8 | 2 | 8 |
+| no origin row | 5 | 1 | – (all 5 begin "The origin query returned no row for this check.") |
+
+So 2 of 40 answers state a wrong line without a hedge: `spimemio/b02_comb` and `serv_sub/b01b_clocked`, both listed above as clean-but-wrong. For the no-row answers, one still names the right line from the trace (`spimemio/b01_clocked`).
+
+Caveats: one model, one Ask and one failing check per change. The lead-row rule and the confidence vocabulary were developed on this same matrix, so this is in-sample. The stimuli and the changes were written by agents. Result file, key-free: [`docs/evidence/live-model/matrix-terra.json`](evidence/live-model/matrix-terra.json) (store paths removed).
+
 ## MCP access and what it hides
 
 `rtl-graph mcp <store.rl>` starts Relate's read-only stdio MCP server (`relate serve --mcp stdio`) on a disposable snapshot of the store. With `--print-config` it only prints the MCP client configuration (and the skill path) and exits; it starts no server. Run the command without `--print-config`, or let an MCP client run the printed command, to start the server. The snapshot reduces `CaseMeta` to public fields, dropping `mutated_lines`, `mutant_note` and `has_ground_truth`. A case name containing an `at L<n>` line hint is replaced by the case ID (see `pipeline/mcp_blind.py` and `pipeline/case_metadata.py`).
