@@ -54,6 +54,59 @@ These numbers were measured before the changes that followed commit `05d63d5b`, 
 
 Containment measures whether the slice includes the planted line. Other lines are on the same tree. The ranking computation in the current code is unchanged.
 
+## Second design: verilog-uart
+
+Source for every number below: `examples/uart/campaign/RESULTS.md` and `examples/uart/campaign/uart_loop-seed20261209-n40.json` (campaign), `tests/test_onboard_uart.py` (store rows, `EXPECTED`), `tests/test_claim_probes.py` and `tests/test_model_panel.py`. How to reproduce: [ONBOARD_A_DESIGN.md](ONBOARD_A_DESIGN.md).
+
+**Design and stores.** `uart_tx.v`, `uart_rx.v` and `uart.v` from alexforencich/verilog-uart at commit `1b867e5` (MIT, `examples/uart/rtl/`, unmodified), plus `examples/uart/harness/uart_loop.v` (ours). One planted line, `rtl/uart_tx.v:97`, `data_reg <= {1'b1, s_axis_tdata};` changed to `data_reg <= {1'b1, s_axis_tdata & 8'h7f};`. Stimuli are hand-written.
+
+| Store | Checks | Failing | Tests with failing checks | Rows of `lines_in_every_failing_check.cypher` |
+|---|---|---|---|---|
+| `examples/uart/stores/uart_tx-u01.rl` (one module, 3 stimuli) | 70 | 2 | `t02_binary`, `t03_mixed` | L69 (declaration of `data_reg`), L74 (`assign txd = txd_reg;`), L97 (planted line) |
+| `examples/uart/stores/uart_loop-h01.rl` (three modules flattened, 4 stimuli) | 182 | 8 | `t02_binary` (4), `t03_overrun` (4) | store L70 (declaration), store L98 (planted line, `rtl/uart_tx.v:97`) |
+
+`origin_for_check.cypher` returns exactly one row for each failing check, naming the planted line: 2 of 2 in `uart_tx-u01` (L97; edges 9 and 185) and 8 of 8 in `uart_loop-h01` (store L98; edges 9, 105 and 201; 9 hops from a `txd` check, 12 from an `m_axis_tdata` check). `tests/test_onboard_uart.py` asserts every row, for the shipped stores and for stores rebuilt from source (`RebuildFromSource`). The line-map sidecars `*.files.json` map store lines back to source files. On the flattened store the planted line's Ochiai rank is 4 to 6 of 47 (the build prints `planted change L98: rank 4-6 of 47`); on the single module it is 1 to 3 of 20.
+
+**Campaign.** `python3 onboard/campaign.py examples/uart/uart_loop.json --seed 20261209 --n 40`: 110 distinct single-line candidates in `uart_tx.v` and `uart_rx.v`, 40 run, all compiled, no pipeline errors.
+
+| | Count |
+|---|---|
+| Detected (at least one failing check) | 39 of 40 |
+| Planted line in `lines_in_every_failing_check.cypher` | 10 of 39 |
+| Planted line is an origin line | 10 of 39 (first origin row: 9 of 39) |
+| Planted line is an origin line or a guard line of the origin | 18 of 39 |
+| Median candidate lines: every failing check / origin / origin + guards | 0 / 1 / 2 (maximum for origin + guards: 4) |
+
+| By kind of planted line (detected) | Assignment | Condition |
+|---|---|---|
+| Detected | 20 | 19 |
+| In every failing check | 10 | 0 |
+| Origin | 9 | 1 |
+| Origin + guards | 9 | 9 |
+
+Misses: x22 (`uart_rx.v:127`, `frame_error_reg <= 1;` to `<= 0;`) is undetected, because no stimulus produces a framing error. The other 21 detected mutants have a planted line that is neither an origin nor a guard line:
+
+| Reason | Count | Mutants |
+|---|---|---|
+| `no_origin:write_without_cause_edges` | 7 | x02 x08 x10 x26 x30 x35 x36 |
+| `no_event_at_planted_line` | 6 | x11 x17 x18 x23 x32 x37 |
+| `no_origin:other` | 5 | x15 x24 x25 x29 x39 |
+| `origin_elsewhere` | 3 | x04 x14 x16 |
+
+The mutation operators are regular expressions tuned to this coding style. The campaign tests one design with 40 mutants chosen by one seed; it is not an estimate for other designs.
+
+**Claim probes** (`tests/test_claim_probes.py`, case m06, store opened read-only and its SHA-256 checked unchanged): 13 adversarial claims are each rejected by the Claim Validator with a recorded `(status, reason)`, and 1 positive control (the true claim) returns `supported`, `VALUE_MATCH`. The 13: 7 value probes in `test_value_probes` (golden value claimed as the DUT value, value wider than the signal, X digits, an event cited under another observation, an event of another observation cited under this one, wrong run id, boolean event number) and 6 path probes in `test_path_probes` (empty path, reversed hop, duplicated node, wrong edge role, skipped hop through another observation's event, path ending in another observation's event). The probes cover these forms only.
+
+**Model panel and key handling** (`tests/test_model_panel.py`, 14 tests). Each server runs as a subprocess against a local OpenAI stub (`tests/openai_stub.py`) on 127.0.0.1 with fake keys, so no real key and no network are used. `assert_no_secret` searches every response body and header, the server log, every file the server wrote (including the workspace `.rl`) and every request path for the key and for each 12-character piece of it. The tests show, for these fake keys:
+
+- a key pasted in the page is used for Ask and testcase drafting and appears nowhere in responses, logs or files; a rejected key is not echoed (`[redacted]`) and not kept; **Forget key** returns to the no-key state (`PageKeyTests`);
+- a key from `OPENAI_API_KEY` works, a pasted key overrides it until forgotten, and an environment key keeps its earlier behaviour from LAN and cross-origin requests (`EnvironmentKeyTests`);
+- malformed keys and model names are refused (400), and the model endpoints refuse wrong methods (405) and content types (415);
+- the `Host` and `Origin` guards refuse requests from other hosts and origins on the key endpoints (403), and while the key came from the page, `/api/ask` and `/api/testcase/draft` refuse them too; a refused request never reaches the model API;
+- scripted mode refuses a key (409) and calls no model; a DV session keeps the live model off (403 `ROLE_FORBIDDEN`).
+
+They do not test a real OpenAI key or the real API. They do not show that a deployment reachable from a network is safe.
+
 ## MCP access and what it hides
 
 `rtl-graph mcp <store.rl>` starts Relate's read-only stdio MCP server (`relate serve --mcp stdio`) on a disposable snapshot of the store. With `--print-config` it only prints the MCP client configuration (and the skill path) and exits; it starts no server. Run the command without `--print-config`, or let an MCP client run the printed command, to start the server. The snapshot reduces `CaseMeta` to public fields, dropping `mutated_lines`, `mutant_note` and `has_ground_truth`. A case name containing an `at L<n>` line hint is replaced by the case ID (see `pipeline/mcp_blind.py` and `pipeline/case_metadata.py`).
