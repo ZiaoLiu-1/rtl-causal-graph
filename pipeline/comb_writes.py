@@ -18,6 +18,11 @@ divergence starts inside the combinational logic: with one changed source line, 
 not change what the slicer visits.
 """
 import bisect
+import re
+
+from rtlil import Process
+
+LITERAL = re.compile(r"(?:\d+)?'[sS]?([bBdDhH])([0-9a-fA-F_]+)|(\d+)$")
 
 
 SEQ = ('$dff', '$dffe', '$adff', '$sdff', '$aldff', '$adffe', '$sdffe', '$dlatch', '$dlatchsr')
@@ -40,6 +45,7 @@ class CombWrites:
         self.lines_memo = {}      # (proc, reg, t) -> {offset: (line, guards)}
         # bits of variables assigned in `always @*` processes; a process with `sync init` holds declaration
         # initialisers (`reg r = 0;`), not combinational logic
+        self.params = constants(slicer.R.lines)
         self.owners = {}
         for b, owners in slicer.comb_outputs.items():
             keep = [o for o in owners if 'init' not in o[0].syncs]
@@ -173,6 +179,49 @@ class CombWrites:
         self.walk_memo[key] = res
         return res
 
+    def statement_line(self, proc, reg, bit, t):
+        """The assignment to reg[bit] that executed at t: Slicer.comb_line, except that a branch of a `case`
+        whose labels are parameter names (`STATE_IDLE:`) is located here by the parameter values; the slicer
+        does not locate those branches and falls back to the default assignment at the top of the block."""
+        line, _ = self.S.comb_line(proc, reg, bit, t)
+        S = self.S
+
+        def selected(scope):
+            for switch in reversed(scope.switches):
+                key = (switch, t)
+                if key not in S.branch_cache:
+                    S.branch_cache[key] = S.case_at(switch, t)
+                case = S.branch_cache[key]
+                if case:
+                    inner = selected(case)
+                    if inner is not None:
+                        return inner
+            return scope if scope.assigns_bit(reg, bit) else None
+
+        owner = selected(proc)
+        if owner is None or isinstance(owner, Process) or owner.switch.is_if or not owner.switch.src:
+            return line
+        if S.body(owner)[0] is not None:
+            return line
+        region = self.case_region(owner)
+        if region is None:
+            return line
+        skip = {ln for n in owner.switches if n.src for ln in range(n.src[0], n.src[2] + 1)}
+        return S.R.find_assign(reg, region[0], region[1], skip, strict=True, blocking=True) or line
+
+    def case_region(self, case):
+        """source lines of a case item whose labels are parameter names, matched by value; None otherwise."""
+        values = set(v for v in case.values if v is not None)
+        if case.is_default or not values:
+            return None
+        for labels, _, region in self.S.R.case_items(case.switch.src[0]):
+            if labels is None:
+                continue
+            resolved = {self.params.get(x.strip()) for x in labels if isinstance(x, str)}
+            if values & resolved:
+                return region
+        return None
+
     def comb_lines(self, proc, reg, t):
         key = (proc, reg, t)
         if key not in self.lines_memo:
@@ -185,7 +234,7 @@ class CombWrites:
         by_line = {}
         for off in offsets:
             if off not in memo:
-                line, _ = self.S.comb_line(proc, reg, off, t)
+                line = self.statement_line(proc, reg, off, t)
                 memo[off] = (line, tuple(self.guards(proc, reg, off, t)))
             line, guards = memo[off]
             by_line.setdefault((line, guards), set()).add(off)
@@ -284,6 +333,22 @@ class CombWrites:
             out[k] = n
             stack.extend(self.node_memo[ck] for ck, _ in n['children'])
         return out
+
+
+def constants(lines):
+    """name -> integer value of `parameter` / `localparam` declarations whose value is a plain literal."""
+    out = {}
+    text = re.sub(r'//[^\n]*', '', '\n'.join(lines))
+    for m in re.finditer(r'\b(?:localparam|parameter)\b([^;]*);', text):
+        for name, value in re.findall(r'(\w+)\s*=\s*([^,;]+)', m.group(1)):
+            lit = LITERAL.fullmatch(value.strip())
+            if lit:
+                base, digits, dec = lit.groups()
+                try:
+                    out[name] = int(dec) if dec else int(digits.replace('_', ''), {'b': 2, 'd': 10, 'h': 16}[base.lower()])
+                except ValueError:
+                    pass
+    return out
 
 
 def key_of(node):

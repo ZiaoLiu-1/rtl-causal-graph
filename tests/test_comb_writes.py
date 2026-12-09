@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'onboard'))
 sys.path.insert(0, str(ROOT / 'pipeline'))
 import build_store as bs  # noqa: E402
-from comb_writes import compare  # noqa: E402
+from comb_writes import compare, constants  # noqa: E402
 from query import failing_checks, load_query, run  # noqa: E402
 
 QD = ROOT / 'onboard' / 'queries'
@@ -66,6 +66,11 @@ class Compare(unittest.TestCase):
         self.assertEqual(compare('0101', '0100'), 'different')
         self.assertEqual(compare('01x1', '0101'), 'unknown')
         self.assertEqual(compare('0101', None), 'unknown')
+
+    def test_constants(self):
+        src = ["localparam [1:0]", "    S_IDLE = 2'd0, // idle", "    S_RUN = 2'b10,", "    S_X = W+1;",
+               "parameter integer N = 12;", "localparam H = 8'hff_ff;"]
+        self.assertEqual(constants(src), dict(S_IDLE=0, S_RUN=2, N=12, H=0xffff))
 
 
 @unittest.skipUnless(TOOLS, 'iverilog, vvp and yosys are needed on PATH')
