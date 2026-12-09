@@ -131,8 +131,7 @@ def compiles(design, texts, td):
     td.mkdir(parents=True, exist_ok=True)
     cat = td / 'cat.v'
     bs.concat(design['sources'], [texts[s] for s in design['sources']], cat)
-    sv = bool(design.get('systemverilog'))
-    r = bs.subprocess.run(['iverilog'] + (['-g2012'] if sv else []) + ['-o', str(td / 'c.vvp'), '-s', design['top'],
+    r = bs.subprocess.run(['iverilog'] + bs.iverilog_flags(design) + ['-o', str(td / 'c.vvp'), '-s', design['top'],
                           str(cat)], capture_output=True, text=True)
     if r.returncode != 0:
         return False, (r.stderr or r.stdout).strip().split('\n')[0]

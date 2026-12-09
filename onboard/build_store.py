@@ -73,7 +73,7 @@ def load_design(path):
                       ('stimuli', list)):
         _need(cfg, key, kind, path)
     known = {'name', 'description', 'sources', 'top', 'clock', 'reset', 'outputs', 'stimuli', 'bug', 'flatten',
-             'systemverilog', 'watch', 'watch_short', 'mutate', 'graph'}
+             'systemverilog', 'watch', 'watch_short', 'mutate', 'graph', 'include_dirs'}
     unknown = sorted(set(cfg) - known)
     if unknown:
         raise OnboardError(f'{path}: unknown keys {unknown} (known: {sorted(known)})')
@@ -91,6 +91,17 @@ def load_design(path):
     if len({p.name for p in d['source_paths']}) != len(d['source_paths']):
         raise OnboardError(f'{path}: source file names must be distinct')
     d['stim_paths'] = [resolve(s, 'stimulus') for s in cfg['stimuli']]
+    inc = cfg.get('include_dirs', [])
+    if not isinstance(inc, list) or not all(isinstance(x, str) for x in inc):
+        raise OnboardError(f'{path}: "include_dirs" must be a list of folders')
+    d['include_paths'] = []
+    for rel in inc:
+        p = (base / rel).resolve()
+        if not p.is_dir():
+            raise OnboardError(f'{path}: include folder not found: {rel} (paths are relative to the config file)')
+        if re.search(r'\s', str(p)):
+            raise OnboardError(f'{path}: include folder {p} contains a space, which Yosys -I cannot take')
+        d['include_paths'].append(p)
     stems = [p.stem for p in d['stim_paths']]
     if len(set(stems)) != len(stems):
         raise OnboardError(f'{path}: stimulus file names (test ids) must be distinct: {stems}')
@@ -207,15 +218,32 @@ def rename_flatten(il):
 
 
 def read_cmd(design):
-    return 'read_verilog -sv' if design.get('systemverilog') else 'read_verilog'
+    inc = ''.join(f' -I {p}' for p in design.get('include_paths', []))     # Yosys keeps quotes in -I
+    return ('read_verilog -sv' if design.get('systemverilog') else 'read_verilog') + inc
+
+
+def iverilog_flags(design):
+    """-g2012 for SystemVerilog and one -I per include folder (`include "x.svh" is searched there)."""
+    return (['-g2012'] if design.get('systemverilog') else []) + [f'-I{p}' for p in design.get('include_paths', [])]
 
 
 def inspect_top(design, project_v):
     """Ports of the top module {name: (direction, width)} and the number of modules below it (incl. itself)."""
     with tempfile.TemporaryDirectory() as td:
         js = Path(td) / 'ports.json'
-        sh(['yosys', '-q', '-p', f'{read_cmd(design)} "{project_v}"; hierarchy -check -top {design["top"]}; proc; '
-            f'write_json "{js}"'], td, 'yosys (reading the design)')
+        try:
+            sh(['yosys', '-q', '-p', f'{read_cmd(design)} "{project_v}"; hierarchy -check -top {design["top"]}; proc; '
+                f'write_json "{js}"'], td, 'yosys (reading the design)')
+        except OnboardError as e:
+            text = str(e)
+            if "Can't open include file" in text:
+                text += ('\nhint: list the folders that hold included files under "include_dirs" in the design '
+                         'config (nested includes are searched there too)')
+            elif 'syntax error' in text and design.get('systemverilog'):
+                text += ('\nhint: Yosys read_verilog -sv supports only part of SystemVerilog; packages with '
+                         'functions (automatic variables, return), classes and interfaces are not supported. '
+                         'Replace such constructs or leave the module out.')
+            raise OnboardError(text)
         mods = json.loads(js.read_text())['modules']
     top = mods.get(design['top'])
     if top is None:
@@ -296,7 +324,7 @@ def run_side(design, project_v, ports, flatten, stim, outdir):
     d.mkdir(parents=True, exist_ok=True)
     names, rows = parse_stim(stim, ports, design['clock'])
     (d / 'tb.v').write_text(make_tb(design['top'], design['clock'], ports, names, rows))
-    iv = ['iverilog'] + (['-g2012'] if design.get('systemverilog') else []) + ['-o', 'sim.vvp', 'tb.v', str(project_v)]
+    iv = ['iverilog'] + iverilog_flags(design) + ['-o', 'sim.vvp', 'tb.v', str(project_v)]
     sh(iv, d, f'iverilog ({test})')
     sh(['vvp', '-n', 'sim.vvp', '-fst'], d, f'vvp ({test})')
     (d / 'sim.vvp').unlink()

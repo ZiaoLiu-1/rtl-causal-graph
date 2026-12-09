@@ -270,5 +270,39 @@ class ContinuousAssign(unittest.TestCase):
             self.assertNotIn(b.line, b.lines('origin_for_check')[first])
 
 
+INCLUDING = """`include "defs.vh"
+module t (
+    input  wire       clk,
+    input  wire [3:0] a,
+    output wire [3:0] q
+);
+reg [3:0] q_reg = 4'd0;
+always @(posedge clk) begin
+    q_reg <= a + `STEP;
+end
+assign q = q_reg;
+endmodule
+"""
+
+
+@unittest.skipUnless(TOOLS, 'iverilog, vvp and yosys are needed on PATH')
+class Includes(unittest.TestCase):
+    FILES = {'inc/defs.vh': '`include "more/step.vh"\n', 'inc/more/step.vh': "`define STEP 4'd1\n"}
+
+    def test_include_dirs_with_a_nested_include(self):
+        with tempfile.TemporaryDirectory() as td:
+            b = Built(td, INCLUDING, 'inputs: a\n1 1\n1 3\n2 5\n', 'q_reg <= a + `STEP;', 'q_reg <= a - `STEP;', ['q'],
+                      files=self.FILES, extra={'include_dirs': ['inc']})
+            self.assertEqual(b.rc, 0, b.stdout + b.stderr)
+            self.assertEqual(set().union(*b.lines('origin_with_comb').values()), {b.line})
+
+    def test_missing_include_dir_says_what_to_do(self):
+        with tempfile.TemporaryDirectory() as td:
+            b = Built(td, INCLUDING, 'inputs: a\n2 1\n', 'q_reg <= a + `STEP;', 'q_reg <= a - `STEP;', ['q'],
+                      files=self.FILES)
+            self.assertNotEqual(b.rc, 0)
+            self.assertIn('include_dirs', b.stderr)
+
+
 if __name__ == '__main__':
     unittest.main()
