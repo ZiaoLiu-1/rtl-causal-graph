@@ -41,8 +41,10 @@ EVERY = [(836, 'data_reg <= data_next;', f'{SRC}:836'), (861, 'sda_o_reg <= sda_
 ORIGIN = dict(signal='data_reg', edge=97, line=836, value='0x25', golden='0xa5', inputs=3, hops=2,
               source=f'{SRC}:836')
 COMB = dict(signal='data_next', edge=97, line=PLANTED_LINE, kind='comb', written_at=CLOCKED_WRITE, hops=2,
+            diff_inputs=0, lines_named=1, confidence='clean',
             source=f'{SRC}:{PLANTED_LINE}')
 COMB_GUARDS = dict(signal='data_next', edge=97, line=PLANTED_LINE, kind='comb', guards=[324, 329, 522], hops=2,
+                   diff_inputs=0, lines_named=1, confidence='clean',
                    source=f'{SRC}:{PLANTED_LINE}', guards_source=[f'{SRC}:324', f'{SRC}:329', f'{SRC}:522'])
 GUARDS = dict(signal='data_reg', edge=97, line=836, guards=[522, 329, 324], hops=2, source=f'{SRC}:836',
               guards_source=[f'{SRC}:522', f'{SRC}:329', f'{SRC}:324'])
