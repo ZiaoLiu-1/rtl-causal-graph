@@ -1,0 +1,92 @@
+{
+ "chosen_rule": "kind: condition > comb > write, then query order (find_origin)",
+ "rules": {
+  "query order (hops, edge descending, line)": {
+   "checks_hit": 1062,
+   "checks": 1594,
+   "bugs_at_least_half": 27,
+   "bugs": 40,
+   "checks_hit_without_i2c_slave__b01_clocked": 322,
+   "checks_without_i2c_slave__b01_clocked": 854
+  },
+  "kind: condition > comb > write, then query order (find_origin)": {
+   "checks_hit": 1070,
+   "checks": 1594,
+   "bugs_at_least_half": 28,
+   "bugs": 40,
+   "checks_hit_without_i2c_slave__b01_clocked": 330,
+   "checks_without_i2c_slave__b01_clocked": 854
+  },
+  "clean confidence first, then kind, then query order": {
+   "checks_hit": 1070,
+   "checks": 1594,
+   "bugs_at_least_half": 28,
+   "bugs": 40,
+   "checks_hit_without_i2c_slave__b01_clocked": 330,
+   "checks_without_i2c_slave__b01_clocked": 854
+  },
+  "fewest hops, then kind": {
+   "checks_hit": 1064,
+   "checks": 1594,
+   "bugs_at_least_half": 27,
+   "bugs": 40,
+   "checks_hit_without_i2c_slave__b01_clocked": 324,
+   "checks_without_i2c_slave__b01_clocked": 854
+  },
+  "most hops, then query order": {
+   "checks_hit": 1070,
+   "checks": 1594,
+   "bugs_at_least_half": 28,
+   "bugs": 40,
+   "checks_hit_without_i2c_slave__b01_clocked": 330,
+   "checks_without_i2c_slave__b01_clocked": 854
+  },
+  "earliest edge, then query order": {
+   "checks_hit": 1070,
+   "checks": 1594,
+   "bugs_at_least_half": 28,
+   "bugs": 40,
+   "checks_hit_without_i2c_slave__b01_clocked": 330,
+   "checks_without_i2c_slave__b01_clocked": 854
+  },
+  "kind, then earliest edge": {
+   "checks_hit": 1070,
+   "checks": 1594,
+   "bugs_at_least_half": 28,
+   "bugs": 40,
+   "checks_hit_without_i2c_slave__b01_clocked": 330,
+   "checks_without_i2c_slave__b01_clocked": 854
+  },
+  "any row names it (upper bound)": {
+   "checks_hit": 1070,
+   "checks": 1594,
+   "bugs_at_least_half": 28,
+   "bugs": 40,
+   "checks_hit_without_i2c_slave__b01_clocked": 330,
+   "checks_without_i2c_slave__b01_clocked": 854
+  }
+ },
+ "stores": 40,
+ "failing_checks": 1594,
+ "confidence_of_lead_row": {
+  "clean_right": 968,
+  "clean_wrong": 118,
+  "no_row": 125,
+  "other_wrong": 281,
+  "other_right": 102
+ },
+ "lead_row_labels": {
+  "clean": 1086,
+  "inputs_differ": 148,
+  "partial": 66,
+  "comb_unresolved": 160,
+  "tied": 9
+ },
+ "clean_but_wrong_by_store": {
+  "spi_master_orig__b02_comb": 48,
+  "spimemio__b02_comb": 39,
+  "spimemio__b03b_cond": 25,
+  "serv_sub__b01b_clocked": 5,
+  "arbiter__b02b_comb_assign": 1
+ }
+}

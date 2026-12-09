@@ -1,0 +1,5 @@
+obs lookup: [{"id": "p03_branches:mem_addr:122", "n": 334, "fail": true}]
+origin_for_check | as-is (with // comments): [{"signal": "reg_out", "edge": 121, "line": 1806, "value": "0x00000004", "golden": "0x00000014", "inputs": 3, "hops": 1, "n": 1}]
+origin_for_check | comments stripped (as query.py does): [{"signal": "reg_out", "edge": 121, "line": 1806, "value": "0x00000004", "golden": "0x00000014", "inputs": 3, "hops": 1, "n": 1}]
+origin_with_comb | as-is (with // comments): [{"signal": "reg_out", "edge": 121, "line": 1806, "kind": "write", "written_at": 1806, "hops": 1, "n": 1, "diff_inputs": null, "lines_named": 1, "confidence": "unrated"}]
+origin_with_comb | comments stripped (as query.py does): [{"signal": "reg_out", "edge": 121, "line": 1806, "kind": "write", "written_at": 1806, "hops": 1, "n": 1, "diff_inputs": null, "lines_named": 1, "confidence": "unrated"}]
