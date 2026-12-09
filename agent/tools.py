@@ -35,7 +35,7 @@ EMBEDDED_QUERIES = {
         "{delta: 'different'}) WHERE EXISTS { (e)-[:CAUSED_BY]->(:Event) } AND NOT EXISTS { MATCH "
         "(e)-[:CAUSED_BY]->(x:Event) WHERE x.delta <> 'same' } MATCH (e)-[:AT]->(l:Line) RETURN e.signal AS "
         "signal, e.edge AS edge, l.no AS line, e.value AS value, e.ref_value AS golden, COUNT { "
-        "(e)-[:CAUSED_BY]->() } AS inputs, length(p) AS hops ORDER BY hops, edge DESC"),
+        "(e)-[:CAUSED_BY]->() } AS inputs, length(p) AS hops, e.n AS n ORDER BY hops, edge DESC"),
     'origin_with_guards': (
         "MATCH (:Obs {id: $obs})-[:ROOT_EVENT]->(r:Event)\n"
         "MATCH p = ANY SHORTEST (r)-[:CAUSED_BY]->*(e:Event {delta: 'different'})\n"
@@ -44,10 +44,10 @@ EMBEDDED_QUERIES = {
         "MATCH (e)-[:AT]->(l:Line)\n"
         "OPTIONAL MATCH (e)-[g:CAUSED_BY {via_kind: 'control'}]->(:Event)\n"
         "WITH e, l, p, collect(DISTINCT g.via_line) AS guards\n"
-        "RETURN e.signal AS signal, e.edge AS edge, l.no AS line, guards, length(p) AS hops\n"
+        "RETURN e.signal AS signal, e.edge AS edge, l.no AS line, guards, length(p) AS hops, e.n AS n\n"
         "ORDER BY hops, edge DESC"),
 }
-COMB_QUERIES = ('origin_with_comb', 'origin_with_comb_guards')  # run only when the files and CombWrite nodes exist
+BEST_QUERIES = ('origin_with_comb', 'origin_with_comb_guards')  # the best origin, whenever the files exist
 
 
 def _onboard_query_module():
@@ -227,11 +227,12 @@ SPECS = [
        'causes (earlier register writes) with values, source lines and whether each fed the value (data) or '
        'decided a branch (control).', {'obs': INT}, ['obs']),
     fn('find_origin', 'Call this first for "why is this output wrong" questions. Runs the divergence-origin '
-       'query on one failing check: the nearest write on the cause path whose value differs from the reference '
-       'run while all its recorded inputs match it, and, where the store records combinational logic, the changed '
-       'combinational statement that write stored. The result starts with answer_lead (the sentence to begin '
-       'the answer with) and answer (the origin to report, preferring the combinational one, with answer.cite, '
-       'the event to cite in submit_claim). The raw query rows follow. No answer means no origin row.',
+       'queries on one failing check: the nearest write on the cause path whose value differs from the reference '
+       'run while all its recorded inputs match it, and, where the store records them, the changed '
+       'combinational statement or the if/case condition that took another branch before that write. The result '
+       'starts with answer_lead (the sentence to begin the answer with) and answer (the origin to report, with '
+       'answer.cite, the clocked write to cite in submit_claim). The raw query rows follow. No answer means no '
+       'origin row.',
        {'obs': INT}, ['obs']),
     fn('trace_value', 'Use when find_origin found no origin, or for supporting detail. Follow the wrong value back '
        'through the cause graph for as long as it is copied unchanged from one register to the next. Reports the recorded endpoint, its inputs and guards, and whether '
@@ -271,6 +272,7 @@ class Tools:
     def __init__(self, graph, case_id='', on_probe_persisted=None, source_store=None):
         self.g = graph
         self.source_store = source_store  # the store as opened (its .files.json sidecar sits beside it)
+        self._linemap = None
         self.case_id = case_id or graph.q('Case identifier', 'MATCH (m:CaseMeta) RETURN m.id AS id')[0]['id']
         self.actions = []
         self._on_probe_persisted = on_probe_persisted
@@ -436,7 +438,7 @@ class Tools:
         if not found:
             raise ValueError(f'no observation {obs}')
         obs_id = found[0]['id']
-        linemap = ONBOARD_QUERY.load_linemap(self.source_store or self.g.path) if ONBOARD_QUERY else None
+        self._linemap = ONBOARD_QUERY.load_linemap(self.source_store or self.g.path) if ONBOARD_QUERY else None
         annotate = ONBOARD_QUERY.annotate if ONBOARD_QUERY else (lambda row, _lm: row)
         sources, out = {}, {'obs': obs, 'obs_id': obs_id, 'failing': found[0]['fail']}
 
@@ -445,22 +447,27 @@ class Tools:
             if cypher is None:
                 return None
             sources[name] = source
-            rows = [annotate(r, linemap) for r in self.g.q(f'Divergence origin ({name})', cypher, obs=obs_id)]
+            rows = [annotate(r, self._linemap) for r in self.g.q(f'Divergence origin ({name})', cypher, obs=obs_id)]
             out[key] = rows
             return rows
 
         for row in run('origin_for_check', 'origin') or []:
-            ns = self.origin_event(obs_id, row['line'], row['signal'], row['edge'])
-            row['n'] = ns[0] if len(ns) == 1 else None
-            if len(ns) > 1:
-                row['n_candidates'] = ns
+            if row.get('n') is None:  # a query file without the n column: find the write's event number
+                ns = self.origin_event(obs_id, row['line'], row['signal'], row['edge'])
+                row['n'] = ns[0] if len(ns) == 1 else None
+                if len(ns) > 1:
+                    row['n_candidates'] = ns
         run('origin_with_guards', 'origin_guards')
-        comb = self.g.q('Combinational nodes in this store', 'MATCH (c:CombWrite) RETURN count(c) AS c')[0]['c']
-        if comb and all(origin_query(name)[0] for name in COMB_QUERIES):
-            for row in run('origin_with_comb', 'comb_origin') or []:
-                ns = self.origin_event(obs_id, row['written_at'])
-                row['write_n'] = ns[0] if len(ns) == 1 else None
-            run('origin_with_comb_guards', 'comb_origin_guards')
+        # origin_with_comb names the statement or condition where the divergence starts (kind write, comb or
+        # condition) on any store; on stores without CombWrite nodes or changed guards it gives the plain rows.
+        if origin_query(BEST_QUERIES[0])[0]:
+            for row in run('origin_with_comb', 'best_origin') or []:
+                if row.get('n') is None:
+                    ns = self.origin_event(obs_id, row['written_at'])
+                    row['n'] = ns[0] if len(ns) == 1 else None
+                row['written_at_source'] = self.source_of(row.get('written_at'))
+            if origin_query(BEST_QUERIES[1])[0]:
+                run('origin_with_comb_guards', 'best_origin_guards')
         out['query_source'] = sources
         answer = self.origin_answer(obs_id, out)
         if answer is None:
@@ -471,70 +478,88 @@ class Tools:
         # The answer first: the model reads the tool result top-down.
         return {**lead, **out}
 
-    def origin_answer(self, obs_id, out):
-        """The one origin the answer should lead with: the combinational origin when the store records one,
-        else the first plain origin row. Includes a ready lead sentence and the event to cite."""
-        plain, comb = out.get('origin') or [], out.get('comb_origin') or []
-        if not plain and not comb:
+    def source_of(self, line):
+        if ONBOARD_QUERY is None or not self._linemap or line is None:
             return None
+        return ONBOARD_QUERY.source_of(self._linemap, line)
 
-        def where(row):
-            if not row.get('source'):
-                return f"line {row['line']}"
-            if row['source'].rsplit(':', 1)[-1] == str(row['line']):
-                return f"`{row['source']}`"
-            return f"`{row['source']}` (store line {row['line']})"
+    def origin_answer(self, obs_id, out):
+        """The one origin the answer should lead with: the first origin_with_comb row (a changed condition, a
+        combinational statement, or the write itself), else the first plain origin row. Includes a ready lead
+        sentence and the clocked write to cite."""
+        best = [r for r in out.get('best_origin') or [] if r.get('n') is not None]
+        plain = [r for r in out.get('origin') or [] if r.get('n') is not None]
+        if best:
+            row = best[0]
+            kind, n, at = row['kind'], row['n'], row['line']
+        elif plain:
+            row = plain[0]
+            kind, n, at = 'write', row['n'], row['line']
+        else:
+            return None
+        writes = self.g.q('Origin write', """
+            MATCH (e:Event {obs: $obs, n: $n}) OPTIONAL MATCH (e)-[:AT]->(l:Line)
+            RETURN e.signal AS signal, e.value AS value, e.ref_value AS golden, l.no AS line""", obs=obs_id, n=n)
+        if not writes:
+            return None
+        w = writes[0]
+        write = {'signal': w['signal'], 'line': w['line'], 'source': self.source_of(w['line']), 'event_n': n,
+                 'value': w['value'], 'golden': w['golden']}
+
+        def where(line, source):
+            if not source:
+                return f"line {line}"
+            if source.rsplit(':', 1)[-1] == str(line):
+                return f"`{source}`"
+            return f"`{source}` (store line {line})"
 
         def statement(line):
             rows = self.g.q('Origin statement text', 'MATCH (l:Line {no: $no}) RETURN l.text AS text', no=line)
             return ' '.join((rows[0]['text'] or '').split()) if rows else ''
 
-        if comb:
-            row = comb[0]
-            write = next((r for r in plain if r.get('n') is not None and r['n'] == row.get('write_n')),
-                         next((r for r in plain if r['line'] == row['written_at']), None))
+        hops = f"{row['hops']} hop{'s' if row['hops'] != 1 else ''} from the failing pin"
+        answer = {'kind': kind, 'line': at, 'source': self.source_of(at), 'statement': statement(at),
+                  'hops': row['hops'], 'written_to': write}
+        here, reg = where(at, answer['source']), where(write['line'], write['source'])
+        if kind == 'comb':
             vals = self.g.q('Combinational value at the origin', """
                 MATCH (c:CombWrite {obs: $obs, signal: $signal, edge: $edge})
                 RETURN c.value AS value, c.ref_value AS golden LIMIT 1""",
                 obs=obs_id, signal=row['signal'], edge=row['edge'])
             value, golden = (vals[0]['value'], vals[0]['golden']) if vals else (None, None)
-            if write is None and row.get('write_n') is not None:
-                write = {'signal': None, 'line': row['written_at'], 'n': row['write_n'], 'value': None}
-            answer = {'kind': 'combinational', 'signal': row['signal'], 'line': row['line'],
-                      'source': row.get('source'), 'statement': statement(row['line']),
-                      'value': value, 'golden': golden, 'hops': row['hops'],
-                      'written_to': write and {'signal': write.get('signal'), 'line': write['line'],
-                                               'source': write.get('source'), 'event_n': write.get('n')},
-                      'basis': 'internal reference comparison: this combinational value differs from the reference '
-                               'run while every input of its statement matches it',
-                      'cite_note': 'The cited event is the clocked write of this value; the combinational line is '
-                                   "derived from the graph's CombWrite record and is not itself validated."}
-            cite = write
+            answer.update(signal=row['signal'], value=value, golden=golden,
+                          basis='internal reference comparison: this combinational value differs from the reference '
+                                'run while every input of its statement matches it',
+                          cite_note='The cited event is the clocked write of this value; the combinational line is '
+                                    "derived from the graph's CombWrite record and is not itself validated.")
+            values = (f"`{row['signal']}` is {value} where the reference run has {golden}" if value is not None
+                      else f"`{row['signal']}` differs from the reference run")
+            lead = (f"Divergence origin: {here} `{answer['statement']}`: {values}; written to `{write['signal']}` "
+                    f"at {reg}, {hops}.")
+        elif kind == 'condition':
+            answer.update(signal=row['signal'], value=write['value'], golden=write['golden'],
+                          basis='internal reference comparison: this condition took another branch than in the '
+                                'reference run while the signals it reads match it',
+                          cite_note='The cited event is the clocked write this condition feeds; the condition line '
+                                    "is derived from the graph's recorded changed guards and is not itself "
+                                    'validated.')
+            lead = (f"Divergence origin: the condition at {here} `{answer['statement']}` took a different branch "
+                    f"than in the reference run while the signals it reads match; it feeds the write to "
+                    f"`{write['signal']}` at {reg} ({write['value']} where the reference run has "
+                    f"{write['golden']}), {hops}.")
         else:
-            row = plain[0]
-            answer = {'kind': 'write', 'signal': row['signal'], 'line': row['line'], 'source': row.get('source'),
-                      'statement': statement(row['line']), 'value': row['value'], 'golden': row['golden'],
-                      'hops': row['hops'],
-                      'basis': 'internal reference comparison: this write differs from the reference run while '
-                               'all its recorded inputs match it'}
-            cite = row
-        if cite and cite.get('n') is not None and cite.get('value') is not None:
-            answer['cite'] = {'kind': 'event_value', 'obs_id': obs_id, 'event_n': cite['n'], 'field': 'value',
-                              'value': cite['value']}
-        hops = f"{answer['hops']} hop{'s' if answer['hops'] != 1 else ''} from the failing pin"
-        values = (f"`{answer['signal']}` is {answer['value']} where the reference run has {answer['golden']}"
-                  if answer['value'] is not None else f"`{answer['signal']}` differs from the reference run")
-        lead = f"Divergence origin: {where(answer)} `{answer['statement']}`: {values}"
-        if answer['kind'] == 'combinational' and answer['written_to']:
-            w = answer['written_to']
-            reg = f"`{w['signal']}` " if w['signal'] else ''
-            lead += f"; written to {reg}at {where(w)}, {hops}."
-        else:
-            lead += f", {hops}."
-        answer['lead'] = lead
-        others = len(comb or plain) - 1
+            answer.update(signal=write['signal'], value=write['value'], golden=write['golden'],
+                          basis='internal reference comparison: this write differs from the reference run while '
+                                'all its recorded inputs match it')
+            lead = (f"Divergence origin: {here} `{answer['statement']}`: `{write['signal']}` is {write['value']} "
+                    f"where the reference run has {write['golden']}, {hops}.")
+        if write['value'] is not None:
+            answer['cite'] = {'kind': 'event_value', 'obs_id': obs_id, 'event_n': n, 'field': 'value',
+                              'value': write['value']}
+        others = [r for r in (best or plain)[1:]]
         if others:
-            answer['other_rows'] = others
+            answer['other_lines'] = sorted({where(r['line'], self.source_of(r['line'])) for r in others})
+        answer['lead'] = lead
         return answer
 
     def t_find_cause_paths(self, obs, to_line=None, to_signal=None, data_only=False, limit=3):
