@@ -50,6 +50,18 @@ On the hosted demo (GitHub Pages) there is no server, so the Model panel shows n
 - In Docker the server listens on `0.0.0.0` inside the container, and `docker-compose.yml` publishes port 8000 on `127.0.0.1` only. Requests from your browser then carry `Host: 127.0.0.1:8000` or `localhost:8000` and pass the check. If you publish the port on another interface and open the page by a LAN address, the Model panel's requests are refused; set `OPENAI_API_KEY` instead.
 - Scripted mode (`--scripted`) and DV sessions (`--workflow-role DV`) refuse these endpoints: scripted mode never calls a model, and a DV session has no live Ask.
 
+### Check a real key from the command line
+
+```bash
+python3 scripts/live_model_check.py --env-file ~/Desktop/.env
+```
+
+The script reads `OPENAI_API_KEY` from the file (or from the environment if you leave out `--env-file`), starts the local server itself with no key in its environment, and then does what the Model panel and Ask do: test the key, list the models, and for each suggested model run one Ask on a failing check of the PicoRV32 m06 case, the UART store and the I2C store, check each claim with the Claim Validator, and send one deliberately false claim that must be refused with 422. It then forgets the key and confirms that the server holds none. That is a handful of small requests per model. `--quick` runs only the first usable model on m06; `--models`, `--stores` and `--out` change the scope and the result file name (`live_model_check.json` by default).
+
+The result file and the table on screen hold no key. Before it finishes, the script searches the file, the table and the server logs for the key and for every 12-character piece of it, and deletes the file with a non-zero exit if it finds any. The exit code is 0 only if every model produced at least one validator-supported claim on at least one store. The UART and I2C stores are not archived runs: their claims are checked under the `local_store` scope (the store file the script's server was started on), and the table's `scope` column shows `archived_suite` or `local_store` for each claim. The `origin` column is the line `onboard/queries/origin_for_check.cypher` returns for the check (run by `onboard/query.py`, not by the model), and `origin_line_named` says whether the answer names it (`L98`, `line 98` and ``line `98` `` count). `--asks N` repeats each Ask N times and prints, per model and store, k/N supported and k/N naming the origin line.
+
+**Claim scopes.** `archived_suite` covers the three shipped PicoRV32 stores, pinned by store and RTL SHA-256 in `agent/claim_validator.py`. `local_store` covers the single store given with `--store`: the server pins its file SHA-256 and the SHA-256 of its `Line` texts when it starts, reports them as `claim_scope` in `/api/status`, and gives them to the model as the citation scope. A claim must cite exactly these values; if the file changes after start, every claim about it returns `SCOPE_UNVERIFIED`. Both scopes apply the same claim rules. A `local_store` result shows that the claim matches the store's recorded data; it does not check the store against an independent netlist or clock, and it says nothing about whether the store was built correctly.
+
 | Mode | How to run | What it shows | Model call |
 |---|---|---|---|
 | Scripted | `agent/server.py --scripted` (see the [DV → RTL → DV walkthrough](WALKTHROUGH.md)) | A fixed tool sequence. Answers start with “Scripted test run, no language model.” | None |

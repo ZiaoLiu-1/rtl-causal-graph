@@ -1,0 +1,212 @@
+"""The Ask agent's find_origin tool and the claim retry loop, end to end against tests/openai_stub.py.
+
+find_origin runs onboard/queries/origin_for_check.cypher and origin_with_guards.cypher (embedded copies only
+when a file is missing), and origin_with_comb*.cypher when those files exist and the store has CombWrite nodes.
+The loops: m06 (archived_suite, origin line 1806), UART (local_store, store line 98 = rtl/uart_tx.v:97) and an
+I2C store with CombWrite nodes (comb line 524, clocked write 836). That I2C store and its two query files come
+from the fable/general branch until it is merged here (then the shipped files are used); without either the
+I2C test is skipped. Stores are copied before a server starts on them.
+"""
+from contextlib import closing
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'agent'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import claim_validator as validator  # noqa: E402
+import tools  # noqa: E402
+import workspace_store as ws  # noqa: E402
+from openai_stub import OpenAIStub  # noqa: E402
+from test_claim_validator_local import FAKE_KEY, Server  # noqa: E402
+
+ROOT = ws.ROOT
+QUERIES = ROOT / 'onboard' / 'queries'
+COMB_FILES = ('origin_with_comb.cypher', 'origin_with_comb_guards.cypher')
+UART = dict(case='uart_loop-h01', store=ROOT / 'examples/uart/stores/uart_loop-h01.rl', obs_n=50,
+            obs='t02_binary:m_axis_tdata:86')
+I2C_OBS, I2C_OBS_N = 't01_write:sda_o:98', 95
+M06_OBS_N = 334
+QUESTION = 'Why is this output wrong?'
+
+
+def comb_fixture(tmp):
+    """(store, query dir) for an I2C store with CombWrite nodes and the comb query files, or None."""
+    store, queries = tmp / 'i2c_master-b01.rl', tmp / 'queries'
+    shipped = ROOT / 'examples/i2c/stores/i2c_master-b01.rl'
+    queries.mkdir()
+    for f in QUERIES.glob('*.cypher'):
+        shutil.copyfile(f, queries / f.name)
+    if all((QUERIES / f).is_file() for f in COMB_FILES) and comb_count(shipped):
+        shutil.copyfile(shipped, store)
+        shutil.copyfile(shipped.with_name('i2c_master-b01.files.json'), tmp / 'i2c_master-b01.files.json')
+        return store, queries
+    wanted = {store: 'examples/i2c/stores/i2c_master-b01.rl',
+              tmp / 'i2c_master-b01.files.json': 'examples/i2c/stores/i2c_master-b01.files.json',
+              **{queries / f: f'onboard/queries/{f}' for f in COMB_FILES}}
+    for dest, rel in wanted.items():
+        got = subprocess.run(['git', 'show', f'fable/general:{rel}'], cwd=ROOT, capture_output=True, timeout=60)
+        if got.returncode:
+            return None
+        dest.write_bytes(got.stdout)
+    return (store, queries) if comb_count(store) else None
+
+
+def comb_count(store):
+    if not store.is_file():
+        return 0
+    with closing(ws._require_relate().connect(str(store), read_only=True)) as db:
+        return ws._q(db, 'MATCH (c:CombWrite) RETURN count(c) AS c')[0]['c']
+
+
+def origin_steps(ask):
+    return [s for s in ask['steps'] if s['tool'] == 'find_origin']
+
+
+class FindOriginToolTests(unittest.TestCase):
+    """In-process, on the shipped UART store opened read-only."""
+
+    def setUp(self):
+        self.before = ws._sha256_file(UART['store'])
+        self.graph = tools.CaseGraph(UART['store'], custom=True)
+        self.addCleanup(self.graph.close)
+        self.tools = tools.Tools(self.graph, case_id=UART['case'], source_store=UART['store'])
+
+    def tearDown(self):
+        self.assertEqual(ws._sha256_file(UART['store']), self.before)
+
+    def test_origin_rows_from_the_query_files(self):
+        res = self.tools.call('find_origin', {'obs': UART['obs_n']})
+        self.assertEqual(res['query_source'], {
+            'origin_for_check': 'file onboard/queries/origin_for_check.cypher',
+            'origin_with_guards': 'file onboard/queries/origin_with_guards.cypher'})
+        [row] = res['origin']
+        self.assertEqual((row['line'], row['source'], row['hops'], row['signal'], row['value'], row['golden']),
+                         (98, 'rtl/uart_tx.v:97', 12, 'uart_inst.uart_tx_inst.data_reg', '0x125', '0x1a5'))
+        self.assertEqual(res['origin_guards'][0]['guards_source'], ['rtl/uart_tx.v:89', 'rtl/uart_tx.v:86'])
+        self.assertNotIn('comb_origin', res)
+        names = [entry['name'] for entry in self.graph.log]  # the page shows these queries
+        self.assertIn('Divergence origin (origin_for_check)', names)
+        self.assertIn('Divergence origin (origin_with_guards)', names)
+        # The origin event belongs to the cited check: its n validates under the local scope.
+        with patch.dict(validator.LOCAL_SCOPES, clear=True):
+            validator.pin_local_store(UART['case'], UART['store'])
+            scope = validator.citation_scope(UART['case'], UART['store'])
+            claim = {'kind': 'event_value', **scope, 'obs_id': UART['obs'], 'event_n': row['n'],
+                     'field': 'value', 'value': row['value']}
+            res = validator.validate(UART['case'], UART['store'], claim)
+        self.assertEqual((res['status'], res['reason'], res['evidence_rows'][0]['line']),
+                         ('supported', 'VALUE_MATCH', 98))
+
+    def test_embedded_copies_match_the_files_and_are_used_when_files_are_missing(self):
+        for name, text in tools.EMBEDDED_QUERIES.items():
+            with self.subTest(name):
+                self.assertEqual(' '.join(text.split()),
+                                 ' '.join(tools.ONBOARD_QUERY.load_query(QUERIES / f'{name}.cypher').split()))
+        with tempfile.TemporaryDirectory() as empty, patch.object(tools, 'QUERY_DIR', Path(empty)):
+            res = self.tools.call('find_origin', {'obs': UART['obs_n']})
+        self.assertEqual(res['origin'][0]['line'], 98)
+        self.assertTrue(all(src.startswith('embedded copy') for src in res['query_source'].values()))
+
+    def test_no_origin_row_is_said_plainly(self):
+        passing = self.graph.q('A passing check', 'MATCH (o:Obs {fail: false}) RETURN o.n AS n LIMIT 1')[0]['n']
+        res = self.tools.call('find_origin', {'obs': passing})
+        self.assertEqual(res['origin'], [])
+        self.assertIn('no row', res['note'])
+
+    def test_claim_schema_names_the_allowed_literals(self):
+        spec = next(t for t in tools.SPECS if t['name'] == 'submit_claim')
+        props = spec['parameters']['properties']
+        self.assertEqual(props['field']['enum'], list(validator.FIELDS))
+        self.assertEqual(props['kind']['enum'], ['event_value', 'upstream_path'])
+        self.assertIs(spec['parameters']['additionalProperties'], False)
+        self.assertIn('find_origin', [t['name'] for t in tools.SPECS])
+
+
+class OriginLoopHttpTests(unittest.TestCase):
+    """Server subprocesses against the stub: find_origin, then a claim on the origin event."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.stub = OpenAIStub([FAKE_KEY], origin_checks={'p03_branches:mem_addr:122', UART['obs'], I2C_OBS}).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.stub.stop()
+
+    def setUp(self):
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.stub.bad_field_first = False
+
+    def start(self, store=None, query_dir=None):
+        srv = Server(self.tmp, store, self.stub.base_url, query_dir=query_dir)
+        self.addCleanup(srv.stop)
+        self.assertEqual(srv.post('/api/model/connect', {'key': FAKE_KEY})[0], 200)
+        return srv
+
+    def ask(self, srv, case, obs_n):
+        code, ask = srv.post('/api/ask', {'case': case, 'page': {'obs': obs_n}, 'question': QUESTION})
+        self.assertEqual(code, 200, ask)
+        return ask
+
+    def assert_loop(self, ask, line, scope_kind):
+        self.assertEqual([s['tool'] for s in ask['steps']], ['find_origin', 'submit_claim'])
+        [origin] = origin_steps(ask)[0]['origin_evidence']['origin']
+        self.assertEqual(origin['line'], line)
+        self.assertEqual(ask['proposed_claim']['claim']['event_n'], origin['n'])
+        self.assertEqual(ask['proposed_claim']['claim']['value'], origin['value'])
+        validation = ask['claim_validation']
+        self.assertEqual((validation['status'], validation['reason'], validation['scope']['kind']),
+                         ('supported', 'VALUE_MATCH', scope_kind))
+        self.assertEqual(validation['evidence_rows'][0]['line'], line)
+        self.assertIn(f'line `{line}`', ask['answer'])
+        return origin_steps(ask)[0]['origin_evidence']
+
+    def test_m06_origin_loop(self):
+        srv = self.start()
+        self.assert_loop(self.ask(srv, 'picorv32-m06', M06_OBS_N), 1806, 'archived_suite')
+
+    def test_uart_origin_loop_and_claim_retry(self):
+        store = self.tmp / UART['store'].name
+        shutil.copyfile(UART['store'], store)
+        shutil.copyfile(UART['store'].with_name('uart_loop-h01.files.json'), self.tmp / 'uart_loop-h01.files.json')
+        srv = self.start(store)
+        evidence = self.assert_loop(self.ask(srv, UART['case'], UART['obs_n']), 98, 'local_store')
+        self.assertEqual((evidence['origin'][0]['source'], evidence['origin'][0]['hops']), ('rtl/uart_tx.v:97', 12))
+
+        # The cheapest-model failure: the signal name in `field`. The refusal goes back to the model with the
+        # allowed literals, the model resubmits, and both claims stay in the steps.
+        self.stub.bad_field_first = True
+        ask = self.ask(srv, UART['case'], UART['obs_n'])
+        claims = [s for s in ask['steps'] if s['tool'] == 'submit_claim']
+        self.assertEqual(len(claims), 2)
+        self.assertEqual(claims[0]['args']['field'], 'uart_inst.uart_tx_inst.data_reg')
+        self.assertEqual(claims[0]['claim_validation']['reason'], 'INVALID_FIELD')
+        self.assertEqual(claims[0]['claim_validation']['allowed'], {'field': ['value', 'pre_value', 'ref_value']})
+        self.assertEqual((claims[1]['args']['field'], claims[1]['claim_validation']['status']), ('value', 'supported'))
+        self.assertEqual((ask['claim_validation']['status'], ask['proposed_claim']['claim']['field']),
+                         ('supported', 'value'))
+        self.assertIn('line `98`', ask['answer'])
+
+    def test_i2c_combinational_origin_loop(self):
+        fixture = comb_fixture(self.tmp)
+        if fixture is None:
+            self.skipTest('no I2C store with CombWrite nodes and comb query files (fable/general not available)')
+        store, queries = fixture
+        srv = self.start(store, query_dir=queries)
+        evidence = self.assert_loop(self.ask(srv, 'i2c_master-b01', I2C_OBS_N), 836, 'local_store')
+        [comb] = evidence['comb_origin']
+        self.assertEqual((comb['line'], comb['kind'], comb['written_at'], comb['source']),
+                         (524, 'comb', 836, 'rtl/i2c_master.v:524'))
+        self.assertEqual(comb['write_n'], evidence['origin'][0]['n'])
+        self.assertEqual(set(evidence['query_source']),
+                         {'origin_for_check', 'origin_with_guards', 'origin_with_comb', 'origin_with_comb_guards'})
+
+
+if __name__ == '__main__':
+    unittest.main()

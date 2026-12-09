@@ -37,7 +37,7 @@ export function workspaceWorkflowProvenance(state, bug) {
     if (receipt?.status !== 'supported' || !object(receipt.claim)) return verdict;
     const { claim } = receipt;
     verdict.claim_receipt = {
-      ...select(receipt, 'claim input_source model query_id status reason evidence_rows'),
+      ...select(receipt, 'claim input_source model query_id status reason evidence_rows scope'),
       bindings: {
         bug_id: bug.id, verdict_id: v.id, run_id: claim.run_id,
         revision_id: bug.revision_id, revision_sha: claim.revision_sha, obs_id: claim.obs_id,

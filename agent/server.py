@@ -59,11 +59,17 @@ output pin value), and CAUSED_BY edges lead from each register write back to the
 each attached to the source line that made it (AT). Edges are clock edges; values are hex.
 
 How to work:
-- Submit one structured citation with submit_claim using the page citation scope and exact values or event path
-  from the tools. Report its validation outcome. Keep the free-text diagnosis a hypothesis.
+- Submit one structured citation with submit_claim. Copy case_id, revision_sha, run_id and obs_id exactly from
+  citation_scope in the page state, and take exact values or event path from the tools. Report its validation
+  outcome and its scope label. Keep the free-text diagnosis a hypothesis.
 - Ground every claim in tool results. Quote signal names, edges, values and line numbers exactly as returned.
 - If the user does not name a failure, use the one open in the page (given in the page state); otherwise call
   list_failures and pick the earliest one that matches.
+- For "why is this output wrong" questions, call find_origin first. Report the origin line (and its source
+  file:line when given) and how many hops from the failing pin it is, and cite its event n in submit_claim. If it
+  returns no origin row, say so plainly, then use trace_value.
+- If submit_claim is rejected (for example INVALID_FIELD), fix the claim using the allowed values in the result
+  and submit it again.
 - For a data path, use trace_value. Report its classification, recorded inputs and guards, and whether
   it used internal reference comparison. Keep hold dependencies and structural pin drivers distinct from
   reference divergence candidates.
@@ -290,6 +296,8 @@ def prepare_custom_store(store_path: Path):
         'store': store_path,
         'cases_json': json.dumps([entry], indent=2).encode(),
         'data_dir': data_dir,
+        # The local claim scope: this store's SHA-256 and Line-text RTL SHA-256, pinned now.
+        'claim_scope': claim_validator.pin_local_store(case_id, store_path),
     }
     return entry
 
@@ -386,11 +394,13 @@ def _run_agent(case_id, question, page, scripted):
         tools.g.log = old_log
         return persisted
 
-    tools = Tools(g, case_id=case_id, on_probe_persisted=_on_probe)
+    tools = Tools(g, case_id=case_id, on_probe_persisted=_on_probe, source_store=case_store(case_id))
     state = {k: page.get(k) for k in ('obs', 'failure', 'path_events', 'focus_event') if page.get(k) is not None}
     base = case_store(case_id)
-    revision = workspace_store.dut_rtl_info(case_id, base)
-    scope = {'case_id': case_id, 'revision_sha': revision['rtl_sha'], 'run_id': f'run-archived-{case_id}'}
+    scope = claim_validator.citation_scope(case_id, base)
+    if scope is None:  # no scope can validate this case; cite what the page shows (SCOPE_UNVERIFIED)
+        revision = workspace_store.dut_rtl_info(case_id, base)
+        scope = {'case_id': case_id, 'revision_sha': revision['rtl_sha'], 'run_id': f'run-archived-{case_id}'}
     obs = state.get('obs')
     if type(obs) is int:
         rows = g.q('Resolve citation observation', 'MATCH (o:Obs {n: $n}) RETURN o.id AS id', n=obs)
@@ -431,7 +441,8 @@ def _run_agent(case_id, question, page, scripted):
                 args = {}
             n_before = len(g.log)
             if c['name'] == 'submit_claim':
-                validation = claim_validator.validate(case_id, base, args)
+                # The model sees exactly this result, including the allowed values when it was refused.
+                validation = claim_tool_result(claim_validator.validate(case_id, base, args))
                 proposal = {'claim': args, 'input_source': input_source, 'model': model_id}
                 proposal['provenance_token'] = _sign_claim(case_id, proposal)
                 result = validation
@@ -441,6 +452,11 @@ def _run_agent(case_id, question, page, scripted):
                 result = tools.call(c['name'], args)
             steps.append({'tool': c['name'], 'args': args, 'queries': g.log[n_before:],
                           'error': result.get('error') if isinstance(result, dict) else None})
+            if c['name'] == 'submit_claim':
+                steps[-1]['claim_validation'] = validation  # every claim keeps its own result, rejected ones too
+            if c['name'] == 'find_origin' and isinstance(result, dict) and 'query_source' in result:
+                steps[-1]['origin_evidence'] = {key: result[key] for key in (
+                    'obs_id', 'origin', 'comb_origin', 'query_source', 'note') if key in result}
             if c['name'] == 'trace_value' and isinstance(result, dict) and 'verdict' in result:
                 steps[-1]['trace_evidence'] = {key: result[key] for key in (
                     'computed_at', 'verdict', 'reference_mode', 'inputs_of_that_write', 'audited_guard_receipt',
@@ -453,6 +469,26 @@ def _run_agent(case_id, question, page, scripted):
             'model': model_id, 'answer_kind': 'hypothesis',
             'proposed_claim': proposal, 'claim_validation': validation,
             'seconds': round(time.time() - t0, 1), 'usage': usage}
+
+
+# What a rejected claim may be corrected to; sent back to the model with the validator's reason code.
+CLAIM_HINTS = {
+    'INVALID_FIELD': {'field': list(claim_validator.FIELDS)},
+    'INVALID_CLAIM': {'kind': ['event_value', 'upstream_path'],
+                      'keys': {'event_value': ['kind', 'case_id', 'revision_sha', 'run_id', 'obs_id', 'event_n',
+                                               'field', 'value'],
+                               'upstream_path': ['kind', 'case_id', 'revision_sha', 'run_id', 'obs_id', 'event_n',
+                                                 'path']},
+                      'event_n': 'a non-negative integer'},
+    'INVALID_PATH': {'path': 'event numbers from the root event to event_n, in order'},
+    'SCOPE_UNVERIFIED': {'scope': 'copy case_id, revision_sha and run_id from citation_scope in the page state'},
+}
+
+
+def claim_tool_result(validation):
+    """The validator result as the model sees it: unchanged, plus the allowed values when it was refused."""
+    hint = CLAIM_HINTS.get(validation.get('reason'))
+    return {**validation, 'allowed': hint} if hint else validation
 
 
 def _sha256_file(path: Path):
@@ -582,6 +618,27 @@ def _workflow_call(fn, case_id, *args, read_only=False):
         _invalidate_graph_cache(case_id)
     return res
 
+
+
+def claim_scope_status():
+    """What /api/status reports about the claim scope of this server."""
+    if _custom_overlay:
+        pin = _custom_overlay.get('claim_scope')
+        if not pin:
+            return {'kind': None, 'case_id': _custom_overlay['id'],
+                    'note': 'No claim scope: claims about this store are reported SCOPE_UNVERIFIED.'}
+        return {**{key: pin[key] for key in ('kind', 'case_id', 'store_sha256', 'revision_sha', 'run_id')},
+                'note': claim_validator.SCOPE_NOTES[pin['kind']]}
+    return {'kind': claim_validator.ARCHIVED, 'cases': sorted(claim_validator.ARCHIVES),
+            'note': claim_validator.SCOPE_NOTES[claim_validator.ARCHIVED]}
+
+
+def _citation_scope_state(case_id):
+    base = case_store(case_id)
+    scope = claim_validator.scope_for(case_id, base)
+    if scope is None:
+        return None
+    return {**claim_validator.citation_scope(case_id, base), **claim_validator.scope_label(scope)}
 
 
 def _validate_workflow_claim(case_id, claim, bug_id=None):
@@ -887,6 +944,7 @@ class Handler(SimpleHTTPRequestHandler):
                 'custom_store': str(_custom_overlay['store']) if _custom_overlay and not dv_session else None,
                 'selftest': _read_selftest_status(),
                 'workspace_cases': workspace_store.list_active_workspace_cases(_all_case_stores()),
+                'claim_scope': claim_scope_status(),
             })
         if path_only == '/api/workflow/state':
             qs = parse_qs(query_str)
@@ -898,7 +956,10 @@ class Handler(SimpleHTTPRequestHandler):
                     _workflow_call,
                     workspace_store.get_workflow_state, case_id, include_probes, read_only=True,
                 ).result()
-                return self.send_json(200, _dv_workflow_state(res) if dv_view else res)
+                if dv_view:
+                    return self.send_json(200, _dv_workflow_state(res))
+                # The pinned claim scope fields the RTL page cites (absent when no scope can validate).
+                return self.send_json(200, {**res, 'citation_scope': _citation_scope_state(case_id)})
             except ValueError as e:
                 return self.send_json(400, {'error': str(e)})
             except Exception as e:
@@ -1174,6 +1235,10 @@ def main():
     if a.store is not None:
         entry = prepare_custom_store(a.store)
         print(f"Loaded custom store: {a.store} ({entry['summary']})", flush=True)
+        pin = _custom_overlay['claim_scope']
+        print(f"Claim scope: local_store, store SHA-256 {pin['store_sha256']}" if pin else
+              'Claim scope: none (bundled case id or no usable Line nodes); claims stay SCOPE_UNVERIFIED',
+              flush=True)
     Handler.scripted = a.scripted
     Handler.workflow_role = a.workflow_role
     srv = FastThreadingHTTPServer((a.host, a.port), Handler)
