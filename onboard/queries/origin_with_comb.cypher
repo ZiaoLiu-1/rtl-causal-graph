@@ -11,5 +11,5 @@ WHERE (EXISTS { (e)-[:CAUSED_BY]->(:Event) }
 MATCH (e)-[:AT]->(w:Line)
 OPTIONAL MATCH (e)-[:READS_COMB]->+(c:CombWrite {delta: 'different', diff_inputs: 0, unknown_inputs: 0})-[:COMB_AT]->(cl:Line)
 RETURN DISTINCT coalesce(c.signal, e.signal) AS signal, coalesce(c.edge, e.edge) AS edge, coalesce(cl.no, w.no) AS line,
-       CASE WHEN c IS NULL THEN 'write' ELSE 'comb' END AS kind, w.no AS written_at, length(p) AS hops
+       CASE WHEN c IS NULL THEN 'write' ELSE 'comb' END AS kind, w.no AS written_at, length(p) AS hops, e.n AS n
 ORDER BY hops, edge DESC, line

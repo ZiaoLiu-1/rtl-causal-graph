@@ -17,7 +17,14 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'onboard'))
 import build_store as bs  # noqa: E402
-from query import failing_checks, load_linemap, load_query, run  # noqa: E402
+from query import failing_checks, load_linemap, load_query, run as run_query  # noqa: E402
+
+
+def run(con, query, params, linemap=None):
+    """rows without the event number n (a store-specific id), after checking that every row has one"""
+    rows = run_query(con, query, params, linemap)
+    assert all(isinstance(r.get('n'), int) for r in rows if 'line' in r and 'statement' not in r), rows
+    return [{k: v for k, v in r.items() if k != 'n'} for r in rows]
 
 import relate  # noqa: E402
 

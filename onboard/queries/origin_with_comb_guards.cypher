@@ -11,5 +11,5 @@ OPTIONAL MATCH (e)-[g:CAUSED_BY {via_kind: 'control'}]->(:Event)
 WITH e, w, c, cl, p, collect(DISTINCT g.via_line) AS write_guards
 RETURN DISTINCT coalesce(c.signal, e.signal) AS signal, coalesce(c.edge, e.edge) AS edge, coalesce(cl.no, w.no) AS line,
        CASE WHEN c IS NULL THEN 'write' ELSE 'comb' END AS kind,
-       CASE WHEN c IS NULL THEN write_guards ELSE coalesce(c.guards, []) END AS guards, length(p) AS hops
+       CASE WHEN c IS NULL THEN write_guards ELSE coalesce(c.guards, []) END AS guards, length(p) AS hops, e.n AS n
 ORDER BY hops, edge DESC, line
