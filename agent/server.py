@@ -191,26 +191,37 @@ def openai_turn(history, model=None):
 
 
 class ScriptedModel:
-    """A fixed tool sequence for automated tests of the tools and the page actions. Not a language model."""
+    """A fixed tool sequence for automated tests of the tools and the page actions. Not a language model.
+
+    Trace mode follows the system prompt's origin-first flow: find_origin, then trace_value as supporting detail,
+    show_failure, show_path, highlight_lines (the origin line, else the trace endpoint), submit_claim (the
+    origin's answer.cite, else the trace endpoint), and an answer that leads with answer_lead."""
 
     def __init__(self, obs, mode='trace', probe_name=None, probe_asm=None, claim_scope=None):
-        self.obs, self.step, self.trace = obs, 0, {}
+        self.obs, self.step, self.trace, self.origin = obs, 0, {}, {}
         self.mode = mode
         self.probe_name = probe_name
         self.probe_asm = probe_asm
         self.probe_out = {}
         self.claim_scope = claim_scope
+        self.plan = None
+        self.last_call = None
 
     def turn(self, history):
         last = next((it for it in reversed(history) if it.get('type') == 'function_call_output'), None)
-        if self.step == 1 and last:
-            if self.mode == 'probe':
-                self.probe_out = json.loads(last['output'])
-            else:
-                self.trace = json.loads(last['output'])
+        if last and self.last_call:
+            output = json.loads(last['output'])
+            if self.mode == 'probe' and self.last_call == 'run_generated_testcase':
+                self.probe_out = output
+            elif self.last_call == 'find_origin':
+                self.origin = output
+            elif self.last_call == 'trace_value':
+                self.trace = output
+            self.last_call = None
         self.step += 1
 
         def call(name, args):
+            self.last_call = name
             return '', [{'type': 'function_call', 'call_id': f's{self.step}', 'name': name,
                          'arguments': json.dumps(args)}], [], {}
 
@@ -226,25 +237,38 @@ class ScriptedModel:
                     f"{self.probe_out.get('fail_obs')}/{self.probe_out.get('total_obs')} failing checks.")
             return text, [], [], {}
 
-        at = self.trace.get('computed_at') or {}
         if self.step == 1:
-            return call('trace_value', {'obs': self.obs})
+            return call('find_origin', {'obs': self.obs})
         if self.step == 2:
-            return call('show_failure', {'obs': self.obs})
-        if self.step == 3:
-            return call('show_path', {'obs': self.obs, 'events': self.trace.get('path_events', [])})
-        if self.step == 4 and at.get('line'):
-            return call('highlight_lines', {'lines': [at['line']], 'label': self.trace.get('verdict', 'recorded dependency').replace('_', ' ')})
-        if self.step == (5 if at.get('line') else 4) and self.claim_scope and at.get('value') is not None:
-            return call('submit_claim', {**self.claim_scope, 'kind': 'event_value',
-                                         'event_n': at['event'], 'field': 'value', 'value': at['value']})
+            return call('trace_value', {'obs': self.obs})
+        found = self.origin.get('answer') or {}
+        at = self.trace.get('computed_at') or {}
+        if self.plan is None:
+            self.plan = [('show_failure', {'obs': self.obs}),
+                         ('show_path', {'obs': self.obs, 'events': self.trace.get('path_events', [])})]
+            if found.get('line'):
+                self.plan.append(('highlight_lines', {'lines': [found['line']], 'label': 'divergence origin'}))
+            elif at.get('line'):
+                self.plan.append(('highlight_lines', {'lines': [at['line']], 'label': self.trace.get(
+                    'verdict', 'recorded dependency').replace('_', ' ')}))
+            cite = found.get('cite') or ({'event_n': at['event'], 'value': at['value']}
+                                         if at.get('value') is not None else None)
+            if self.claim_scope and cite:
+                self.plan.append(('submit_claim', {**self.claim_scope, 'kind': 'event_value',
+                                                   'event_n': cite['event_n'], 'field': 'value',
+                                                   'value': cite['value']}))
+        if self.plan:
+            return call(*self.plan.pop(0))
         ins = ', '.join(f"`{i['signal']}` = {i['value']}" for i in self.trace.get('inputs_of_that_write', [])
                         if i.get('relation') == 'data')
         first = (self.trace.get('steps') or [{}])[0]
-        text = (f"Scripted test run, no language model. `{first.get('signal')}` read {first.get('value')} at Edge "
-                f"{first.get('edge')}, expected {first.get('expected')}. The recorded trace ends at "
-                f"`{at.get('signal')}` at Edge {at.get('edge')} (L{at.get('line')}). Recorded data inputs: "
-                f"{ins}. {self.trace.get('note', '')} Mode: {self.trace.get('reference_mode', 'unknown')}.")
+        lead = self.origin.get('answer_lead') or 'The origin query returned no row for this check.'
+        note = f" {found['cite_note']}" if found.get('cite_note') else ''
+        text = (f"Scripted test run, no language model. {lead}{note} Supporting detail: `{first.get('signal')}` "
+                f"read {first.get('value')} at Edge {first.get('edge')}, expected {first.get('expected')}; the "
+                f"recorded trace from the pin ends at `{at.get('signal')}` at Edge {at.get('edge')} "
+                f"(L{at.get('line')}). Recorded data inputs: {ins}. {self.trace.get('note', '')} "
+                f"Mode: {self.trace.get('reference_mode', 'unknown')}.")
         return text, [], [], {}
 
 
