@@ -17,6 +17,9 @@
      no_event_at_planted_line      no divergent write is attributed to the planted line, and it is no guard
                                    on any cause edge in the store
      origin_elsewhere              origin rows exist and name other lines
+   Misses of origin_with_comb (planted line not in its line column) are classified as no_origin,
+   planted_is_guard (a guard line of origin_with_guards or origin_with_comb_guards),
+   no_divergent_write_at_planted_line (no divergent Event or CombWrite at the line) or origin_elsewhere.
 4. Writes <out>/<tag>.json (headline numbers + one row per mutant + discarded candidates) and <out>/<tag>.csv.
 
 Usage:
@@ -68,6 +71,8 @@ def ops_for(line):
         out.append(('CONST off-by-one', line[:m.start(2)] + str(int(m.group(2)) + 1) + line[m.end(2):]))
     sub_each('CONST flip', r'<= 0;', '<= 1;')
     sub_each('CONST flip', r'<= 1;', '<= 0;')
+    sub_each('CONST flip', r"(?<![<>=!])= 1'b0;", "= 1'b1;")   # blocking writes in `always @*` blocks
+    sub_each('CONST flip', r"(?<![<>=!])= 1'b1;", "= 1'b0;")
     sub_each('REL ==/!=', r'==', '!=')
     sub_each('REL >/>=', r'(?<![<>=])> ', '>= ')
     sub_each('REL >/<=', r'(?<![<>=])> ', '<= ')
@@ -144,7 +149,8 @@ QUERIES = {}
 
 def queries():
     if not QUERIES:
-        for k in ('lines_in_every_failing_check', 'origin_for_check', 'origin_with_guards'):
+        for k in ('lines_in_every_failing_check', 'origin_for_check', 'origin_with_guards', 'origin_with_comb',
+                  'origin_with_comb_guards'):
             QUERIES[k] = load_query(QDIR / f'{k}.cypher')
     return QUERIES
 
@@ -168,6 +174,10 @@ def measure(store, planted, all_checks_cap=60):
         orig = [dict(x) for x in con.execute(q['origin_for_check'], {'obs': check})]
         guarded = [dict(x) for x in con.execute(q['origin_with_guards'], {'obs': check})]
         origin_lines = sorted({x['line'] for x in orig})
+        comb = [dict(x) for x in con.execute(q['origin_with_comb'], {'obs': check})]
+        comb_lines = sorted({x['line'] for x in comb})
+        combg = [dict(x) for x in con.execute(q['origin_with_comb_guards'], {'obs': check})]
+        comb_guard_set = sorted({x['line'] for x in combg} | {g for x in combg for g in x['guards'] if g is not None})
         guard_set = sorted({x['line'] for x in guarded} | {g for x in guarded for g in x['guards'] if g is not None})
         hops = [x['hops'] for x in orig if x['line'] == planted]
         n_all = min(len(failing), all_checks_cap)
@@ -186,7 +196,18 @@ def measure(store, planted, all_checks_cap=60):
                    guard_lines=guard_set, guard_n=len(guard_set), guard_hit=planted in guard_set,
                    all_checks_origin_hit=all_hit, all_checks_tried=n_all,
                    diff_events_at_planted=ev_at, diff_events_at_planted_with_causes=ev_at_caused,
-                   planted_as_guard=as_guard)
+                   planted_as_guard=as_guard,
+                   comb_lines=comb_lines, comb_n=len(comb_lines), comb_hit=planted in comb_lines,
+                   comb_guard_lines=comb_guard_set, comb_guard_n=len(comb_guard_set),
+                   comb_guard_hit=planted in comb_guard_set)
+        cw_at = [dict(x)['n'] for x in con.execute(
+            "MATCH (c:CombWrite {delta: 'different'})-[:AT]->(:Line {no: $no}) RETURN count(c) AS n", {'no': planted})][0]
+        row['comb_writes_at_planted'] = cw_at
+        if not row['comb_hit']:
+            row['comb_miss'] = ('no_origin' if not comb else
+                                'planted_is_guard' if row['comb_guard_hit'] or row['guard_hit'] else
+                                'no_divergent_write_at_planted_line' if ev_at == 0 and cw_at == 0 else
+                                'origin_elsewhere')
         if not row['guard_hit']:
             if not orig:
                 row['miss_reason'] = ('no_origin:write_without_cause_edges' if ev_at and not ev_at_caused
@@ -211,11 +232,17 @@ def summarize(rows, discarded, n_cands, seed, golden_s):
                     origin_hit=sum(r['origin_hit'] for r in rs), origin_top_hit=sum(r['origin_top_hit'] for r in rs),
                     origin_or_guard_hit=sum(r['guard_hit'] for r in rs),
                     median_every_n=med([r['every_n'] for r in rs]), median_origin_n=med([r['origin_n'] for r in rs]),
-                    median_guard_n=med([r['guard_n'] for r in rs]), max_guard_n=max([r['guard_n'] for r in rs], default=None))
-    reasons = {}
+                    median_guard_n=med([r['guard_n'] for r in rs]), max_guard_n=max([r['guard_n'] for r in rs], default=None),
+                    comb_hit=sum(r['comb_hit'] for r in rs), comb_guard_hit=sum(r['comb_guard_hit'] for r in rs),
+                    median_comb_n=med([r['comb_n'] for r in rs]), max_comb_n=max([r['comb_n'] for r in rs], default=None),
+                    median_comb_guard_n=med([r['comb_guard_n'] for r in rs]),
+                    max_comb_guard_n=max([r['comb_guard_n'] for r in rs], default=None))
+    reasons, comb_reasons = {}, {}
     for r in det:
         if 'miss_reason' in r:
             reasons[r['miss_reason']] = reasons.get(r['miss_reason'], 0) + 1
+        if not r['comb_hit']:
+            comb_reasons[r['comb_miss']] = comb_reasons.get(r['comb_miss'], 0) + 1
     return dict(
         seed=seed, candidates_distinct=n_cands, tried=len(rows) + len(discarded), discarded_not_compiling=len(discarded),
         mutants=len(rows), pipeline_ok=len(ok), pipeline_errors=len(rows) - len(ok),
@@ -223,7 +250,7 @@ def summarize(rows, discarded, n_cands, seed, golden_s):
         fail_every_test=sum(r['failing_tests'] == r['tests'] for r in det),
         **{k: v for k, v in block(det).items() if k != 'detected'},
         by_kind={k: block([r for r in det if r['kind'] == k]) for k in ('assignment', 'condition')},
-        miss_reasons=dict(sorted(reasons.items())),
+        miss_reasons=dict(sorted(reasons.items())), comb_misses=dict(sorted(comb_reasons.items())),
         golden_s=round(golden_s, 2), median_mutant_s=med([r['wall_s'] for r in rows]),
         total_s=round(golden_s + sum(r['wall_s'] for r in rows), 1))
 
@@ -232,7 +259,8 @@ CSV_COLS = ['id', 'file', 'file_line', 'line', 'kind', 'op', 'before', 'after', 
             'checks', 'failing_checks', 'detected', 'every_n', 'every_hit', 'every_lines', 'check', 'origin_n',
             'origin_hit', 'origin_top_hit', 'origin_hops', 'origin_lines', 'guard_n', 'guard_hit', 'guard_lines',
             'all_checks_origin_hit', 'all_checks_tried', 'diff_events_at_planted', 'diff_events_at_planted_with_causes',
-            'planted_as_guard', 'miss_reason',
+            'planted_as_guard', 'miss_reason', 'comb_n', 'comb_hit', 'comb_lines', 'comb_guard_n', 'comb_guard_hit',
+            'comb_guard_lines', 'comb_writes_at_planted', 'comb_miss',
             'wall_s', 'error']
 
 

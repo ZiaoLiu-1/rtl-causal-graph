@@ -10,6 +10,9 @@ Files: `uart_loop-seed20261209-n40.json` (headline, one row per mutant), `uart_l
 (the rows). In the rows, `line`, `every_lines`, `origin_lines` and `guard_lines` are store line numbers
 (`project.v`, the four sources joined with one marker line before each); `file` and `file_line` give the
 planted line in its source file. Store line = `uart_tx.v` line + 1 = `uart_rx.v` line + 117.
+The rows also have `comb_lines` and `comb_guard_lines` (lines of `origin_with_comb` and
+`origin_with_comb_guards`). `before/` holds the same campaign run with the builder of commit `9d28c16`, which
+records no `CombWrite` nodes (see "Before and after" below).
 
 Design: `uart_tx.v`, `uart_rx.v`, `uart.v` (verilog-uart, unmodified) in the loopback wrapper
 `harness/uart_loop.v`, flattened; 4 hand-written stimuli; 8 checked outputs. Mutations: single-line edits of
@@ -63,6 +66,39 @@ The 21 detected mutants whose planted line is neither an origin line nor a guard
 - `origin_elsewhere`: the origin is another line. x04 and x14 change `uart_rx.v:118` and the origin is the
   neighbouring `uart_rx.v:117` (`bit_cnt <= bit_cnt - 1;`) in the same branch; x16 changes the condition at
   `uart_rx.v:101`, which is a guard on 5 cause edges in the store, but not on the origin's edges for this check.
+
+## Before and after the CombWrite change
+
+The builder now also records `CombWrite` nodes (values of `always @*` variables read by divergent writes,
+`pipeline/comb_writes.py`), and `campaign.py` also runs `origin_with_comb` and `origin_with_comb_guards`. The
+same 40 mutants were run with the builder of commit `9d28c16` (`before/`) and with the current one. Every row is
+the same in both files except the timings: the uart sources are written in the single-process style (every
+`always` block is clocked), so there are no `CombWrite` nodes and the new queries return the rows of the old ones.
+
+| | before | after |
+|---|---|---|
+| detected (at least one failing check) | 39 / 40 | 39 / 40 |
+| planted line in "lines in every failing check" | 10 / 39 | 10 / 39 |
+| planted line is an origin line (`origin_for_check`) | 10 / 39 | 10 / 39 |
+| planted line is an origin line or a guard line (`origin_with_guards`) | 18 / 39 | 18 / 39 |
+| planted line is a line of `origin_with_comb` | 10 / 39 | 10 / 39 |
+| planted line is a line or guard line of `origin_with_comb_guards` | 18 / 39 | 18 / 39 |
+| candidate lines (median): every / origin / origin + guards | 0 / 1 / 2 | 0 / 1 / 2 |
+| candidate lines, origin + guards, maximum | 4 | 4 |
+| candidate lines (median / maximum): `origin_with_comb` | 1 / 2 | 1 / 2 |
+| candidate lines (median / maximum): `origin_with_comb_guards` | 2 / 4 | 2 / 4 |
+
+Misses of `origin_with_comb` (line column), by reason (before / after; the classes are defined in the
+`onboard/campaign.py` docstring):
+
+| reason | before | after |
+|---|---|---|
+| `no_divergent_write_at_planted_line` | 7 | 7 |
+| `no_origin` | 12 | 12 |
+| `origin_elsewhere` | 2 | 2 |
+| `planted_is_guard` | 8 | 8 |
+
+The numbers in the first part of this file are the same before and after.
 
 ## Compared with the earlier trial
 
