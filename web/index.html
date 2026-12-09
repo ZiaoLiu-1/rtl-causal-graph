@@ -79,7 +79,7 @@
   wbCss.dataset.workbenchCss = '1';
   document.head.appendChild(wbCss);
 
-  // E1.4: Kick off Relate WASM, runtime modules, manifest, status, and default m01 data at t~2ms in <head>,
+  // E1.4: Kick off Relate WASM, runtime modules, manifest, status, and m01 data only when ?case=picorv32-m01 is explicit (the default case is m06, first in cases.json) at t~2ms in <head>,
   // BEFORE body parse or initial font layout can block the main thread.
   var baseUrl = document.baseURI;
   var resUrl = function (rel) { return new URL(rel, baseUrl).href; };
@@ -105,15 +105,17 @@
 
   var wantCase = p.get('case');
   var preloadedDb = null;
-  if ((!wantCase || wantCase === 'picorv32-m01') && !p.has('sha') && 'DecompressionStream' in window && globalThis.crypto && globalThis.crypto.subtle) {
+  if (wantCase === 'picorv32-m01' && !p.has('sha') && 'DecompressionStream' in window && globalThis.crypto && globalThis.crypto.subtle) {
     var m01Gz = casesData.then(function (cb) {
-      var target = (cb.list || [])[0];
+      var target = null;
+      (cb.list || []).forEach(function (c) { if (!target && c && c.id === 'picorv32-m01') target = c; });
       if (!target || target.id !== 'picorv32-m01' || target.custom) return null;
       return fetch(resUrl('data/picorv32-m01.json.gz'), { cache: 'no-store' });
     });
     preloadedDb = Promise.all([casesData, wasmReady, relateMod, graphMod, m01Gz]).then(async function (arr) {
       var cb = arr[0], rm = arr[2], gm = arr[3], gz = arr[4];
-      var target = (cb.list || [])[0];
+      var target = null;
+      (cb.list || []).forEach(function (c) { if (!target && c && c.id === 'picorv32-m01') target = c; });
       if (!target || target.id !== 'picorv32-m01' || target.custom || !gz || !gz.ok) return null;
       var buf = await new Response(gz.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
       var bytes = new Uint8Array(buf);

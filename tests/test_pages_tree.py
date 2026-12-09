@@ -47,12 +47,13 @@ class PagesTreeTest(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             for file in (
-                "index.html", ".nojekyll", "LICENSE", "LICENSE.txt",
+                "index.html", "media/m06-live-claim-check.mp4", ".nojekyll", "LICENSE", "LICENSE.txt",
                 "vendor/relate/relate_bg.wasm", *NOTICE_FILES,
             ):
                 with self.subTest(file=file):
                     self.assertTrue((site / file).is_file())
             self.assertEqual((site / "LICENSE").read_bytes(), (REPO / "LICENSE").read_bytes())
+            self.assertEqual((site / "media/m06-live-claim-check.mp4").read_bytes(), (REPO / "docs/media/m06-live-claim-check.mp4").read_bytes())
             self.assertRegex(result.stdout, r"(?m)^git-tree: [0-9a-f]{40}$")
             self.assertRegex(result.stdout, r"(?m)^manifest-sha256: [0-9a-f]{64}$")
             self.assertTrue((Path(tempdir) / "site.sha256").is_file())

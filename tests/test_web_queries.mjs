@@ -23,7 +23,10 @@ const wasmBytes = fs.readFileSync(path.join(ROOT, 'web', 'vendor', 'relate', 're
 initSync({ module: wasmBytes });
 
 const cases = JSON.parse(fs.readFileSync(path.join(ROOT, 'web', 'cases.json'), 'utf8'));
-assert.equal(cases[0].id, 'picorv32-m01', 'Branch decode (m01) must be the default first case for fast cold load');
+assert.equal(cases[0].id, 'picorv32-m06', 'Wrong-address case (m06) must be the default first case');
+const html = fs.readFileSync(path.join(ROOT, 'web', 'index.html'), 'utf8');
+assert.ok(html.includes("if (wantCase === 'picorv32-m01' && !p.has('sha')"), 'm01 preload must require an explicit ?case=picorv32-m01');
+assert.ok(!html.includes("(!wantCase || wantCase === 'picorv32-m01')"), 'default path must not preload m01');
 
 const EXPECTED = {
   'picorv32-m06': { tests: 7, failTests: 2, passTests: 5, failObs: 68, bugLine: 1806 },

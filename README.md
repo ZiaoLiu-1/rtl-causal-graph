@@ -99,7 +99,7 @@ flowchart LR
 - `AT` links an event to the Verilog line behind it. Not every event has one: in m01 the pin mismatches, the holds and some assignments have none.
 - `TOUCHES` links each check to the lines its slice read. Counts over passing and failing checks give a ranking hint (Ochiai).
 
-Debugging questions are path and cross-failure questions, which is why the evidence is a graph. For the m06 check `p03_branches:mem_addr:122`, following `CAUSED_BY` one or more hops from the root event reaches 226 upstream events:
+Debugging questions are path and cross-failure questions, which is why the evidence is a graph. For the m06 check `p03_branches:mem_addr:122`, following `CAUSED_BY` one or more hops from the root event reaches 226 upstream events. Those events and the root are joined by 399 recorded `CAUSED_BY` dependency links, the 399 the workbench panel shows:
 
 ```cypher
 MATCH (:Obs {id: $id})-[:ROOT_EVENT]->(r:Event)
@@ -140,7 +140,7 @@ The m06 store holds 28,349 nodes and 214,327 relationships. Bugs, verdicts and c
 - **What the validator checks:** a structured claim (an event's value, or an upstream path) must resolve to the right store, revision, run and observation, and match the recorded value at its bit width. A wrong value is refused with `VALUE_MISMATCH` and writes nothing, even when the wrong value equals the golden value. Free-text answers are labelled as hypotheses and are not validated.
 - **What the agent can see:** the shipped stores name the planted change in `CaseMeta` so results can be checked. The agent tools and the MCP server read a snapshot without it (`mutated_lines`, `mutant_note`, and case names with line hints). Values, golden values and `delta` stay queryable, so this is a diagnostic mode that relies on the golden run, not a blind evaluation.
 
-**Recorded real-model run** ([26-second recording](docs/media/m06-live-claim-check.mp4)). One example, the m06 check `p03_branches:mem_addr:122`, on commit `95a3713b`, with OpenAI Responses `gpt-5-mini`:
+**Recorded real-model run** ([26-second recording](https://ziaoliu-1.github.io/rtl-causal-graph/media/m06-live-claim-check.mp4), plays in the browser; source file [docs/media/m06-live-claim-check.mp4](docs/media/m06-live-claim-check.mp4)). One example, the m06 check `p03_branches:mem_addr:122`, on commit `95a3713b`, with OpenAI Responses `gpt-5-mini`:
 
 - The model submitted m06 E121 `reg_out.value = 0x00000004` verbatim and got `VALUE_MATCH`.
 - Changing only the value to the golden `0x00000014` in the RTL Desk gave HTTP 422 `VALUE_MISMATCH`. BUG-1 stayed filed with 0 verdicts.

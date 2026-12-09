@@ -13,6 +13,8 @@ mkdir -p -- "$OUT"
 cp -R web/. "$OUT"/
 touch "$OUT/.nojekyll"
 cp LICENSE "$OUT/LICENSE"
+mkdir -p -- "$OUT/media"
+cp docs/media/m06-live-claim-check.mp4 "$OUT/media/m06-live-claim-check.mp4"
 
 find "$OUT" -type d -name '__pycache__' -prune -exec rm -r -- {} +
 find "$OUT" -type f \( -name '*.pyc' -o -name '.DS_Store' \) -delete
@@ -27,6 +29,11 @@ if ! cmp -s LICENSE "$OUT/LICENSE"; then
   exit 1
 fi
 
+if ! cmp -s docs/media/m06-live-claim-check.mp4 "$OUT/media/m06-live-claim-check.mp4"; then
+  echo "Published recording must match docs/media/m06-live-claim-check.mp4 byte for byte." >&2
+  exit 1
+fi
+
 if [[ -n "$(find "$OUT" -type f \( -name '*.rl' -o -name '*.rl.wal' \) -print -quit)" ]]; then
   echo "Published tree contains a Relate store or WAL file." >&2
   exit 1
@@ -36,6 +43,7 @@ for file in \
   .nojekyll \
   LICENSE \
   index.html \
+  media/m06-live-claim-check.mp4 \
   cases.json \
   LICENSE.txt \
   vendor/relate/relate.js \
