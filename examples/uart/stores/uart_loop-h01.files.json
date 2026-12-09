@@ -1,0 +1,35 @@
+{
+ "design": "uart_loop",
+ "top": "uart_loop",
+ "files": [
+  {
+   "file": "rtl/uart_tx.v",
+   "first": 2,
+   "last": 116,
+   "offset": 1
+  },
+  {
+   "file": "rtl/uart_rx.v",
+   "first": 118,
+   "last": 259,
+   "offset": 117
+  },
+  {
+   "file": "rtl/uart.v",
+   "first": 261,
+   "last": 373,
+   "offset": 260
+  },
+  {
+   "file": "harness/uart_loop.v",
+   "first": 375,
+   "last": 402,
+   "offset": 374
+  }
+ ],
+ "planted": {
+  "file": "rtl/uart_tx.v",
+  "file_line": 97,
+  "line": 98
+ }
+}

@@ -1,0 +1,10 @@
+# 0xA5, 0xFF, 0x00
+inputs: rst s_axis_tdata s_axis_tvalid m_axis_tready prescale
+4   1 00 0 1 1
+4   0 00 0 1 1
+1   0 a5 1 1 1
+95  0 00 0 1 1
+1   0 ff 1 1 1
+95  0 00 0 1 1
+1   0 00 1 1 1
+140 0 00 0 1 1

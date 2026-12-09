@@ -1,0 +1,8 @@
+# 0x7F then 0x80 at prescale 2 (16 cycles per bit)
+inputs: rst s_axis_tvalid s_axis_tdata prescale
+4   1 0 00 2
+4   0 0 00 2
+1   0 1 7f 2
+175 0 0 00 2
+1   0 1 80 2
+175 0 0 00 2

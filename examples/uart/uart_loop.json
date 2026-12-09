@@ -1,0 +1,14 @@
+{
+  "name": "uart_loop",
+  "description": "uart_tx + uart_rx + uart from alexforencich/verilog-uart @1b867e5 (MIT) in a loopback wrapper (harness/uart_loop.v, ours), flattened",
+  "sources": ["rtl/uart_tx.v", "rtl/uart_rx.v", "rtl/uart.v", "harness/uart_loop.v"],
+  "top": "uart_loop",
+  "clock": "clk",
+  "reset": "rst",
+  "outputs": ["s_axis_tready", "m_axis_tdata", "m_axis_tvalid", "txd", "tx_busy", "rx_busy", "rx_overrun_error", "rx_frame_error"],
+  "stimuli": ["stim/uart_loop/t01_ascii.stim", "stim/uart_loop/t02_binary.stim", "stim/uart_loop/t03_overrun.stim", "stim/uart_loop/t04_slow.stim"],
+  "bug": "bugs/h01.json",
+  "mutate": ["rtl/uart_tx.v", "rtl/uart_rx.v"],
+  "watch": ["uart_inst.uart_tx_inst.data_reg", "uart_inst.uart_rx_inst.data_reg", "uart_inst.uart_rx_inst.bit_cnt"],
+  "watch_short": {"uart_inst.uart_tx_inst.data_reg": "txdata", "uart_inst.uart_rx_inst.data_reg": "rxdata", "uart_inst.uart_rx_inst.bit_cnt": "rxbits"}
+}

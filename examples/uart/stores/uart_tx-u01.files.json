@@ -1,0 +1,17 @@
+{
+ "design": "uart_tx",
+ "top": "uart_tx",
+ "files": [
+  {
+   "file": "rtl/uart_tx.v",
+   "first": 1,
+   "last": 115,
+   "offset": 0
+  }
+ ],
+ "planted": {
+  "file": "rtl/uart_tx.v",
+  "file_line": 97,
+  "line": 97
+ }
+}

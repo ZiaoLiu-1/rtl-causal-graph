@@ -1,0 +1,13 @@
+{
+  "name": "uart_tx",
+  "description": "uart_tx from alexforencich/verilog-uart @1b867e5 (MIT), single module",
+  "sources": ["rtl/uart_tx.v"],
+  "top": "uart_tx",
+  "clock": "clk",
+  "reset": "rst",
+  "outputs": ["s_axis_tready", "txd", "busy"],
+  "stimuli": ["stim/uart_tx/t01_ascii.stim", "stim/uart_tx/t02_binary.stim", "stim/uart_tx/t03_mixed.stim"],
+  "bug": "bugs/u01.json",
+  "watch": ["bit_cnt", "data_reg", "prescale_reg"],
+  "watch_short": {"bit_cnt": "bits", "data_reg": "data", "prescale_reg": "presc"}
+}

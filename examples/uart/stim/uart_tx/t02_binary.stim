@@ -1,0 +1,8 @@
+# 0xA5 then 0x3C: first byte has bit 7 set
+inputs: rst s_axis_tvalid s_axis_tdata prescale
+4   1 0 00 1
+4   0 0 00 1
+1   0 1 a5 1
+95  0 0 00 1
+1   0 1 3c 1
+95  0 0 00 1

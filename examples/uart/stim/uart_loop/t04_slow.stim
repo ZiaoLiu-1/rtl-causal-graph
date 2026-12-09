@@ -1,0 +1,8 @@
+# 0x5a, 0x0f at prescale 2 (16 cycles/bit)
+inputs: rst s_axis_tdata s_axis_tvalid m_axis_tready prescale
+4   1 00 0 1 2
+4   0 00 0 1 2
+1   0 5a 1 1 2
+180 0 00 0 1 2
+1   0 0f 1 1 2
+250 0 00 0 1 2

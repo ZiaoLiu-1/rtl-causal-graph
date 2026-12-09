@@ -1,0 +1,11 @@
+# 0x3c, 0xc3, 0x81 with RX not read (m_axis_tready=0) -> overrun, then read
+inputs: rst s_axis_tdata s_axis_tvalid m_axis_tready prescale
+4   1 00 0 0 1
+4   0 00 0 0 1
+1   0 3c 1 0 1
+95  0 00 0 0 1
+1   0 c3 1 0 1
+95  0 00 0 0 1
+1   0 81 1 0 1
+120 0 00 0 0 1
+20  0 00 0 1 1
