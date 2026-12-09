@@ -139,7 +139,14 @@ Each prints `# N rows` then one JSON row per line, with a `source` field (`file:
 - Query 2: per failing check, the nearest divergent write whose recorded inputs all match the golden run. Compare its `source` with your changed line. `value` against `golden` shows the wrong bits.
 - Query 3: the same rows plus `guards`: the condition lines the origin depends on (`guards_source` has `file:line`).
 - Query 4 (the best answer): the origin write (also one that reads only constants or top-level inputs, which query 2 skips), then inside it the combinational statement (`kind: comb`, an `always @*` variable or a continuous `assign`) or the changed if / case / `?:` (`kind: condition`) where the divergence starts; otherwise the write (`kind: write`). `written_at` is the write's line, `n` its event number.
-- Two-process style (a combinational block that computes `*_next`, and one clocked block that does `reg <= next`): events are register writes. If the changed line is in the combinational block, query 2 names the clocked `reg <= next` write one step downstream, query 3 lists condition lines as guards (never the assignment itself), and query 1 lists the clocked writes; an agent onboarding `examples/i2c` found this. Query 4 is for this case: in `examples/i2c` it names the changed line 524, alone, for both failing checks. If query 4 also names only the clocked write, open the combinational block that drives that register, and run `origin_with_comb_guards.cypher` for the if / case lines on the branch. Worked case: `examples/i2c/README.md`.
+- Query 4 also returns `confidence`. What to do for each label:
+  - `clean`: report the line as the origin, and still open it.
+  - `tied`: report every line it names; do not pick one.
+  - `inputs_differ`: do not call the line the origin; it is the earliest recorded divergent write and the change is upstream of it.
+  - `partial`: report the line and the gap (memory words or unknown values, or a folded constant: see the build's `warning:` lines); the line may be downstream of the change.
+  - `comb_unresolved`: report the write and say the change is inside the combinational logic it reads.
+  - `unrated`: the store predates the ratings; read the rows without one.
+- Two-process designs (`*_next` in a combinational block), changed conditions and continuous `assign`s are handled by query 4 (`kind: comb` or `condition`); queries 2 and 3 name the clocked write downstream in those cases. Worked case: `examples/i2c/README.md`.
 
 Empty or off-target results:
 
@@ -172,11 +179,11 @@ Build: <obs> observations, <F> failing; failing tests: <list>
 Query 1: <n> rows: <source lines>
 Query 2: origin <source> for <k> of <F> failing checks; <list any check with no row>
 Query 3: guards <guards_source lines>
-Query 4: <source> (<kind>) for <k> of <F> failing checks
+Query 4: <source> (<kind>, <confidence>) for <k> of <F> failing checks
 Verdict: planted line is the origin / is a guard / is not named (say which), nothing more
 Viewer: <url> or "not opened"
 Warnings: <every warning: line of the build, or "none">
 Not done / limits: <unsupported constructs, anything you skipped>
 ```
 
-Do not write that the tool found "the bug" unless query 2 or query 4 names the planted line. State what was run and what each query returned.
+Do not write that the tool found "the bug" unless query 2 or query 4 names the planted line, and do not call a query 4 line the origin when its confidence is `inputs_differ`. State what was run and what each query returned.

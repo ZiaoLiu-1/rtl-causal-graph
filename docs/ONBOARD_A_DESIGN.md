@@ -201,6 +201,17 @@ Reading the rows:
 - No origin row for a check: the divergent write has no recorded input (it reads only constants or top-level inputs), or the effect is under another branch. Run `origin_with_guards.cypher` on the same check and read the lines in `lines_in_every_failing_check.cypher`.
 - Everything else, including the Ochiai list at the end of the build, is a hint.
 
+`origin_with_comb` and `origin_with_comb_guards` also return `confidence` (with `diff_inputs` and `lines_named`); the build records its warnings in `CaseMeta.warnings`. The labels, as in [onboard/README.md](../onboard/README.md#queries):
+
+| `confidence` | What it means | What to do |
+|---|---|---|
+| `clean` | One line, and the write's data inputs all match the reference run. | Report the line as the origin. On the twelve-design re-measure a `clean` answer named the changed line on 968 of 1038 checks (93.3%; [EVIDENCE](EVIDENCE.md#twelve-design-re-measure)); it can still be wrong, so open the line. |
+| `tied` | Several lines qualify (`lines_named` says how many). | Report all of them; do not pick one. |
+| `inputs_differ` | Even the best candidate write reads values that already differ from the reference run: the change is upstream of what the graph recorded (loop compression, memories). | Do not call the line the origin. It is the earliest recorded divergent write, a place to start reading; look upstream of it. |
+| `partial` | The cause tree has events without a reference value or with unknown bits (memory words, X), the origin has unknown values, or the build folded a constant that differs (`CaseMeta.folded_constants`). | Report the line with the gap; it may be downstream of the change. Read the build warnings. |
+| `comb_unresolved` | The write reads combinational logic that differs, but no combinational statement whose inputs all match. | Report the write and say the change is inside the combinational logic it reads; open that logic. |
+| `unrated` | The store was built before these ratings (for example the shipped PicoRV32 stores). | Read the rows as before; there is no rating. |
+
 ### Open the store in the viewer
 
 ```sh
@@ -221,7 +232,9 @@ From [onboard/README.md](../onboard/README.md#limits) and [examples/uart/campaig
 - With hierarchy, the same leaf register name in two modules is matched by name only inside the line range the builder already selected; the lookup does not check which module a line belongs to.
 - The mutation operators in `campaign.py` are regular expressions tuned to the coding style of the uart sources, plus one for blocking writes of `1'b0` / `1'b1` added for the i2c campaign. Another design may give few or no candidates.
 - On the flattened example, the fix in commit `58e9f49` (`pipeline/rtlmap.py`, leaf-name lookup) attributes more lines. The planted line's Ochiai rank is 4 to 6 of 47 there (1 to 3 of 20 on the single module), while the origin query still names it.
+- Lifted since the first examples: two-process designs (the changed `*_next` assignment), changed conditions, continuous `assign`s and asynchronous reset flops are now named by `origin_with_comb` (`kind: comb` / `condition`), and `` `include `` folders are given in `"include_dirs"`.
+- Constants computed only from parameters are folded away by Yosys: the changed line has no event. The build records the folded constant and warns, and the answer is rated `partial`.
+- Loop compression can hide the first divergent write; the answer is then rated `inputs_differ`.
 - The 40-mutant campaign (seed 20261209) detected 39 of 40. The planted line is the origin line for 10 of 39, and the origin or one of its guard lines for 18 of 39. The other 21 are broken down in `RESULTS.md` (7 writes without cause edges, 6 changes with no event at the planted line, 5 with no origin row, 3 with the origin on another line). Numbers and traces are in [EVIDENCE.md](EVIDENCE.md#second-design-verilog-uart).
-- Two-process style. When the changed line is in a combinational block that computes `*_next`, events are still register writes: `origin_for_check` names the clocked `reg <= next` write one step downstream, its guards are condition lines, never the changed assignment, and "lines in every failing check" lists clocked writes. An agent onboarding `examples/i2c` found this (the changed line 524 was not named; the origin was line 836). The builder now records `CombWrite` values of `always @*` variables read by divergent writes, and `origin_with_comb.cypher` names line 524, alone, for both failing checks there. `CombWrite` covers `always @*` variables and wires driven by continuous `assign`s (also in flattened submodules); a store built before this change has none. In a 40-mutant campaign on that design, `origin_with_comb` names the changed line for 25 of 26 detected mutants (all 16 changed assignments, and 9 of 10 changed conditions as `kind: condition`), `origin_for_check` for 1. See [examples/i2c/README.md](../examples/i2c/README.md) and [examples/i2c/campaign/RESULTS.md](../examples/i2c/campaign/RESULTS.md).
 - Open-loop stimuli cannot react to the design: reactive bus inputs are held idle or follow a fixed pattern.
 - The viewer is built around PicoRV32 in places. The **+ Test** probes run PicoRV32 test programs and do not apply to a store built here. Some labels and wording in the page assume the PicoRV32 cases. The Debug view loads this store (screenshot above). The other views were not checked on it.
