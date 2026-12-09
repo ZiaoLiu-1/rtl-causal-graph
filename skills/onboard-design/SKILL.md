@@ -122,12 +122,13 @@ python3 onboard/build_store.py $W/design.json --bug $W/bug.json --out $W/b01.rl
 - `F = 0` and `0 events`: no stimulus makes the change reach a checked output. The store is empty. Change the stimulus (drive the feature, add rows) or the change, then rebuild. Do not query that store. If three attempts give `F = 0`, stop and report it.
 - Write down the store line `L` and the source `file:line`. Store lines number the joined `project.v`; `$W/b01.files.json` maps them back.
 
-## 8. Run the three queries
+## 8. Run the four queries
 
 ```sh
 python3 onboard/query.py $W/b01.rl onboard/queries/lines_in_every_failing_check.cypher
 python3 onboard/query.py $W/b01.rl onboard/queries/origin_for_check.cypher --each-failing obs
 python3 onboard/query.py $W/b01.rl onboard/queries/origin_with_guards.cypher --each-failing obs
+python3 onboard/query.py $W/b01.rl onboard/queries/origin_with_comb.cypher --each-failing obs
 ```
 
 Each prints `# N rows` then one JSON row per line, with a `source` field (`file:line`). Read them:
@@ -135,7 +136,8 @@ Each prints `# N rows` then one JSON row per line, with a `source` field (`file:
 - Query 1: lines with a divergent write in every failing check. The changed line is often here, together with the declaration line of the register it writes. Zero rows is normal when you changed a condition.
 - Query 2: per failing check, the nearest divergent write whose recorded inputs all match the golden run. Compare its `source` with your changed line. `value` against `golden` shows the wrong bits.
 - Query 3: the same rows plus `guards`: the condition lines the origin depends on (`guards_source` has `file:line`).
-- Two-process style (a combinational block that computes `*_next`, and one clocked block that does `reg <= next`): events are register writes. If the changed line is in the combinational block, query 2 names the clocked `reg <= next` write one step downstream, query 3 lists condition lines as guards (never the assignment itself), and query 1 lists the clocked writes. Then open the combinational block that drives that register and look for the change there. The Ochiai list printed by the build may rank the changed line near the top (in `examples/i2c`, line 524 is in a three-way tie for rank 1 to 3 of 71). Report both lines. Worked case: `examples/i2c/README.md`.
+- Query 4: the origin of query 2, or, when that write reads a value of an `always @*` variable that differs from the golden run while every input of its statement matches, that combinational statement (`kind: comb`, `written_at` = the write's line). For a changed line in a single always block it gives the rows of query 2 (`kind: write`).
+- Two-process style (a combinational block that computes `*_next`, and one clocked block that does `reg <= next`): events are register writes. If the changed line is in the combinational block, query 2 names the clocked `reg <= next` write one step downstream, query 3 lists condition lines as guards (never the assignment itself), and query 1 lists the clocked writes; an agent onboarding `examples/i2c` found this. Query 4 is for this case: in `examples/i2c` it names the changed line 524, alone, for both failing checks. If query 4 also names only the clocked write, open the combinational block that drives that register, and run `origin_with_comb_guards.cypher` for the if / case lines on the branch. Worked case: `examples/i2c/README.md`.
 
 Empty or off-target results:
 
@@ -168,9 +170,10 @@ Build: <obs> observations, <F> failing; failing tests: <list>
 Query 1: <n> rows: <source lines>
 Query 2: origin <source> for <k> of <F> failing checks; <list any check with no row>
 Query 3: guards <guards_source lines>
+Query 4: <source> (<kind>) for <k> of <F> failing checks
 Verdict: planted line is the origin / is a guard / is not named (say which), nothing more
 Viewer: <url> or "not opened"
 Not done / limits: <unsupported constructs, anything you skipped>
 ```
 
-Do not write that the tool found "the bug" unless query 2 names the planted line. State what was run and what each query returned.
+Do not write that the tool found "the bug" unless query 2 or query 4 names the planted line. State what was run and what each query returned.

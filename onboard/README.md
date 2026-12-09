@@ -21,16 +21,34 @@ python3 onboard/query.py examples/uart/stores/uart_tx-u01.rl onboard/queries/lin
 python3 onboard/query.py examples/uart/stores/uart_tx-u01.rl onboard/queries/origin_for_check.cypher --param obs=t02_binary:txd:73
 python3 onboard/query.py examples/uart/stores/uart_loop-h01.rl onboard/queries/origin_for_check.cypher --each-failing obs
 
+# the same origin, down to the combinational (always @*) statement where the divergence starts
+python3 onboard/query.py examples/i2c/stores/i2c_master-b01.rl onboard/queries/origin_with_comb.cypher --each-failing obs
+
 # open a store in the existing viewer
 node bin/rtl-graph.mjs open examples/uart/stores/uart_tx-u01.rl
 
-# seeded single-line mutation campaign (examples/uart/campaign/RESULTS.md)
+# seeded single-line mutation campaigns (examples/uart/campaign/RESULTS.md, examples/i2c/campaign/RESULTS.md)
 python3 onboard/campaign.py examples/uart/uart_loop.json --seed 20261209 --n 40 --out examples/uart/campaign
+python3 onboard/campaign.py examples/i2c/i2c_master.json --seed 20261209 --n 40 --out examples/i2c/campaign
 ```
 
 Other `build_store.py` options: `--bug FILE` (another planted-bug file), `--dut-dir DIR` (your own changed copies
 of the sources, same file names, instead of a planted bug), `--case ID`, `--work DIR` (keep the intermediate
 golden and case folders that `pipeline/build_graph.py` reads).
+
+## Queries
+
+| file | parameter | returns |
+|---|---|---|
+| `lines_in_every_failing_check.cypher` | none | lines with a divergent write in every failing check |
+| `origin_for_check.cypher` | `obs` | the nearest divergent write on the cause path whose recorded inputs all match the reference run |
+| `origin_with_guards.cypher` | `obs` | the same rows, plus the condition lines (`guards`) of the origin's control edges |
+| `origin_with_comb.cypher` | `obs` | the same origin write, or, when it reads an `always @*` value that differs from the reference run while every input of that statement matches it, that combinational statement (`kind: comb`; `written_at` is the write's line) |
+| `origin_with_comb_guards.cypher` | `obs` | as `origin_with_comb`, plus `guards`: the if / case lines on the branch to the combinational statement, or the write's condition lines |
+
+`origin_with_comb` reads `CombWrite` nodes, which the builder adds for the values of `always @*` variables read
+by divergent writes (`pipeline/comb_writes.py`); only values that are not the same as in the reference run are
+kept. On a store without them it returns the rows of `origin_for_check`, with `kind: write`.
 
 `query.py` opens the store read-only, drops `//` comment lines from the `.cypher` file, and prints one JSON object
 per row. `bin/rtl-graph.mjs` has no command that runs a Cypher file, hence this script.
@@ -89,6 +107,11 @@ lines relies on the leaf-name lookup in `pipeline/rtlmap.py` `find_assign`; sing
   attributed to the register's declaration line.
 - With hierarchy, the same leaf register name in two modules is matched by name only inside the line range the
   builder already selected; the lookup does not check which module a line belongs to.
-- Events are register writes. If the changed line is in a combinational block that computes `*_next`, the origin query names the clocked `reg <= next` write one step downstream and not the changed line (`examples/i2c/README.md`).
-- `campaign.py` mutation operators are regular expressions tuned to the uart sources' coding style; another
-  design may yield few or no candidates.
+- Events are register writes. If the changed line is in a combinational block that computes `*_next`,
+  `origin_for_check` names the clocked `reg <= next` write one step downstream and not the changed line; an
+  agent onboarding `examples/i2c` found this. `origin_with_comb` names the changed combinational statement there
+  (line 524, alone, for both failing checks; `examples/i2c/README.md`). It needs a store built with the current
+  builder, and only `always @*` variables are looked at: a changed continuous `assign` is not named.
+- `campaign.py` mutation operators are regular expressions tuned to the uart sources' coding style, plus one for
+  blocking writes of `1'b0` / `1'b1` (added for `examples/i2c/campaign`); another design may yield few or no
+  candidates.

@@ -109,21 +109,27 @@ They do not test a real OpenAI key or the real API. They do not show that a depl
 
 ### Third design, onboarded by an agent from the skill alone
 
-**The changed line is not named.** In `examples/i2c` the planted line (`rtl/i2c_master.v:524`, `data_next = s_axis_data_tdata;` changed to `... & 8'h7f;`, inside an `always @*` block) is not returned by the origin query, the guards query or "lines in every failing check". The origin is line 836, `data_reg <= data_next;`, the clocked write one step downstream. The design is in the two-process style (a combinational `*_next` block and one clocked block), and events are register writes.
+**`origin_with_comb.cypher` names the changed line.** In `examples/i2c` the planted line (`rtl/i2c_master.v:524`, `data_next = s_axis_data_tdata;` changed to `... & 8'h7f;`, inside an `always @*` block) is the only row of `origin_with_comb.cypher` for both failing checks. The design is in the two-process style (a combinational `*_next` block and one clocked block), and events are register writes.
 
-Facts, from `examples/i2c/stores/i2c_master-b01.rl` and a rebuild with `python3 onboard/build_store.py examples/i2c/i2c_master.json` (asserted by `tests/test_onboard_i2c.py`):
+History: the agent that onboarded the design found that no query named line 524. `origin_for_check.cypher` returned, and still returns, line 836, `data_reg <= data_next;`, the clocked write one step downstream. The builder now also records `CombWrite` nodes: for each divergent write of a failing check, the values of `always @*` variables it reads at the sample before its clock edge, with the statement that executed, the value in the reference run, and how many of that statement's inputs differ (`pipeline/comb_writes.py`). `origin_with_comb.cypher` keeps the origin rule of `origin_for_check.cypher` and, inside the origin write, names a divergent `CombWrite` whose inputs all match the reference run.
+
+Facts, from `examples/i2c/stores/i2c_master-b01.rl` (rebuilt with the current builder) and a rebuild with `python3 onboard/build_store.py examples/i2c/i2c_master.json` (asserted by `tests/test_onboard_i2c.py`):
 
 | | |
 |---|---|
 | Design | `rtl/i2c_master.v` from alexforencich/verilog-i2c at commit `a65be4045e898a52e791c6ee71f8f79a7cd2e129` (MIT), 897 lines, unmodified, single clock |
 | Who | An agent that had read only `skills/onboard-design/SKILL.md` and `onboard/README.md`; no change to the product code. Config, 3 hand-written stimuli and the planted change are its work. |
 | Checks | 270, 2 failing: `t01_write:sda_o:98` and `t01_write:sda_t:98` (`t02_idle` and `t03_read`: 0 failing) |
-| `origin_for_check.cypher` | each failing check: `data_reg` at edge 97, line 836, `0x25` against golden `0xa5`, 3 inputs, 2 hops |
-| `origin_with_guards.cypher` | the same row, guards lines 522, 329, 324 (conditions) |
-| `lines_in_every_failing_check.cypher` | line 836 `data_reg <= data_next;` and line 861 `sda_o_reg <= sda_o_next;` |
+| `origin_with_comb.cypher` | each failing check: one row, `data_next` at edge 97, line 524, `kind: comb`, `written_at: 836` |
+| `CombWrite` at line 524 | `0x25` against `0xa5`; 5 inputs, 0 differ |
+| `origin_for_check.cypher` | each failing check: `data_reg` at edge 97, line 836, `0x25` against golden `0xa5`, 3 inputs, 2 hops (unchanged) |
+| `origin_with_guards.cypher` | the same row, guards lines 522, 329, 324 (conditions; unchanged) |
+| `lines_in_every_failing_check.cypher` | line 836 `data_reg <= data_next;` and line 861 `sda_o_reg <= sda_o_next;` (unchanged) |
 | Ochiai (build output) | `planted change L524: rank 1-3 of 71`; L524, L528 and L540 tie at 0.378 |
 
-To reach line 524 a reader opens the combinational block that drives `data_next`. This is one planted line on one design; no campaign was run on it. Details: [examples/i2c/README.md](../examples/i2c/README.md).
+A seeded campaign of 40 single-line mutants on this design (seed 20261209, `examples/i2c/campaign/RESULTS.md`) detected 26. The planted line is a line of `origin_with_comb` for 16 of 26 (all 16 changed assignments; 1 of 26 before the change, which is also the `origin_for_check` count), and a line or guard line of `origin_with_comb_guards` for 25 of 26 (5 of 26 before). `origin_with_comb` names at most 2 lines per check (median 1). The older queries give the same numbers before and after. On the uart campaign every row is the same before and after: the uart sources have no `always @*` block. The changed conditions in the i2c campaign are named only as guard lines; one (line 629) is not named at all.
+
+On PicoRV32 m06, built from `examples/picorv32` into a temporary folder with the old and the new builder (both with `PYTHONHASHSEED=0`), every named query of `web/js/graph.js` and the three older onboard queries return the same rows, except `totalNodes` and `totalRels`, which count the new nodes and relationships. `origin_with_comb` gives line 1806 (`kind: write`) for `p03_branches:mem_addr:122`. The shipped stores and the web data were not rebuilt. The fixed hash seed matters: without it, two m06 builds with the same builder (old or new) differ in event numbers and in some cause edges, because Python's string hashing changes the order in which ties are visited; this is older than the change.
 
 ## MCP access and what it hides
 
