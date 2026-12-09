@@ -11,12 +11,16 @@ What it does (standard library only):
      that request body) -> /api/model/select -> /api/ask for each model on each store -> the negative control
      (a deliberately false claim sent to /api/workflow/verdict, which must answer 422) -> DELETE /api/model/key
      -> /api/status shows no key;
-  4. writes --out (JSON) and prints a table (its scope column: archived_suite or local_store for each claim;
-     origin: the check's best origin, computed by onboard/query.py, not by the model: origin_with_comb.cypher's
-     combinational line when it returns one, else origin_for_check.cypher's line; origin_line_named: the answer
-     names it anywhere; lead_line / lead_is_origin: the first source line the answer mentions, and whether it is the
-     origin). Each result keeps the raw find_origin results the model received. --asks N repeats each Ask N times
-     and reports k/N. Before finishing it scans the JSON text, the printed table and the
+  4. writes --out (JSON) and prints a table. Columns: scope (archived_suite or local_store for each claim);
+     origin (the check's best origin, computed by onboard/query.py, not by the model: the first row of
+     origin_with_comb.cypher, a changed condition, combinational statement or write, else origin_for_check.cypher's);
+     origin_line_named (the answer names it anywhere); lead_line / lead_is_origin (the first source line the answer
+     mentions, and whether it is the origin). Each result keeps the raw find_origin results the model received.
+     --asks N repeats each Ask N times and reports k/N. To measure the agent against known planted changes,
+     --expect STORE=FILE:LINE (repeatable) or --expect-file MANIFEST.json ({store: "file:line"} or
+     {store: {"expect": "file:line", "check": OBS_ID}}) add the columns expected and lead_is_expected and a
+     per-model total; --stores-file lists stores one per line. Each store still gets one server.
+     Before finishing it scans the JSON text, the printed table and the
      servers' logs for the key and for every 12-character piece of it; a hit deletes the output file.
 
 Exit code: 0 when every selected model produced at least one validator-supported claim on at least one store;
@@ -236,9 +240,58 @@ def pick_check(srv, store):
     failing = [r for r in rows if r.get('fail')]
     if not failing:
         return None, 'the store has no failing check'
+    if store.get('check'):  # chosen in the --expect-file manifest
+        row = next((r for r in failing if r['id'] == store['check']), None)
+        if row is None:
+            return None, f'{store["check"]} is not a failing check of this store'
+        return (row['id'], row['n']), None
     wanted = PREFERRED_CHECK.get(store['case'])
     row = next((r for r in failing if r['id'] == wanted), failing[0])
     return (row['id'], row['n']), None
+
+
+def store_keys(store):
+    """The names a store can be given by in --expect and the manifest."""
+    keys = {store['spec'], store['label'], store['case']}
+    if store.get('path'):
+        keys.add(store['path'])
+    return keys
+
+
+def load_expectations(a):
+    """{store name or resolved path: {'expect': 'file:line' or None, 'check': obs id or None}}."""
+    out = {}
+    if a.expect_file:
+        manifest = Path(a.expect_file).expanduser()
+        try:
+            data = json.loads(manifest.read_text())
+        except (OSError, ValueError) as e:
+            raise Setup(f'cannot read --expect-file {manifest}: {e}') from None
+        if not isinstance(data, dict):
+            raise Setup('--expect-file must hold a JSON object {store: "file:line" or {"expect", "check"}}')
+        for name, value in data.items():
+            value = value if isinstance(value, dict) else {'expect': value}
+            path = Path(name).expanduser()
+            if not path.is_absolute() and name not in BUNDLED and (manifest.parent / path).is_file():
+                name = str((manifest.parent / path).resolve())
+            elif path.is_file():
+                name = str(path.resolve())
+            out[name] = {'expect': value.get('expect'), 'check': value.get('check')}
+    for item in a.expect or []:
+        name, eq, where = item.rpartition('=')
+        if not eq or ':' not in where:
+            raise Setup(f'--expect needs STORE=FILE:LINE, got {item!r}')
+        path = Path(name).expanduser()
+        name = str(path.resolve()) if path.is_file() else name
+        out.setdefault(name, {'expect': None, 'check': None})['expect'] = where
+    return out
+
+
+def is_expected(mention, expected):
+    """A mention names the expected file:line (or its bare line number)."""
+    if not expected or mention is None:
+        return False
+    return mention == expected if isinstance(mention, str) else str(mention) == expected.rsplit(':', 1)[-1]
 
 
 def source_lines(text):
@@ -286,8 +339,9 @@ def retryable(status, error):
 
 def origin_reference(store, obs_id):
     """The best divergence origin of this check, computed independently of the model by onboard/query.py (a
-    subprocess; this script stays standard-library only): the combinational line when
-    onboard/queries/origin_with_comb.cypher exists and returns a 'comb' row, else origin_for_check.cypher's row."""
+    subprocess; this script stays standard-library only): the first row of onboard/queries/origin_with_comb.cypher
+    (a changed condition, a combinational statement or the write) when the file exists and returns one, else the
+    first row of origin_for_check.cypher. find_origin leads with the same row."""
     path = Path(store['path']) if store['path'] else ROOT / 'stores' / f'{store["case"]}.rl'
 
     def first_row(name):
@@ -303,11 +357,22 @@ def origin_reference(store, obs_id):
         rows = [json.loads(ln) for ln in out.splitlines() if ln.startswith('{')]
         return rows[0] if rows else None
 
-    comb = first_row('origin_with_comb')
-    if comb and comb.get('kind') == 'comb':
-        return {**comb, 'query': 'origin_with_comb'}
+    best = first_row('origin_with_comb')
+    if best:
+        return {**best, 'query': 'origin_with_comb'}
     plain = first_row('origin_for_check')
     return {**plain, 'query': 'origin_for_check'} if plain else None
+
+
+def expected_totals(sessions):
+    """model -> (Asks whose answer leads with the expected line, Asks on stores with an expectation)."""
+    out = {}
+    for s in sessions:
+        for r in s.get('results') or []:
+            if r.get('expected'):
+                k, n = out.get(r['model_requested'], (0, 0))
+                out[r['model_requested']] = (k + (r.get('lead_is_expected') is True), n + 1)
+    return out
 
 
 def reliability(sessions):
@@ -409,7 +474,8 @@ def negative_control(srv, store, claim, evidence_rows):
 
 def run_store(store, key, models_arg, a, workdir, redact, port, base_url, report):
     """One server for one store: status, connect, every model, negative control, forget key. -> dict."""
-    session = {'store': store['label'], 'case': store['case'], 'path': store['path']}
+    session = {'store': store['label'], 'case': store['case'], 'path': store['path'],
+               'expect': store.get('expect'), 'check_requested': store.get('check')}
     srv = Server(workdir, f'srv-{store["label"]}', store['args'], port, base_url, redact)
     report['servers'].append(srv)
     try:
@@ -456,6 +522,10 @@ def run_store(store, key, models_arg, a, workdir, redact, port, base_url, report
                                             else any(is_origin(m, session['origin']) for m in said))
                 res['lead_is_origin'] = (None if res['origin_line'] is None or res.get('error')
                                          else bool(said) and is_origin(said[0], session['origin']))
+                if store.get('expect'):
+                    res['expected'] = store['expect']
+                    res['lead_is_expected'] = (None if res.get('error')
+                                               else bool(said) and is_expected(said[0], store['expect']))
                 results.append(res)
                 if claim and not first_claim:
                     first_claim = claim
@@ -503,6 +573,7 @@ def summarize(sessions, models):
     """-> (rows for the table, failures one line each)."""
     rows, supported = [], {m: False for m in models}
     reasons = {m: [] for m in models}
+    expecting = any(s.get('expect') for s in sessions)
     for s in sessions:
         for r in s.get('results') or []:
             claims = r.get('claims') or []
@@ -520,18 +591,22 @@ def summarize(sessions, models):
             scopes = ' '.join(sorted({c.get('scope') or '-' for c in claims})) or '-'
             named = {True: 'yes', False: 'no'}.get(r.get('origin_line_named'), '-')
             lead = {True: 'yes', False: 'no'}.get(r.get('lead_is_origin'), '-')
+            expect = ([r.get('expected') or '-',
+                       {True: 'yes', False: 'no'}.get(r.get('lead_is_expected'), '-')] if expecting else [])
             rows.append([r['model_requested'], s['store'], r.get('ask', 1), r.get('http_status'),
                          f'{r.get("wall_seconds", 0):.1f}', r.get('model_reported') or '-', len(claims),
                          ' '.join(verdicts), scopes, lines, r.get('origin_source') or r.get('origin_line') or '-', named,
-                         r.get('lead_line') or '-', lead, tokens])
+                         r.get('lead_line') or '-', lead, *expect, tokens])
     failures = [f'FAIL {m}: no validator-supported claim on any store ({"; ".join(reasons.get(m) or ["not asked"])})'
                 for m in models if not supported[m]]
     return rows, failures
 
 
 def render_table(rows, sessions, total):
+    expecting = any(s.get('expect') for s in sessions)
     head = ['model', 'store', 'ask', 'HTTP', 'secs', 'reported', 'claims', 'validator', 'scope', 'line',
-            'origin', 'origin_line_named', 'lead_line', 'lead_is_origin', 'tokens']
+            'origin', 'origin_line_named', 'lead_line', 'lead_is_origin',
+            *(['expected', 'lead_is_expected'] if expecting else []), 'tokens']
     table = [head] + [[str(c) for c in r] for r in rows]
     widths = [max(len(r[i]) for r in table) for i in range(len(head))]
     out = ['  '.join(c.ljust(w) for c, w in zip(r, widths)).rstrip() for r in table]
@@ -553,6 +628,8 @@ def render_table(rows, sessions, total):
         out.append(f'{x["model"]} on {x["store"]}: supported {x["supported"]}/{x["asks"]}, '
                    f'origin {x["origin_line"] or "-"} named {named}, lead is origin {lead}, '
                    f'mean {x["mean_seconds"]} s, mean {x["mean_tokens"]} tokens')
+    for model, (k, n) in expected_totals(sessions).items():
+        out.append(f'{model}: lead is the expected line {k}/{n} over the stores with --expect')
     out.append(f'total wall time {total:.0f} s')
     return '\n'.join(out)
 
@@ -564,6 +641,12 @@ def parse_args(argv):
     ap.add_argument('--stores', nargs='+', default=None,
                     help='m01/m06/m22 for a bundled case or a path to a .rl store '
                          f'(default: {" ".join(DEFAULT_STORES)})')
+    ap.add_argument('--stores-file', help='file with one store per line (m01/m06/m22 or a .rl path; # comments)')
+    ap.add_argument('--expect', action='append', metavar='STORE=FILE:LINE',
+                    help='the known changed line of a store; adds the expected and lead_is_expected columns '
+                         '(repeatable)')
+    ap.add_argument('--expect-file', help='JSON manifest {store: "file:line"} or {store: {"expect": "file:line", '
+                                          '"check": OBS_ID}}; its stores are used when no store is listed')
     ap.add_argument('--out', default='live_model_check.json', help='result file (default: %(default)s)')
     ap.add_argument('--base-url', default=None, help='OPENAI_BASE_URL for the server (default: the variable, else OpenAI)')
     ap.add_argument('--port', type=int, default=0, help='loopback port for the server (default: a free one)')
@@ -598,10 +681,23 @@ def main(argv=None):
         if a.port and port_is_taken(a.port):
             raise Setup(f'port {a.port} is already in use; choose another with --port or leave it out')
         base_url = (a.base_url or os.environ.get('OPENAI_BASE_URL') or 'https://api.openai.com/v1').rstrip('/')
-        specs = ['m06'] if a.quick else (a.stores or DEFAULT_STORES)
+        expectations = load_expectations(a)
+        listed = list(a.stores or [])
+        if a.stores_file:
+            try:
+                lines = Path(a.stores_file).expanduser().read_text().splitlines()
+            except OSError as e:
+                raise Setup(f'cannot read --stores-file: {e}') from None
+            listed += [ln.strip() for ln in lines if ln.strip() and not ln.strip().startswith('#')]
+        if not listed and a.expect_file:
+            listed = list(expectations)
+        specs = ['m06'] if a.quick else (listed or DEFAULT_STORES)
         stores, skipped = [], []
         for spec in specs:
             s, why = resolve_store(spec)
+            if s:
+                wanted = next((expectations[k] for k in store_keys(s) if k in expectations), {})
+                s.update(expect=wanted.get('expect'), check=wanted.get('check'))
             (stores if s else skipped).append(s or {'spec': spec, 'reason': why})
         models_arg = [m.strip() for m in a.models.split(',') if m.strip()] if a.models else None
         sessions, setup_error = [], None
@@ -630,12 +726,13 @@ def main(argv=None):
             'availability': {s['store']: {k: s['connect'].get(k) for k in ('ok', 'available_suggested', 'other_models', 'note')}
                              for s in sessions if s.get('connect')},
             'model_availability': availability(sessions, selected),
-            'stores': [{k: s.get(k) for k in ('store', 'case', 'check', 'origin', 'skipped', 'key_forgotten')}
+            'stores': [{k: s.get(k) for k in ('store', 'case', 'check', 'origin', 'expect', 'skipped', 'key_forgotten')}
                        for s in sessions]
                       + [{'store': x['spec'], 'skipped': x['reason']} for x in skipped],
             'results': [r for s in sessions for r in s.get('results') or []],
             'negative_controls': [s['negative_control'] for s in sessions if s.get('negative_control')],
             'reliability': reliability(sessions),
+            'expected_totals': {m: {'lead_is_expected': k, 'asks': n} for m, (k, n) in expected_totals(sessions).items()},
             'total_wall_seconds': round(total, 1), 'failures': failures + ([setup_error] if setup_error else []),
             'ok': not failures and not setup_error,
         }
