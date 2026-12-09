@@ -119,5 +119,39 @@ class AsyncReset(unittest.TestCase):
                                        "RETURN count(e) AS n"), 0)
 
 
+LATCH = """module t (
+    input  wire       clk,
+    input  wire       en,
+    input  wire [3:0] d,
+    output wire [3:0] q
+);
+reg [3:0] l;
+always @* begin
+    if (en) begin
+        l = d;
+    end
+end
+assign q = l;
+endmodule
+"""
+LATCH_STIM = """inputs: en d
+2 1 3
+2 0 5
+2 1 6
+"""
+
+
+@unittest.skipUnless(TOOLS, 'iverilog, vvp and yosys are needed on PATH')
+class Warnings(unittest.TestCase):
+    def test_empty_graph_is_an_error_with_the_construct_named(self):
+        with tempfile.TemporaryDirectory() as td:
+            b = Built(td, LATCH, LATCH_STIM, 'l = d;', "l = d ^ 4'd1;", ['q'])
+            self.assertNotEqual(b.rc, 0)
+            self.assertTrue(b.store.exists())
+            self.assertIn('$dlatch cell(s) are not traced', b.stderr)
+            self.assertIn('but 0 CAUSED_BY edges', b.stderr)
+            self.assertIn('error: the changed design has failing checks but the graph has no cause edges', b.stderr)
+
+
 if __name__ == '__main__':
     unittest.main()

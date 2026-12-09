@@ -452,9 +452,15 @@ def main(argv=None):
     except OnboardError as e:
         sys.exit(f'error: {e}')
     sys.stdout.write(stdout)
+    warnings = [ln for ln in stdout.splitlines() if ln.startswith('warning: ')]
+    for ln in warnings:
+        print(ln, file=sys.stderr)
     if mut:
         print(f'planted change: {mut["file"]}:{mut["file_line"]} (store line {mut["line"]})')
     print(f'wrote {a.out} and {sidecar_path(a.out).name}')
+    if any('but 0 CAUSED_BY edges' in ln for ln in warnings):
+        sys.exit('error: the changed design has failing checks but the graph has no cause edges; '
+                 'see the warnings above (the store was written for inspection)')
 
 
 if __name__ == '__main__':

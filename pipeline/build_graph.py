@@ -42,7 +42,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tracer import Design  # noqa: E402
 from event_contraction import contract_events  # noqa: E402
 from comb_writes import CombWrites, key_of as comb_key  # noqa: E402
-from slicer import Slicer  # noqa: E402
+from slicer import Slicer, UNSUPPORTED_SEQ  # noqa: E402
 import spectrum as engine  # noqa: E402
 
 ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
@@ -162,6 +162,8 @@ def run_starts(Dg, E):
 t_start = time.time()
 line_rows, obs_rows, touch_rows, ev_rows, cause_rows, root_rows, at_rows, wave_rows = [], [], [], [], [], [], [], []
 comb_rows, comb_read_rows, comb_at_rows = [], [], []
+unsupported = {}          # cell type -> {cell name: source line} for sequential cells the slicer cannot follow
+truncated_slices = 0
 pass_rows = []
 ef, ep, F, P = {}, {}, 0, 0
 default_info = {}
@@ -207,6 +209,7 @@ for test in tests:
                              diff_mask=hexv((a ^ x) if isinstance(a, int) and isinstance(x, int) else 'x', len(mb))))
         L = S.slice(o['bits'], o['t'], record=True, signal=out)
         G = S.G
+        truncated_slices += S.truncated
         if o['fail']:
             F += 1
         else:
@@ -425,6 +428,12 @@ for test in tests:
                 w[o_] = hexv(Dm.word(mb, post_t), len(mb))
                 w[f'exp_{o_}'] = hexv(Dg.word(gb, post_t), len(gb))
             wave_rows.append(w)
+    for ty, cells in S.unsupported_cells.items():
+        for cn in cells:
+            unsupported.setdefault(ty, {})[cn] = (S.rng.get(cn) or (None,))[0]
+    for cn, c in Dm.cells.items():      # also the ones no slice reached
+        if c['type'] in UNSUPPORTED_SEQ:
+            unsupported.setdefault(c['type'], {}).setdefault(cn, (S.rng.get(cn) or (None,))[0])
     nfail = sum(1 for o in obs if o['fail'])
     print(f'  {test}: {len(obs)} observations ({nfail} failing), {time.time() - t_test:.0f}s', flush=True)
 
@@ -509,11 +518,37 @@ print(f"{args.case}: {len(obs_rows)} observations ({F} failing), {len(touch_rows
       f"{len(cause_rows)} CAUSED_BY, {len(comb_rows)} combinational writes, {len(wave_rows)} wave samples; slicing {t0 - t_start:.0f}s, "
       f"store {time.time() - t0:.0f}s, {args.out.stat().st_size:,} bytes")
 
+# ---- warnings: constructs the trace could not follow, said once per build (onboard/build_store.py repeats them)
+def warn(msg):
+    print(f'warning: {msg}')
+
+
+for ty, cells in sorted(unsupported.items()):
+    lines = sorted({ln for ln in cells.values() if ln})
+    warn(f'{len(cells)} {ty} cell(s) are not traced (sequential cell type not supported); writes through them '
+         f'have no event. Source lines: {", ".join(f"L{ln}" for ln in lines) or "unknown"}')
+if truncated_slices:
+    warn(f'{truncated_slices} slice(s) stopped at the step cap (graph.cap = {config["cap"]}); their cause trees are incomplete')
+no_ref = [r for r in ev_rows if r['delta'] == 'no_ref' and r['kind'] == 'mem_write']
+if no_ref:
+    sigs = sorted({r['signal'].split('[', 1)[0] for r in no_ref})
+    warn(f'{len(no_ref)} memory-word write event(s) have no reference value (delta no_ref): {", ".join(sigs)}; '
+         'an origin query stops before them')
+if F and not cause_rows:
+    warn(f'{F} failing check(s) but 0 CAUSED_BY edges: the graph has no cause paths, every origin query is empty')
+if bug and F:
+    at_bug = any(r['l'] in bug for r in at_rows) or any(r['l'] in bug for r in comb_at_rows)
+    touched = any(r['l'] in bug for r in touch_rows)
+    if not at_bug and not touched:
+        warn(f'planted line L{bug[0]} has no event, no combinational write and is in no failing slice')
+
 # reference ranking from Python, for checking the Cypher ranking in the page
 score = {ln: ef[ln] / math.sqrt(F * (ef[ln] + ep.get(ln, 0))) for ln in ef} if F else {}
 top = sorted(score.items(), key=lambda kv: -kv[1])[:5]
 print('top lines by Ochiai:', ', '.join(f'L{ln} {s:.3f}' for ln, s in top))
-if bug and F:
+if bug and F and not any(b in score for b in bug):
+    print(f'planted change L{bug[0]}: not in the ranked list ({len(score)} lines ranked)')
+elif bug and F:
     sb = max(score.get(b, 0.0) for b in bug)
     better = sum(1 for s in score.values() if s > sb + 1e-12)
     equal = sum(1 for s in score.values() if abs(s - sb) <= 1e-12)
