@@ -1,0 +1,7 @@
+The file i2c_master.v in this folder is copied unmodified from
+
+  https://github.com/alexforencich/verilog-i2c
+  commit a65be4045e898a52e791c6ee71f8f79a7cd2e129 (rtl/i2c_master.v)
+
+Copyright (c) 2015-2017 Alex Forencich. It is distributed under the MIT licence in LICENSE
+(the upstream file COPYING). Nothing else in examples/i2c comes from that repository.

@@ -1,0 +1,1 @@
+{"id": "b01", "file": "rtl/i2c_master.v", "line": 524, "op": "MASK", "before": "data_next = s_axis_data_tdata;", "after": "data_next = s_axis_data_tdata & 8'h7f;"}

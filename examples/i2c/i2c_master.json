@@ -1,0 +1,12 @@
+{
+  "name": "i2c_master",
+  "description": "alexforencich/verilog-i2c i2c_master.v, commit a65be4045e898a52e791c6ee71f8f79a7cd2e129, MIT",
+  "sources": ["rtl/i2c_master.v"],
+  "top": "i2c_master",
+  "clock": "clk",
+  "reset": "rst",
+  "outputs": ["s_axis_cmd_ready", "s_axis_data_tready", "m_axis_data_tdata", "m_axis_data_tvalid", "m_axis_data_tlast", "scl_o", "scl_t", "sda_o", "sda_t", "busy", "bus_control", "bus_active", "missed_ack"],
+  "stimuli": ["stim/t01_write.stim", "stim/t02_idle.stim", "stim/t03_read.stim"],
+  "bug": "bugs/b01.json",
+  "watch": ["state_reg", "phy_state_reg", "data_reg", "bit_count_reg"]
+}

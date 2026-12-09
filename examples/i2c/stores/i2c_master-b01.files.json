@@ -1,0 +1,17 @@
+{
+ "design": "i2c_master",
+ "top": "i2c_master",
+ "files": [
+  {
+   "file": "rtl/i2c_master.v",
+   "first": 1,
+   "last": 897,
+   "offset": 0
+  }
+ ],
+ "planted": {
+  "file": "rtl/i2c_master.v",
+  "file_line": 524,
+  "line": 524
+ }
+}

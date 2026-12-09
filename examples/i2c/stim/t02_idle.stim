@@ -1,0 +1,5 @@
+# no command ever issued: only reset and idle, stop_on_idle toggled; the write path is not touched
+inputs: rst s_axis_cmd_address s_axis_cmd_start s_axis_cmd_read s_axis_cmd_write s_axis_cmd_write_multiple s_axis_cmd_stop s_axis_cmd_valid s_axis_data_tdata s_axis_data_tvalid s_axis_data_tlast m_axis_data_tready scl_i sda_i prescale stop_on_idle
+4   1 00 0 0 0 0 0 0 00 0 0 1 1 1 0001 0
+100 0 00 0 0 0 0 0 0 00 0 0 1 1 1 0001 0
+100 0 00 0 0 0 0 0 0 00 0 0 1 1 1 0001 1
