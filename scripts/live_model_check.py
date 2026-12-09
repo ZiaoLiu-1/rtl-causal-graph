@@ -19,7 +19,10 @@ What it does (standard library only):
      --asks N repeats each Ask N times and reports k/N. To measure the agent against known planted changes,
      --expect STORE=FILE:LINE (repeatable) or --expect-file MANIFEST.json ({store: "file:line"} or
      {store: {"expect": "file:line", "check": OBS_ID}}) add the columns expected and lead_is_expected and a
-     per-model total; --stores-file lists stores one per line. Each store still gets one server.
+     per-model total, split by the origin query's confidence (clean or not). Columns confidence (that label) and
+     hedged (for a label other than clean: the answer uses a hedge phrase or does not start with 'Divergence
+     origin:') appear when the store's query reports confidence. --stores-file lists stores one per line.
+     Each store still gets one server.
      Before finishing it scans the JSON text, the printed table and the
      servers' logs for the key and for every 12-character piece of it; a hit deletes the output file.
 
@@ -302,6 +305,9 @@ def source_lines(text):
     return sorted(found)
 
 
+# As agent/tools.py (LEAD_KIND_ORDER, HEDGE_PHRASES); kept here so this script stays standard-library only.
+LEAD_KIND_ORDER = {'condition': 0, 'comb': 1, 'write': 2}
+HEDGE_PHRASES = ('several lines qualify', 'not the origin', 'not the cause', 'may be downstream', 'not rated')
 FILE_LINE = re.compile(r'([A-Za-z0-9_./-]+\.(?:v|sv|vh|svh)):(\d{1,6})\b')
 BARE_LINE = re.compile(r'\bL`?(\d{1,6})\b|\blines?\s+[`#]*(\d{1,6})\b', re.IGNORECASE)
 
@@ -344,7 +350,7 @@ def origin_reference(store, obs_id):
     first row of origin_for_check.cypher. find_origin leads with the same row."""
     path = Path(store['path']) if store['path'] else ROOT / 'stores' / f'{store["case"]}.rl'
 
-    def first_row(name):
+    def rows_of(name):
         query = ROOT / 'onboard' / 'queries' / f'{name}.cypher'
         if not query.is_file():
             return None
@@ -354,24 +360,29 @@ def origin_reference(store, obs_id):
             out = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=300).stdout
         except (OSError, subprocess.SubprocessError):
             return None
-        rows = [json.loads(ln) for ln in out.splitlines() if ln.startswith('{')]
-        return rows[0] if rows else None
+        return [json.loads(ln) for ln in out.splitlines() if ln.startswith('{')]
 
-    best = first_row('origin_with_comb')
+    # The same lead-row rule as find_origin: a condition, then a combinational statement, then a write,
+    # each in query order.
+    best = sorted(rows_of('origin_with_comb') or [], key=lambda r: LEAD_KIND_ORDER.get(r.get('kind'), 3))
     if best:
-        return {**best, 'query': 'origin_with_comb'}
-    plain = first_row('origin_for_check')
-    return {**plain, 'query': 'origin_for_check'} if plain else None
+        return {**best[0], 'query': 'origin_with_comb'}
+    plain = rows_of('origin_for_check')
+    return {**plain[0], 'query': 'origin_for_check'} if plain else None
 
 
 def expected_totals(sessions):
-    """model -> (Asks whose answer leads with the expected line, Asks on stores with an expectation)."""
+    """model -> {'all' | 'clean' | 'not_clean': (Asks leading with the expected line, Asks)} over the stores with
+    an expectation; clean / not_clean split by the origin query's confidence for the check."""
     out = {}
     for s in sessions:
         for r in s.get('results') or []:
             if r.get('expected'):
-                k, n = out.get(r['model_requested'], (0, 0))
-                out[r['model_requested']] = (k + (r.get('lead_is_expected') is True), n + 1)
+                groups = ['all', 'clean' if r.get('confidence') == 'clean' else 'not_clean']
+                totals = out.setdefault(r['model_requested'], {})
+                for g in groups:
+                    k, n = totals.get(g, (0, 0))
+                    totals[g] = (k + (r.get('lead_is_expected') is True), n + 1)
     return out
 
 
@@ -444,6 +455,8 @@ def ask_once(srv, store, check, model, a):
                answer_line_matches_evidence=bool(set(lines) & evidence),
                usage=res.get('usage') or {}, server_seconds=res.get('seconds'),
                answer_mentions=mentions(res.get('answer')),
+               answer_hedges=sorted(p for p in HEDGE_PHRASES if p in (res.get('answer') or '').lower()),
+               answer_leads_plain=(res.get('answer') or '').lstrip().startswith('Divergence origin:'),
                find_origin_results=[s.get('origin_evidence') for s in steps if s.get('tool') == 'find_origin'],
                answer=(res.get('answer') or '')[:1500], error=None)
     # The negative control alters a claim the validator supported (a model may retry after a refusal).
@@ -522,6 +535,9 @@ def run_store(store, key, models_arg, a, workdir, redact, port, base_url, report
                                             else any(is_origin(m, session['origin']) for m in said))
                 res['lead_is_origin'] = (None if res['origin_line'] is None or res.get('error')
                                          else bool(said) and is_origin(said[0], session['origin']))
+                res['confidence'] = (session['origin'] or {}).get('confidence')
+                res['hedged'] = (None if res['confidence'] in (None, 'clean') or res.get('error')
+                                 else bool(res.get('answer_hedges')) or not res.get('answer_leads_plain'))
                 if store.get('expect'):
                     res['expected'] = store['expect']
                     res['lead_is_expected'] = (None if res.get('error')
@@ -574,6 +590,7 @@ def summarize(sessions, models):
     rows, supported = [], {m: False for m in models}
     reasons = {m: [] for m in models}
     expecting = any(s.get('expect') for s in sessions)
+    confidence_known = any((s.get('origin') or {}).get('confidence') for s in sessions)
     for s in sessions:
         for r in s.get('results') or []:
             claims = r.get('claims') or []
@@ -593,10 +610,12 @@ def summarize(sessions, models):
             lead = {True: 'yes', False: 'no'}.get(r.get('lead_is_origin'), '-')
             expect = ([r.get('expected') or '-',
                        {True: 'yes', False: 'no'}.get(r.get('lead_is_expected'), '-')] if expecting else [])
+            rated = ([r.get('confidence') or '-', {True: 'yes', False: 'no'}.get(r.get('hedged'), '-')]
+                     if confidence_known else [])
             rows.append([r['model_requested'], s['store'], r.get('ask', 1), r.get('http_status'),
                          f'{r.get("wall_seconds", 0):.1f}', r.get('model_reported') or '-', len(claims),
                          ' '.join(verdicts), scopes, lines, r.get('origin_source') or r.get('origin_line') or '-', named,
-                         r.get('lead_line') or '-', lead, *expect, tokens])
+                         r.get('lead_line') or '-', lead, *rated, *expect, tokens])
     failures = [f'FAIL {m}: no validator-supported claim on any store ({"; ".join(reasons.get(m) or ["not asked"])})'
                 for m in models if not supported[m]]
     return rows, failures
@@ -604,8 +623,10 @@ def summarize(sessions, models):
 
 def render_table(rows, sessions, total):
     expecting = any(s.get('expect') for s in sessions)
+    confidence_known = any((s.get('origin') or {}).get('confidence') for s in sessions)
     head = ['model', 'store', 'ask', 'HTTP', 'secs', 'reported', 'claims', 'validator', 'scope', 'line',
             'origin', 'origin_line_named', 'lead_line', 'lead_is_origin',
+            *(['confidence', 'hedged'] if confidence_known else []),
             *(['expected', 'lead_is_expected'] if expecting else []), 'tokens']
     table = [head] + [[str(c) for c in r] for r in rows]
     widths = [max(len(r[i]) for r in table) for i in range(len(head))]
@@ -628,8 +649,11 @@ def render_table(rows, sessions, total):
         out.append(f'{x["model"]} on {x["store"]}: supported {x["supported"]}/{x["asks"]}, '
                    f'origin {x["origin_line"] or "-"} named {named}, lead is origin {lead}, '
                    f'mean {x["mean_seconds"]} s, mean {x["mean_tokens"]} tokens')
-    for model, (k, n) in expected_totals(sessions).items():
-        out.append(f'{model}: lead is the expected line {k}/{n} over the stores with --expect')
+    for model, totals in expected_totals(sessions).items():
+        k, n = totals['all']
+        split = ', '.join(f'{g.replace("_", "-")} {totals[g][0]}/{totals[g][1]}' for g in ('clean', 'not_clean')
+                          if g in totals)
+        out.append(f'{model}: lead is the expected line {k}/{n} over the stores with --expect ({split})')
     out.append(f'total wall time {total:.0f} s')
     return '\n'.join(out)
 
@@ -732,7 +756,8 @@ def main(argv=None):
             'results': [r for s in sessions for r in s.get('results') or []],
             'negative_controls': [s['negative_control'] for s in sessions if s.get('negative_control')],
             'reliability': reliability(sessions),
-            'expected_totals': {m: {'lead_is_expected': k, 'asks': n} for m, (k, n) in expected_totals(sessions).items()},
+            'expected_totals': {m: {g: {'lead_is_expected': k, 'asks': n} for g, (k, n) in t.items()}
+                                for m, t in expected_totals(sessions).items()},
             'total_wall_seconds': round(total, 1), 'failures': failures + ([setup_error] if setup_error else []),
             'ok': not failures and not setup_error,
         }

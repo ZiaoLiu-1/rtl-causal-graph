@@ -5,7 +5,8 @@
                       after a function_call_output: a short message that repeats the validation reason.
                       For the checks in `origin_checks` it plays the origin loop instead: find_origin, then
                       submit_claim on answer.cite, then an answer that starts with the tool's answer_lead
-                      verbatim and repeats answer.cite_note, as the system prompt asks.
+                      verbatim and repeats answer.cite_note (and, for a weak answer, confidence_note and the
+                      first store warning), as the system prompt asks.
                       With bad_field_first=True its first claim puts the signal name in `field`; after an
                       INVALID_FIELD result it resubmits with the first allowed field.
 
@@ -137,6 +138,10 @@ class OpenAIStub:
                 answer = f"{origin['answer_lead']} It rests on internal reference comparison and is a hypothesis."
                 if found.get('cite_note'):
                     answer += ' ' + found['cite_note']
+                if found.get('confidence_note'):
+                    answer += ' ' + found['confidence_note']
+                if found.get('confidence') != 'clean' and origin.get('store_warnings'):
+                    answer += ' Build warning: ' + origin['store_warnings'][0]
                 return text(answer + f' The cited event {event_n} was checked: {reason} ({scope_kind}).'
                                      f' [stub model {model}]')
 
