@@ -115,6 +115,31 @@ class LiveModelCheckTests(unittest.TestCase):
         self.assertNotIn('expected', json.loads(self.out.read_text())['results'][0])
         self.assertEqual(self.server_processes(), [])
 
+    def test_one_bad_store_is_an_error_row_and_the_run_goes_on(self):
+        bad = self.tmp / 'not-a-store.rl'
+        bad.write_text('this is not a Relate store\n')
+        r = self.run_script(self.env_file(f'OPENAI_API_KEY={FAKE_KEY}\n'), '--stores', str(bad), 'm01',
+                            '--models', 'gpt-6.2-sol')
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        result = json.loads(self.out.read_text())
+        for k in TOP_KEYS:
+            self.assertIn(k, result)
+        self.assertEqual(result['secret_scan'], 'clean')
+        self.assertFalse(result['ok'])
+        bad_rows = [x for x in result['results'] if x.get('error')]
+        self.assertEqual([(x['store'], x['claims']) for x in bad_rows], [('not-a-store', [])])
+        self.assertLess(len(bad_rows[0]['error']), 400)
+        good = [x for x in result['results'] if not x.get('error')]
+        self.assertEqual([(x['store'], x['http_status'], [c['status'] for c in x['claims']]) for x in good],
+                         [('m01', 200, ['supported'])])
+        self.assertEqual([(s['store'], bool(s.get('error'))) for s in result['stores']],
+                         [('not-a-store', True), ('m01', False)])
+        self.assertTrue(any(f.startswith('ERROR store not-a-store') for f in result['failures']))
+        self.assertIn('store not-a-store ERROR', r.stdout)
+        for p in pieces(FAKE_KEY):
+            self.assertNotIn(p, r.stdout + r.stderr + self.out.read_text())
+        self.assertEqual(self.server_processes(), [])
+
     def test_wrong_key_fails_clearly_without_echoing_it(self):
         r = self.run_script(self.env_file(f"OPENAI_API_KEY='{WRONG_KEY}'\n"), '--stores', 'm01', '--quick')
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)

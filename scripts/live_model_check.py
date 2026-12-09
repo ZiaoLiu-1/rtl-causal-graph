@@ -27,8 +27,9 @@ What it does (standard library only):
      servers' logs for the key and for every 12-character piece of it; a hit deletes the output file.
 
 Exit code: 0 when every selected model produced at least one validator-supported claim on at least one store;
-2 for a setup problem (no key, key rejected, server did not start); 3 when the secret scan found something;
-1 otherwise. Ctrl-C stops the servers (whole process group) and exits 130.
+2 for a setup problem that affects every store (no key, key rejected, port taken); 3 when the secret scan found
+something; 1 otherwise, which includes a store whose server did not start or whose case data could not be loaded:
+that store gets a result row with `error` set, is listed in the summary, and the run goes on with the next store. Ctrl-C stops the servers (whole process group) and exits 130.
 """
 import argparse
 import atexit
@@ -58,6 +59,10 @@ LAUNCH = ('import sys, pathlib; sys.path.insert(0, {agent!r}); import workspace_
           'workspace_store.WORKSPACE_DIR = pathlib.Path({ws!r}); import server; '
           'sys.argv = ["server.py"] + {argv!r}; server.main()')
 EXIT_FAIL, EXIT_SETUP, EXIT_SECRET, EXIT_INTR = 1, 2, 3, 130
+
+
+class StoreError(Exception):
+    """This store cannot be checked (its server did not start, its data did not load); the other stores still run."""
 
 
 class Setup(Exception):
@@ -144,10 +149,12 @@ def port_is_taken(port):
 class Server:
     """agent/server.py in its own process group, with a temp workspace and TMPDIR, logging to a file."""
 
-    def __init__(self, workdir, name, case_args, port, base_url, redact):
+    def __init__(self, workdir, name, case_args, port, base_url, redact, register=None):
         self.dir = Path(workdir) / name
         (self.dir / 'tmp').mkdir(parents=True)
         self.port, self.redact, self.log = port, redact, self.dir / 'server.log'
+        if register:
+            register(self)  # so the secret scan reads this log even when the server never comes up
         env = {k: v for k, v in os.environ.items() if not k.startswith('OPENAI_')}  # no key, no stray model
         env.update(OPENAI_BASE_URL=base_url, TMPDIR=str(self.dir / 'tmp'), PYTHONDONTWRITEBYTECODE='1')
         code = LAUNCH.format(agent=str(ROOT / 'agent'), ws=str(self.dir / 'workspace'),
@@ -163,9 +170,9 @@ class Server:
             except OSError:
                 pass
             if self.proc.poll() is not None or time.time() > deadline:
-                tail = self.redact(self.log.read_text(errors='replace')[-600:])
+                tail = self.redact(' | '.join([x.strip() for x in self.log.read_text(errors='replace').splitlines() if x.strip()][-3:]))
                 self.stop()
-                raise Setup(f'the server did not start: {tail.strip()}')
+                raise StoreError(f'the server did not start: {tail.strip()}')
             time.sleep(0.2)
 
     def request(self, method, path, body=None, timeout=60):
@@ -234,10 +241,10 @@ def pick_check(srv, store):
     code, cases = srv.request('GET', '/cases.json')
     entry = next((c for c in cases if c.get('id') == store['case']), None) if code == 200 and isinstance(cases, list) else None
     if not entry:
-        return None, 'the server does not list this case'
+        raise StoreError('the server does not list this case')
     code, data = srv.request('GET', '/' + entry['file'])
     if code != 200 or not isinstance(data, dict) or 'obs' not in data:
-        return None, f'cannot read {entry["file"]} from the server (HTTP {code})'
+        raise StoreError(f'cannot read {entry["file"]} from the server (HTTP {code})')
     cols = data['obs']['cols']
     rows = [dict(zip(cols, r)) for r in data['obs']['rows']]
     failing = [r for r in rows if r.get('fail')]
@@ -489,14 +496,20 @@ def run_store(store, key, models_arg, a, workdir, redact, port, base_url, report
     """One server for one store: status, connect, every model, negative control, forget key. -> dict."""
     session = {'store': store['label'], 'case': store['case'], 'path': store['path'],
                'expect': store.get('expect'), 'check_requested': store.get('check')}
-    srv = Server(workdir, f'srv-{store["label"]}', store['args'], port, base_url, redact)
-    report['servers'].append(srv)
+    try:
+        srv = Server(workdir, f'srv-{store["label"]}', store['args'], port, base_url, redact,
+                     register=report['servers'].append)
+    except StoreError as e:
+        return {**session, 'error': ' '.join(redact(str(e)).split())[:300]}
     try:
         st, status = srv.request('GET', '/api/status')
         session['status_before'] = {k: status.get(k) for k in ('agent', 'key_source', 'model')} if st == 200 else {'http': st}
         if st != 200 or status.get('key_source') is not None or status.get('agent'):
             raise Setup('the server reports a key before one was sent; refusing to continue')
-        check, why = pick_check(srv, store)
+        try:
+            check, why = pick_check(srv, store)
+        except StoreError as e:
+            return {**session, 'error': ' '.join(redact(str(e)).split())[:300]}
         if not check:
             return {**session, 'skipped': why}
         session['check'] = check[0]
@@ -641,6 +654,8 @@ def render_table(rows, sessions, total):
             out.append(f'negative control on {s["store"]}: {what}')
         if s.get('skipped'):
             out.append(f'store {s["store"]} skipped: {s["skipped"]}')
+        if s.get('error'):
+            out.append(f'store {s["store"]} ERROR: {s["error"]}')
         if 'key_forgotten' in s and not s['key_forgotten']:
             out.append(f'WARNING: status still shows a key after Forget key on {s["store"]}')
     for x in reliability(sessions):
@@ -733,11 +748,14 @@ def main(argv=None):
                 setup_error = str(e)
                 break
             sessions.append(s)
+            if s.get('error'):
+                print(f'store {s["store"]}: ERROR {s["error"][:200]}', file=sys.stderr)
             if s.get('connect_failed'):
                 setup_error = f'the API refused the key: {redact(s["connect_failed"])}'
                 break
         selected = models_arg or next((s['models'] for s in sessions if s.get('models')), [])
         rows, failures = summarize(sessions, selected)
+        failures += [f'ERROR store {s["store"]}: {s["error"]}' for s in sessions if s.get('error')]
         total = time.time() - started
         table = render_table(rows, sessions, total)
         if redact.leaks:
@@ -750,10 +768,12 @@ def main(argv=None):
             'availability': {s['store']: {k: s['connect'].get(k) for k in ('ok', 'available_suggested', 'other_models', 'note')}
                              for s in sessions if s.get('connect')},
             'model_availability': availability(sessions, selected),
-            'stores': [{k: s.get(k) for k in ('store', 'case', 'check', 'origin', 'expect', 'skipped', 'key_forgotten')}
+            'stores': [{k: s.get(k) for k in ('store', 'case', 'check', 'origin', 'expect', 'skipped', 'error', 'key_forgotten')}
                        for s in sessions]
                       + [{'store': x['spec'], 'skipped': x['reason']} for x in skipped],
-            'results': [r for s in sessions for r in s.get('results') or []],
+            'results': [r for s in sessions for r in s.get('results') or []]
+                       + [{'store': s['store'], 'case': s['case'], 'error': s['error'], 'claims': []}
+                          for s in sessions if s.get('error')],
             'negative_controls': [s['negative_control'] for s in sessions if s.get('negative_control')],
             'reliability': reliability(sessions),
             'expected_totals': {m: {g: {'lead_is_expected': k, 'asks': n} for g, (k, n) in t.items()}
