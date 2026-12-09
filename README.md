@@ -130,6 +130,8 @@ One evidence file has several readers:
 | Browser | An in-memory Relate WASM graph loaded from a compact export (`web/data/*.json.gz`) |
 | Any MCP client | `rtl-graph mcp stores/picorv32-m06.rl` serves a read-only snapshot through Relate's MCP server. Add `--print-config` to print the client configuration instead; that flag starts no server. |
 
+The origin answer is one Cypher statement, [`onboard/queries/origin_with_comb.cypher`](onboard/queries/origin_with_comb.cypher): a quantified shortest path from the failing check's root event, `EXISTS` subqueries for the candidate test, a list `reduce` to keep the candidates with the fewest differing inputs, and an `OPTIONAL MATCH` over the `CombWrite` layer. The same file runs unchanged in the native reader and in the browser's WASM build: on the m06 export both `origin_for_check` and `origin_with_comb` return line 1806 in WASM ([docs/evidence/matrix/wasm_m06.txt](docs/evidence/matrix/wasm_m06.txt); the independent scorer ran the same check on an earlier version of the query). The agent's `find_origin` tool executes that file.
+
 The m06 store holds 28,349 nodes and 214,327 relationships. Bugs, verdicts and claim receipts go to a separate copy-on-write store under `workspace/`, so the shipped evidence stays unchanged. The full data model is in [docs/EVIDENCE.md](docs/EVIDENCE.md#data-model).
 
 ## AI agent and Claim Validator
@@ -151,7 +153,7 @@ The key goes only to the server on your machine and stays in its memory until yo
 - **Two scopes:** every result after the scope check carries `scope.kind` and `scope.store_sha256`.
   - `archived_suite`: the three shipped PicoRV32 stores. Their file SHA-256 and DUT RTL SHA-256 are pinned in `agent/claim_validator.py`, and event values are also checked against the archived netlist width and clock edges.
   - `local_store`: the one store the server was started on with `--store`. At start the server pins the file's SHA-256 and the SHA-256 of the store's `Line` texts; the claim must cite these (`revision_sha`, and `run_id` = `run-local-<store SHA-256>`, both shown as `claim_scope` in `/api/status`), and the file is hashed again before and after every check. The claim rules and reason codes are the same. The store is the only reference: a `supported` result says the claim matches what the store recorded, not that the store itself is a correct simulation of the design, and the bit width is taken from the recorded hex digits rather than a netlist. A store whose name is a bundled case id (`picorv32-m01`, `-m06`, `-m22`) gets no local scope, and its claims stay `SCOPE_UNVERIFIED`.
-- **Origin first:** for "why is this output wrong", the agent calls `find_origin` first. It runs the origin queries in `onboard/queries/` on the failing check and returns one answer: the if/case condition that took another branch, the combinational statement, or the register write where the value first differs from the reference run while its inputs match, with file:line, values and hop count, and a ready first sentence. The model starts its answer with that sentence and cites the clocked write of that value with `submit_claim`; for a condition or combinational line it says that this line comes from the graph and is not itself validated. The older `trace_value` narrative is only supporting detail, or the fallback when the query finds no origin.
+- **Origin first:** for "why is this output wrong", the agent calls `find_origin` first. It runs the origin queries in `onboard/queries/` on the failing check and returns one answer: the if/case condition that took another branch, the combinational statement, or the register write where the value first differs from the reference run while its inputs match, with file:line, values and hop count, and a ready first sentence. The model starts its answer with that sentence and cites the clocked write of that value with `submit_claim`; for a condition or combinational line it says that this line comes from the graph and is not itself validated. The older `trace_value` narrative is only supporting detail, or the fallback when the query finds no origin. The first sentence also carries the query's confidence label: a `tied`, `inputs_differ`, `partial` or `comb_unresolved` answer is worded as uncertain (for `inputs_differ` the line is called a place to start reading, not the cause), the result lists up to three build warnings, and the cited value is still validated.
 - **What the agent can see:** the shipped stores name the planted change in `CaseMeta` so results can be checked. The agent tools and the MCP server read a snapshot without it (`mutated_lines`, `mutant_note`, and case names with line hints). Values, golden values and `delta` stay queryable, so this is a diagnostic mode that relies on the golden run, not a blind evaluation.
 
 **Recorded real-model run** ([26-second recording](https://ziaoliu-1.github.io/rtl-causal-graph/media/m06-live-claim-check.mp4), plays in the browser; source file [docs/media/m06-live-claim-check.mp4](docs/media/m06-live-claim-check.mp4)). One example, the m06 check `p03_branches:mem_addr:122`, on commit `95a3713b`, with OpenAI Responses `gpt-5-mini`:
@@ -186,7 +188,24 @@ python3 onboard/build_store.py examples/uart/uart_loop.json --out /tmp/uart_loop
 
 Result: 182 observations, 8 failing. For each of the 8 failing checks, the origin query (`onboard/queries/origin_for_check.cypher`) names `rtl/uart_tx.v:97`; the shipped store is `examples/uart/stores/uart_loop-h01.rl`.
 
-A seeded campaign of 40 single-line mutants (seed 20261209) detected 39. The planted line was the origin for 10 of the 39, and the origin or one of its guard lines for 18 of the 39. The other 21 detected mutants are broken down by cause in [examples/uart/campaign/RESULTS.md](examples/uart/campaign/RESULTS.md). On the flattened design the planted line is ranked 4 to 6 of 47 by Ochiai.
+**Twelve more designs.** An agent following the onboarding skill built stores for 12 open-source designs (one with an include file inlined, see the list) and planted 40 single-line changes that make checks fail; a separate agent that did not write the code scored the results. A change counts as found when the query names the changed line on at least half of its failing checks:
+
+| Changed line | `origin_with_comb` | earlier origin query |
+|---|---|---|
+| Clocked data write | 12 of 15 | 9 of 15 |
+| Combinational data | 8 of 13 | 1 of 13 |
+| Condition | 8 of 12 | 0 of 12 |
+| All | 28 of 40 | 10 of 40 |
+
+Per failing check, `origin_with_comb` names the changed line on 1070 of 1594 (earlier query 831); one change accounts for 740 of those checks, and without it the counts are 330 of 854 and 94 of 854. Each answer carries a confidence label; on these stores the lead row rated `clean` named the changed line on 968 of 1086 checks (89.1%), and on 968 of 1038 (93.3%) when the 48 checks of one change whose parameter constant was folded away are rated `partial`, as the current builder does. Designs, commits, licences and the scoring rules: [docs/evidence/matrix/](docs/evidence/matrix/README.md); the full table and the confidence counts: [docs/EVIDENCE.md](docs/EVIDENCE.md#twelve-design-re-measure).
+
+Known limits:
+- Memory arrays cut the trace: memory words have no reference value, so the cause tree stops there (the build prints a warning).
+- Constants computed only from parameters are folded away by Yosys; the build records them and the answer is rated `partial`.
+- Loop compression can hide the first divergent write; the answer is then rated `inputs_differ`.
+- SystemVerilog packages are not read by the Yosys front end in use (0.33).
+- Stimuli are written by hand; checks only exist where the stimulus drives the change to an output.
+- A write to part of a register can be attributed to the whole-register write one line above.
 
 ![The viewer's Debug view on the uart_loop store: failing check txd at edge 73, its waveform, and the planted line highlighted in the source](docs/media/uart-loop-debug.png)
 

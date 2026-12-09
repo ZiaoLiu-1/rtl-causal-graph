@@ -133,6 +133,85 @@ A seeded campaign of 40 single-line mutants on this design (seed 20261209, `exam
 
 On PicoRV32 m06, built from `examples/picorv32` into a temporary folder with the old and the new builder (both with `PYTHONHASHSEED=0`), every named query of `web/js/graph.js` and the three older onboard queries return the same rows (lists compared as sets), except `totalNodes` and `totalRels`, which count every node and relationship and so include the 658 `CombWrite` nodes and their relationships. `origin_with_comb` gives line 1806 (`kind: write`) for `p03_branches:mem_addr:122`. The shipped stores and the web data were not rebuilt. The fixed hash seed matters: without it, two m06 builds with the same builder (old or new) differ in event numbers and in some cause edges, because Python's string hashing changes the order in which ties are visited; this is older than the change.
 
+## Twelve-design re-measure
+
+Twelve open-source designs, 40 single-line changes that make at least one check fail (the two hand-edited variants left out). Designs, commits, licences, scoring rules and the raw results are in [docs/evidence/matrix/](evidence/matrix/README.md) (`table.txt`, `scores.json`); the stores were built by agents following the onboarding skill and scored by an agent that did not write the code. A change is *found* when the query names the changed line on at least half of its failing checks; a check counts when the changed `file:line` is among the check's returned `source` values.
+
+| Design / change | Changed line | Kind | Failing checks | Earlier query | `origin_with_comb` | Found |
+|---|---|---|---|---|---|---|
+| arbiter / b01_clocked | `rtl/arbiter.v:146` | clocked data | 13 | 13 | 13 | yes |
+| arbiter / b02_comb | `rtl/arbiter.v:137` | combinational | 2 | 0 | 2 | yes |
+| arbiter / b02b_comb_assign | `rtl/priority_encoder.v:88` | combinational | 11 | 0 | 10 | yes |
+| arbiter / b03_cond | `rtl/arbiter.v:114` | condition | 6 | 0 | 6 | yes |
+| arbiter / b03b_cond_ternary | `rtl/priority_encoder.v:80` | condition | 16 | 0 | 16 | yes |
+| axis_register / b01_clocked | `rtl/axis_register.v:166` | clocked data | 22 | 22 | 22 | yes |
+| axis_register / b02_comb | `rtl/axis_register.v:144` | combinational | 4 | 0 | 4 | yes |
+| axis_register / b03_cond | `rtl/axis_register.v:142` | condition | 26 | 0 | 26 | yes |
+| simpleuart / b01_clocked | `rtl/simpleuart.v:126` | clocked data | 1 | 1 | 1 | yes |
+| simpleuart / b02_comb | `rtl/simpleuart.v:53` | combinational | 2 | 2 | 2 | yes |
+| simpleuart / b03_cond | `rtl/simpleuart.v:130` | condition | 10 | 0 | 10 | yes |
+| siphash_core / b01_clocked | `rtl/siphash_core.v:193` | clocked data | 4 | 0 | 4 | yes |
+| siphash_core / b02_comb | `rtl/siphash_core.v:296` | combinational | 4 | 0 | 0 | no |
+| siphash_core / b03_cond | `rtl/siphash_core.v:409` | condition | 10 | 0 | 0 | no |
+| siphash_full / b01_clocked | `rtl/siphash.v:216` | clocked data | 6 | 0 | 0 | no |
+| siphash_full / b01b_clocked | `rtl/siphash.v:228` | clocked data | 2 | 2 | 2 | yes |
+| siphash_full / b02_comb | `rtl/siphash.v:154` | combinational | 6 | 0 | 0 | no |
+| siphash_full / b02b_comb | `rtl/siphash.v:275` | combinational | 1 | 0 | 1 | yes |
+| siphash_full / b03_cond | `rtl/siphash.v:265` | condition | 6 | 0 | 0 | no |
+| spi_master_orig / b01_clocked | `rtl/SPI_Master.v:156` | clocked data | 2 | 0 | 2 | yes |
+| spi_master_orig / b02_comb | `rtl/SPI_Master.v:74` | combinational | 51 | 0 | 0 | no |
+| spi_master_orig / b03_cond | `rtl/SPI_Master.v:216` | condition | 6 | 0 | 6 | yes |
+| spimemio / b01_clocked | `rtl/spimemio.v:225` | clocked data | 9 | 7 | 7 | yes |
+| spimemio / b02_comb | `rtl/spimemio.v:467` | combinational | 39 | 0 | 0 | no |
+| spimemio / b03b_cond | `rtl/spimemio.v:310` | condition | 334 | 0 | 0 | no |
+| axis_async_fifo / b01_sclk | `rtl/axis_async_fifo.v:565` | clocked data | 13 | 12 | 13 | yes |
+| axis_async_fifo / b02_mclk | `rtl/axis_async_fifo.v:727` | clocked data | 7 | 6 | 7 | yes |
+| axis_fifo / b01_clocked | `rtl/axis_fifo.v:338` | clocked data | 13 | 0 | 0 | no |
+| axis_fifo / b02_comb | `rtl/axis_fifo.v:222` | combinational | 13 | 0 | 0 | no |
+| axis_fifo / b03_cond | `rtl/axis_fifo.v:394` | condition | 14 | 0 | 6 | no |
+| axis_fifo / b04_clocked | `rtl/axis_fifo.v:368` | clocked data | 17 | 14 | 17 | yes |
+| common_cells_counter / b01_clocked | `rtl/cc_delta_counter.sv:313` | clocked data | 43 | 0 | 43 | yes |
+| common_cells_counter / b02_comb | `rtl/cc_delta_counter.sv:308` | combinational | 26 | 0 | 26 | yes |
+| common_cells_counter / b03_cond | `rtl/cc_delta_counter.sv:305` | condition | 34 | 0 | 34 | yes |
+| i2c_slave / b01_clocked | `rtl/i2c_slave.v:454` | clocked data | 740 | 737 | 740 | yes |
+| i2c_slave / b02_comb | `rtl/i2c_slave.v:345` | combinational | 2 | 0 | 2 | yes |
+| i2c_slave / b03_cond | `rtl/i2c_slave.v:343` | condition | 2 | 0 | 2 | yes |
+| serv_sub / b01b_clocked | `rtl/serv_alu.v:81` | clocked data | 7 | 0 | 0 | no |
+| serv_sub / b02_comb | `rtl/serv_alu.v:45` | combinational | 34 | 0 | 27 | yes |
+| serv_sub / b03_cond | `rtl/serv_alu.v:51` | condition | 36 | 15 | 19 | yes |
+
+Totals: found 28 of 40 (earlier query 10 of 40); clocked data 12 of 15 (9), combinational 8 of 13 (1), condition 8 of 12 (0). Failing checks: 1070 of 1594 (earlier query 831 of 1594); without `i2c_slave/b01_clocked` (740 checks) 330 of 854 (94 of 854).
+
+**Which row leads the agent's answer.** `origin_with_comb` can return several rows for one check. `find_origin` leads with one of them. The rules below were compared on every failing check of these 40 changes with `scripts/lead_row_matrix.py` (output: [`lead_policy.json`](evidence/matrix/lead_policy.json)):
+
+| Rule for the lead row | Checks where the lead row is the changed line | Changes found | Without `i2c_slave/b01_clocked` |
+|---|---|---|---|
+| query order (hops, edge descending, line) | 1062 of 1594 | 27 of 40 | 322 of 854 |
+| kind: condition > comb > write, then query order (find_origin) | 1070 of 1594 | 28 of 40 | 330 of 854 |
+| clean confidence first, then kind, then query order | 1070 of 1594 | 28 of 40 | 330 of 854 |
+| fewest hops, then kind | 1064 of 1594 | 27 of 40 | 324 of 854 |
+| most hops, then query order | 1070 of 1594 | 28 of 40 | 330 of 854 |
+| earliest edge, then query order | 1070 of 1594 | 28 of 40 | 330 of 854 |
+| kind, then earliest edge | 1070 of 1594 | 28 of 40 | 330 of 854 |
+| any row names it (upper bound) | 1070 of 1594 | 28 of 40 | 330 of 854 |
+
+Several rules reach the upper bound (the lead row names the changed line whenever any row does). `find_origin` uses the simplest of them: a condition row, then a combinational row, then a write, each in query order. The rule was chosen on this matrix, so the matrix numbers for the lead row are in-sample. One check outside it: on an I2C change built for the tests (condition `rtl/i2c_master.v:537`, `> 0` to `> 1`), the rule leads with the condition on 11 of the 14 checks that have a row, against 5 of 14 for query order.
+
+**Confidence of the lead row** (`origin_with_comb`'s `confidence` column, same 1594 checks):
+
+| Lead row | Names the changed line | Does not |
+|---|---|---|
+| rated `clean` | 968 | 118 |
+| any other label | 102 | 281 |
+| no row | – | 125 |
+
+These stores were built before the builder recorded folded constants. 48 of the 118 clean-but-wrong checks belong to `spi_master_orig/b02_comb`, whose changed line computes a constant from a parameter that Yosys folds away; the current builder records such a constant and rates the answer `partial` (`tests/test_constructs.py`, `test_folded_constant_is_recorded_and_the_answer_is_partial`). Without those 48, a `clean` lead row named the changed line on 968 of 1038 checks (93.3%). The remaining clean-but-wrong answers, with what the result files record about them:
+
+- `spimemio/b02_comb`, 39 checks: the change is `rtl/spimemio.v:467` (`flash_io0_do = obuffer[7]` to `obuffer[6]`, in an `always @*` block); the clean answer names `rtl/spimemio.v:453`, a combinational statement in the same block. Why that statement qualifies was not established.
+- `spimemio/b03b_cond`, 25 checks: the change is the state-register write at `rtl/spimemio.v:310`; clean answers name `rtl/spimemio.v:226`, `:567` and `:334`. The flash input is driven open loop with a fixed pattern; the cause was not established.
+- `serv_sub/b01b_clocked`, 5 checks: the change is the partial-bit write `add_cy_r[0] <= ...` at `rtl/serv_alu.v:81`; the answer names the whole-register default write one line above (`rtl/serv_alu.v:80`).
+- `arbiter/b02b_comb_assign`, 1 check: the change is an `assign` in the submodule (`rtl/priority_encoder.v:88`); for this check the answer names the clocked write two hops downstream (`rtl/arbiter.v:144`); the other 10 checks name the changed line.
+
 ## Real-model runs of the Ask agent
 
 `scripts/live_model_check.py --asks 3` against the OpenAI Responses API, after the origin-first change (`find_origin` called first, its answer sentence leading the reply). One failing check per store, the same question each time ("Why is the output in the failing check open in the page wrong? …"), which names no tool. *Supported* = the Claim Validator returned `supported` for the cited claim; *origin* = the line the origin queries return for the check, computed by `onboard/query.py` and not by the model; *named* = the answer mentions it; *leads* = the first source line the answer mentions is the origin. Mean seconds are wall time per Ask, mean tokens are input plus output per Ask.
@@ -154,6 +233,20 @@ On PicoRV32 m06, built from `examples/picorv32` into a temporary folder with the
 On m01 the origin query returns no row for this check; all three answers began "The origin query returned no row for this check." and then reported the trace. On the I2C store the cited event is the clocked write at `rtl/i2c_master.v:836`, and the answers said that the combinational line is not itself validated. Every run's negative control (the first supported claim with its value changed by one bit) was refused with HTTP 422 `VALUE_MISMATCH`. The sample is small: one check per store, three Asks per model and store, on one day. Before the change (same script, older prompt and a question that asked for `trace_value`), the I2C answers named line 524 in 0 of 9 Asks.
 
 Result files, key-free (the script scans them for every 12-character piece of the key before writing, and they contain no `sk-` string): [`docs/evidence/live-model/agent2-final.json`](evidence/live-model/agent2-final.json) (m06, UART, I2C) and [`docs/evidence/live-model/agent2-final-m01-m22.json`](evidence/live-model/agent2-final-m01-m22.json). Each result keeps the answer, the tools called, the claims with their validation, and the `find_origin` output the model received. They were produced on branch `fable/agent2` (commit `9624f48`); the `find_origin` lead format has since gained the condition kind, which these runs do not exercise.
+
+**Confirmation runs** on `fable/round2` (commit `b8c2582`, `--asks 2`, the lead format with condition, combinational and write kinds, before the confidence labels; each store with its known changed line given by `--expect`):
+
+| Model | Store (check) | Expected line | Supported | Leads with the expected line | Mean s | Mean tokens |
+|---|---|---|---|---|---|---|
+| gpt-6.2-sol | m06 (`p03_branches:mem_addr:122`) | line 1806 | 2/2 | 2/2 | 26.6 | 16194 |
+| gpt-6.1-terra | m06 | line 1806 | 2/2 | 2/2 | 12.9 | 13040 |
+| gpt-6.2-sol | uart_loop-h01 (`t02_binary:m_axis_tdata:86`) | `rtl/uart_tx.v:97` | 2/2 | 2/2 | 14.1 | 17522 |
+| gpt-6.1-terra | uart_loop-h01 | `rtl/uart_tx.v:97` | 2/2 | 2/2 | 12.6 | 13644 |
+| gpt-6.2-sol | i2c_master-b01 (`t01_write:sda_o:98`) | `rtl/i2c_master.v:524` | 2/2 | 2/2 | 14.9 | 17266 |
+| gpt-6.1-terra | i2c_master-b01 | `rtl/i2c_master.v:524` | 2/2 | 2/2 | 14.0 | 11558 |
+| gpt-6.1-terra | i2c_master-c01, a condition change built for this run (`t01_write:sda_o:171`) | `rtl/i2c_master.v:537` | 2/2 | 2/2 | 14.4 | 12766 |
+
+The condition store (`rtl/i2c_master.v:537`, `if (bit_count_reg > 0)` changed to `> 1`) was built from `examples/i2c` with `onboard/build_store.py --bug` into a temporary folder and is not shipped. Both of its answers began with the condition and said that the condition line is not itself validated. Result files, key-free and without an `sk-` string: [`round2-main.json`](evidence/live-model/round2-main.json) and [`round2-condition.json`](evidence/live-model/round2-condition.json). No real-model run has yet exercised the confidence labels.
 
 ## MCP access and what it hides
 
