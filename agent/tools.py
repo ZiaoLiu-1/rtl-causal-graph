@@ -228,13 +228,13 @@ SPECS = [
        'decided a branch (control).', {'obs': INT}, ['obs']),
     fn('find_origin', 'Call this first for "why is this output wrong" questions. Runs the divergence-origin '
        'query on one failing check: the nearest write on the cause path whose value differs from the reference '
-       'run while all its recorded inputs match it. Returns each origin row (signal, edge, store line, source '
-       'file:line when known, value, golden, inputs, hops from the failing pin, and n, the event number to cite '
-       'in submit_claim), the guard lines of that write, and, for stores with combinational nodes, the changed '
-       'combinational line. An empty origin list means the query found no such write.',
+       'run while all its recorded inputs match it, and, where the store records combinational logic, the changed '
+       'combinational statement that write stored. The result starts with answer_lead (the sentence to begin '
+       'the answer with) and answer (the origin to report, preferring the combinational one, with answer.cite, '
+       'the event to cite in submit_claim). The raw query rows follow. No answer means no origin row.',
        {'obs': INT}, ['obs']),
-    fn('trace_value', 'Follow the wrong value back through the cause graph for as long as it is copied unchanged '
-       'from one register to the next. Reports the recorded endpoint, its inputs and guards, and whether '
+    fn('trace_value', 'Use when find_origin found no origin, or for supporting detail. Follow the wrong value back '
+       'through the cause graph for as long as it is copied unchanged from one register to the next. Reports the recorded endpoint, its inputs and guards, and whether '
        'classification relies on internal reference comparison.', {'obs': INT}, ['obs']),
     fn('find_cause_paths', 'Shortest cause paths from a failing check back to writes made by a given source line '
        'and/or to a given signal. Set data_only to follow only value flow (no branch decisions).',
@@ -462,13 +462,80 @@ class Tools:
                 row['write_n'] = ns[0] if len(ns) == 1 else None
             run('origin_with_comb_guards', 'comb_origin_guards')
         out['query_source'] = sources
-        if not out.get('origin') and not out.get('comb_origin'):
-            out['note'] = ('The origin query returned no row for this check. Say so, then fall back to '
-                           'trace_value.')
-        elif out.get('comb_origin'):
-            out['note'] = ('comb_origin names the changed combinational line; cite its write_n (the clocked '
-                           'write that read it) in submit_claim, since only events can be cited.')
-        return out
+        answer = self.origin_answer(obs_id, out)
+        if answer is None:
+            lead = {'answer_lead': 'The origin query returned no row for this check.',
+                    'next_step': 'Say so in one sentence, then use trace_value.'}
+        else:
+            lead = {'answer_lead': answer.pop('lead'), 'answer': answer}
+        # The answer first: the model reads the tool result top-down.
+        return {**lead, **out}
+
+    def origin_answer(self, obs_id, out):
+        """The one origin the answer should lead with: the combinational origin when the store records one,
+        else the first plain origin row. Includes a ready lead sentence and the event to cite."""
+        plain, comb = out.get('origin') or [], out.get('comb_origin') or []
+        if not plain and not comb:
+            return None
+
+        def where(row):
+            if not row.get('source'):
+                return f"line {row['line']}"
+            if row['source'].rsplit(':', 1)[-1] == str(row['line']):
+                return f"`{row['source']}`"
+            return f"`{row['source']}` (store line {row['line']})"
+
+        def statement(line):
+            rows = self.g.q('Origin statement text', 'MATCH (l:Line {no: $no}) RETURN l.text AS text', no=line)
+            return ' '.join((rows[0]['text'] or '').split()) if rows else ''
+
+        if comb:
+            row = comb[0]
+            write = next((r for r in plain if r.get('n') is not None and r['n'] == row.get('write_n')),
+                         next((r for r in plain if r['line'] == row['written_at']), None))
+            vals = self.g.q('Combinational value at the origin', """
+                MATCH (c:CombWrite {obs: $obs, signal: $signal, edge: $edge})
+                RETURN c.value AS value, c.ref_value AS golden LIMIT 1""",
+                obs=obs_id, signal=row['signal'], edge=row['edge'])
+            value, golden = (vals[0]['value'], vals[0]['golden']) if vals else (None, None)
+            if write is None and row.get('write_n') is not None:
+                write = {'signal': None, 'line': row['written_at'], 'n': row['write_n'], 'value': None}
+            answer = {'kind': 'combinational', 'signal': row['signal'], 'line': row['line'],
+                      'source': row.get('source'), 'statement': statement(row['line']),
+                      'value': value, 'golden': golden, 'hops': row['hops'],
+                      'written_to': write and {'signal': write.get('signal'), 'line': write['line'],
+                                               'source': write.get('source'), 'event_n': write.get('n')},
+                      'basis': 'internal reference comparison: this combinational value differs from the reference '
+                               'run while every input of its statement matches it',
+                      'cite_note': 'The cited event is the clocked write of this value; the combinational line is '
+                                   "derived from the graph's CombWrite record and is not itself validated."}
+            cite = write
+        else:
+            row = plain[0]
+            answer = {'kind': 'write', 'signal': row['signal'], 'line': row['line'], 'source': row.get('source'),
+                      'statement': statement(row['line']), 'value': row['value'], 'golden': row['golden'],
+                      'hops': row['hops'],
+                      'basis': 'internal reference comparison: this write differs from the reference run while '
+                               'all its recorded inputs match it'}
+            cite = row
+        if cite and cite.get('n') is not None and cite.get('value') is not None:
+            answer['cite'] = {'kind': 'event_value', 'obs_id': obs_id, 'event_n': cite['n'], 'field': 'value',
+                              'value': cite['value']}
+        hops = f"{answer['hops']} hop{'s' if answer['hops'] != 1 else ''} from the failing pin"
+        values = (f"`{answer['signal']}` is {answer['value']} where the reference run has {answer['golden']}"
+                  if answer['value'] is not None else f"`{answer['signal']}` differs from the reference run")
+        lead = f"Divergence origin: {where(answer)} `{answer['statement']}`: {values}"
+        if answer['kind'] == 'combinational' and answer['written_to']:
+            w = answer['written_to']
+            reg = f"`{w['signal']}` " if w['signal'] else ''
+            lead += f"; written to {reg}at {where(w)}, {hops}."
+        else:
+            lead += f", {hops}."
+        answer['lead'] = lead
+        others = len(comb or plain) - 1
+        if others:
+            answer['other_rows'] = others
+        return answer
 
     def t_find_cause_paths(self, obs, to_line=None, to_signal=None, data_only=False, limit=3):
         if to_line is None and to_signal is None:
