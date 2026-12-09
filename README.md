@@ -170,6 +170,22 @@ An earlier attempt with the same question on commit `5e7f286e` failed: the model
 
 The full table of guarantees and limits is in [docs/EVIDENCE.md](docs/EVIDENCE.md#guarantees-and-limits), with the [historical measurements](docs/EVIDENCE.md#historical-measurements-earlier-slicer) and their denominators.
 
+## Beyond PicoRV32
+
+The second design is [alexforencich/verilog-uart](https://github.com/alexforencich/verilog-uart) (MIT, commit `1b867e5`): `uart_tx.v`, `uart_rx.v` and `uart.v` unmodified in `examples/uart/rtl/`, plus a loopback wrapper we wrote. One planted line, `data_reg <= {1'b1, s_axis_tdata & 8'h7f};` in `uart_tx.v:97`, clears bit 7 of every transmitted byte. The stimuli are hand-written.
+
+```bash
+python3 onboard/build_store.py examples/uart/uart_loop.json --out /tmp/uart_loop-h01.rl
+```
+
+Result: 182 observations, 8 failing. For each of the 8 failing checks, the origin query (`onboard/queries/origin_for_check.cypher`) names `rtl/uart_tx.v:97`; the shipped store is `examples/uart/stores/uart_loop-h01.rl`.
+
+A seeded campaign of 40 single-line mutants (seed 20261209) detected 39. The planted line was the origin for 10 of the 39, and the origin or one of its guard lines for 18 of the 39. The other 21 detected mutants are broken down by cause in [examples/uart/campaign/RESULTS.md](examples/uart/campaign/RESULTS.md). On the flattened design the planted line is ranked 4 to 6 of 47 by Ochiai.
+
+![The viewer's Debug view on the uart_loop store: failing check txd at edge 73, its waveform, and the planted line highlighted in the source](docs/media/uart-loop-debug.png)
+
+Steps, config and stimulus format, queries and limits are in [docs/ONBOARD_A_DESIGN.md](docs/ONBOARD_A_DESIGN.md). A coding agent can follow [skills/onboard-design/SKILL.md](skills/onboard-design/SKILL.md). Numbers and tests are in [docs/EVIDENCE.md](docs/EVIDENCE.md#second-design-verilog-uart).
+
 ## Use it on your own design
 
 `rtl-graph` is `node bin/rtl-graph.mjs` locally, or the Docker image's entrypoint.
