@@ -22,6 +22,8 @@ Graph written to the store:
   Event.changed_guards / CombWrite.changed_guards: if / case / ?: lines on the way to the write or statement
                                    that took another branch than in the reference run while every signal they
                                    read matched it (needs the reference run's pre.il; comb_writes.py)
+  Event.diff_inputs: for a divergent write, how many registers and top-level inputs on its data paths (through
+                                   combinational logic) differ from the reference run at its sample
   (Event)-[:READS_COMB {via_kind}]->(CombWrite), (CombWrite)-[:READS_COMB {via_kind}]->(CombWrite)
   (CombWrite)-[:COMB_AT]->(Line)   the combinational statement that executed (not AT: queries that
                                    count every AT relationship keep their result)
@@ -384,9 +386,13 @@ for test in tests:
         for key, row in zip(step, ev_rows[len(ev_rows) - len(step):]):
             if row['delta'] == 'same':
                 continue
-            if key != 0 and nodes[key]['kind'] in ('assign', 'hold'):
-                dbits, tw_ = write_inputs(key)
+            wkey = fold if key == 0 else key           # a folded root is the write of the output register
+            if wkey is not None and nodes[wkey].get('async'):
+                continue                               # an asynchronous reset / load reads no D input
+            if wkey is not None and nodes[wkey]['kind'] in ('assign', 'hold'):
+                dbits, tw_ = write_inputs(wkey)
                 row['changed_guards'] = CW.write_decisions(dbits, tw_) or None
+                row['diff_inputs'] = CW.data_leaves_differ(dbits, tw_)
             begins = [(o["bits"], o["t"])] if key == 0 else [write_inputs(key)]
             if key == 0 and fold is not None:
                 begins.append(write_inputs(fold))
@@ -505,7 +511,8 @@ load("UNWIND $rows AS r CREATE (:Event {n: r.n, id: r.id, obs: r.obs, kind: r.ki
      "edge: r.edge, time_ns: r.time_ns, rel_edge: r.rel_edge, value: r.value, pre_value: r.pre_value, "
      "expected_value: r.expected_value, step: r.step, bit_mask: r.bit_mask, ref_value: r.ref_value, delta: r.delta, "
      "uncertainty: r.uncertainty, input_ports: r.input_ports, budget: r.budget, "
-     "changed_guards: r.changed_guards})", [dict(r, changed_guards=r.get('changed_guards')) for r in ev_rows])
+     "changed_guards: r.changed_guards, diff_inputs: r.diff_inputs})",
+     [dict(r, changed_guards=r.get('changed_guards'), diff_inputs=r.get('diff_inputs')) for r in ev_rows])
 for q in ("CREATE INDEX obs_id FOR (o:Obs) ON (o.id)", "CREATE INDEX obs_n FOR (o:Obs) ON (o.n)",
           "CREATE INDEX line_no FOR (l:Line) ON (l.no)", "CREATE INDEX ev_id FOR (e:Event) ON (e.id)",
           "CREATE INDEX ev_n FOR (e:Event) ON (e.n)", "CREATE INDEX wave_test FOR (w:WaveSample) ON (w.test)"):

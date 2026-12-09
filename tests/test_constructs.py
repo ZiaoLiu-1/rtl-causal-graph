@@ -236,5 +236,39 @@ class ChangedCondition(unittest.TestCase):
         self.check(COMB_COND)
 
 
+ASSIGN = """module t (
+    input  wire       clk,
+    input  wire [3:0] a,
+    input  wire [3:0] b,
+    output wire [3:0] q
+);
+wire [3:0] s;
+reg [3:0] q_reg = 4'd0;
+assign s = a + b;
+always @(posedge clk) begin
+    q_reg <= s ^ q_reg;
+end
+assign q = q_reg;
+endmodule
+"""
+ASSIGN_STIM = """inputs: a b
+1 1 2
+1 3 4
+2 5 1
+"""
+
+
+@unittest.skipUnless(TOOLS, 'iverilog, vvp and yosys are needed on PATH')
+class ContinuousAssign(unittest.TestCase):
+    def test_changed_continuous_assign_is_named(self):
+        with tempfile.TemporaryDirectory() as td:
+            b = Built(td, ASSIGN, ASSIGN_STIM, 'assign s = a + b;', 'assign s = a - b;', ['q'])
+            self.assertEqual(b.rc, 0, b.stdout + b.stderr)
+            comb = b.lines('origin_with_comb')
+            first = min(comb, key=lambda c: int(c.rsplit(':', 1)[1]))
+            self.assertEqual(comb[first], {b.line})
+            self.assertNotIn(b.line, b.lines('origin_for_check')[first])
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -44,15 +44,18 @@ class CombWrites:
         self.node_memo = {}       # (reg, t, line) -> node dict
         self.lines_memo = {}      # (proc, reg, t) -> {offset: (line, guards, changed guards)}
         self.decision_memo = {}
+        self.wire_memo = {}
         self.GS = None
         # bits of variables assigned in `always @*` processes; a process with `sync init` holds declaration
         # initialisers (`reg r = 0;`), not combinational logic
         self.params = constants(slicer.R.lines)
-        self.owners = {}
+        self.owners, self.proc_vars = {}, {}
         for b, owners in slicer.comb_outputs.items():
             keep = [o for o in owners if 'init' not in o[0].syncs]
             if keep:
                 self.owners[b] = keep
+                for proc, reg, _ in keep:
+                    self.proc_vars.setdefault(proc, set()).add(reg)
 
     # ---- values -------------------------------------------------------------------------
     def golden_time(self, t):
@@ -221,7 +224,7 @@ class CombWrites:
             if isinstance(b, str) or (b, start) in seen:
                 continue
             seen.add((b, start))
-            owners = self.owners.get(b)
+            owners = self.owners.get(b) or self.wire_owner(b)
             if owners and not (start and start_comb):
                 for proc, reg, offset in owners:
                     cur = comb.setdefault((proc, reg), {})
@@ -300,6 +303,10 @@ class CombWrites:
         if S.body(owner)[0] is not None:
             return line
         region = self.case_region(owner)
+        if region is None and owner.is_default and owner.src and owner.switch.src:
+            # the `else` of an if whose condition Yosys folded to a constant (`if (PARAM) ... else ...`): the switch
+            # has only this branch, so it is not recognised as an if; its body runs from `else` to the end
+            region = (owner.src[0], owner.switch.src[2])
         if region is None:
             return line
         skip = {ln for n in owner.switches if n.src for ln in range(n.src[0], n.src[2] + 1)}
@@ -318,6 +325,81 @@ class CombWrites:
                 return region
         return None
 
+    def forwarded(self, node):
+        """variables of the same `always @*` block that node's statement reads by name and that the block
+        assigns on an earlier line (blocking forwarding)."""
+        proc, reg, line = node['proc'], node['reg'], node['line']
+        if proc is None or not line:
+            return []
+        prefix = reg.rsplit('.', 1)[0] + '.' if '.' in reg else ''
+        names = self.S.R.assignment_reads(reg.rsplit('.', 1)[-1], line)
+        out = []
+        for leaf in sorted(names):
+            name = prefix + leaf
+            if name == reg or name not in self.proc_vars.get(proc, ()):
+                continue
+            lines = [ln for ln in range(proc.src[0], line) if self.S.R.find_assign(name, ln, ln, strict=True, blocking=True)] \
+                if proc.src else []
+            if lines:
+                out.append(name)
+        return out
+
+    def wire_owner(self, b):
+        """[(None, name, offset)] when bit b is a named wire driven by combinational cells outside any process
+        (a continuous `assign`, also inside a flattened submodule); None otherwise."""
+        if b in self.wire_memo:
+            return self.wire_memo[b]
+        D, out = self.D, None
+        loc = D.bitname.get(b)
+        drv = D.driver.get(b)
+        if loc and drv and b not in D.inputs:
+            c = D.cells[drv[0]]
+            if (c['type'] not in SEQ and c['type'] not in ('$memrd', '$memrd_v2')
+                    and self.S.sw_of.get(drv[0]) is None and self.S.rng.get(drv[0])):
+                out = [(None, loc[0], loc[1])]
+        self.wire_memo[b] = out
+        return out
+
+    def data_leaves_differ(self, bits, t):
+        """How many named registers and top-level inputs, reached from bits along data paths only (taken mux
+        arms; through combinational variables and wires, not through selects), differ from the reference run
+        at sample t. A write with such an input is not where a divergence starts, whatever the slicer recorded
+        as its causes (loop compression can record an older, matching write of the same register)."""
+        D, S = self.D, self.S
+        tg = self.golden_time(t)
+        names, seen, stack = set(), set(), list(bits)
+        while stack:
+            b = stack.pop()
+            if isinstance(b, str) or b in seen:
+                continue
+            seen.add(b)
+            if b in D.inputs or b not in D.driver or D.cells[D.driver[b][0]]['type'] in SEQ:
+                if self.bit_delta(b, t, tg) == 'different':
+                    names.add((D.bitname.get(b) or ('?', 0))[0])
+                continue
+            cn, _, i = D.driver[b]
+            c = D.cells[cn]
+            ty, conn = c['type'], c['connections']
+            if ty in ('$memrd', '$memrd_v2'):
+                continue
+            if ty == '$mux':
+                s = D.bit(conn['S'][0], t)
+                stack.extend(conn[p][i] for p in (['B'] if s == '1' else ['A'] if s == '0' else ['A', 'B']))
+            elif ty == '$pmux':
+                cands = S.pmux_candidates(conn, t)
+                if cands is None:
+                    cands = [S.taken(cn, t)[0]]
+                W = S.width(c)
+                stack.extend(conn['A'][i] if k is None else conn['B'][k * W + i] for k in cands)
+            elif ty == '$shiftx':
+                sh = D.word(conn['B'], t)
+                stack.extend([conn['A'][sh + i]] if isinstance(sh, int) and sh + i < len(conn['A']) else conn['A'])
+            else:
+                for p, dirn in c.get('port_directions', {}).items():
+                    if dirn == 'input':
+                        stack.extend(conn[p])
+        return len(names)
+
     def comb_lines(self, proc, reg, t):
         key = (proc, reg, t)
         if key not in self.lines_memo:
@@ -329,6 +411,11 @@ class CombWrites:
         memo = self.comb_lines(proc, reg, t)
         by_line = {}
         for off in offsets:
+            if off not in memo and proc is None:
+                # a wire: the statement is the cell that drives the bit (its source line); a ?: there is compared
+                cn = self.D.driver[self.D.m['netnames'][reg]['bits'][off]][0]
+                tern = (self.changed_ternary(cn, t),) if self.D.cells[cn]['type'] == '$mux' else ()
+                memo[off] = (self.S.rng[cn][0], (), tuple(x for x in tern if x))
             if off not in memo:
                 line = self.statement_line(proc, reg, off, t)
                 switches = self.chain(proc, reg, off, t)
@@ -380,6 +467,11 @@ class CombWrites:
         wire = self.D.m['netnames'].get(node['reg'], {}).get('bits', [])
         bits = [wire[o] for o in new if o < len(wire)]
         comb, leaves = self.inputs(bits, node['t'], True)
+        for name in self.forwarded(node):
+            # an earlier blocking write in the same block that this statement reads: Yosys substitutes its
+            # expression, so the netlist path does not pass through the variable's net; read the net here
+            width = len(self.D.m['netnames'][name]['bits'])
+            comb.setdefault((node['proc'], name), {}).update({o: 'data' for o in range(width)})
         tg = self.golden_time(node['t'])
         reads, named = self.classify_inputs(comb, leaves, node['t'], tg)
         for k, d in named.items():

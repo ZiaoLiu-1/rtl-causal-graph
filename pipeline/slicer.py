@@ -680,6 +680,8 @@ class Slicer:
                             # override takes its value from the constant (reset) or the AD input (load)
                             info = self.async_info(cn)
                             override = dec is not None and dec[2] == ('async', cn)
+                            if override and G is not None:
+                                G['nodes'][nid]['async'] = True    # the value is the reset / load, not D
                             if info['line']:
                                 touch(nid, info['line'], 'decision')
                             if hops > 0:
