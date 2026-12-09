@@ -54,6 +54,7 @@ from event_contraction import contract_events  # noqa: E402
 from comb_writes import CombWrites, key_of as comb_key  # noqa: E402
 from slicer import Slicer, UNSUPPORTED_SEQ  # noqa: E402
 from rtlil import parse_src  # noqa: E402
+from case_metadata import wave_names  # noqa: E402
 import spectrum as engine  # noqa: E402
 
 ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
@@ -73,6 +74,8 @@ tests = [t for t in engine.TESTS if not args.tests or t in args.tests.split(',')
 outputs = list(config['outputs'])
 watch = list(config.get('watch', []))
 short = config.get('watch_short', {})
+# the page and agent accept only plain identifiers as wave columns: `core.v0_reg` is stored as `core_v0_reg`
+wave_name = dict(zip(watch, wave_names([short.get(w, w) for w in watch])))
 defines = tuple(config['defines'] + config['case_defines'].get(args.case, []))
 case_dir = args.cases / args.case
 rtl = (case_dir / 'project.v').read_text()
@@ -461,7 +464,7 @@ for test in tests:
             for nm in watch:
                 if nm in Dm.m['netnames']:
                     bits = Dm.m['netnames'][nm]['bits']
-                    s_ = short.get(nm, nm)
+                    s_ = wave_name[nm]
                     w[f'pre_{s_}'] = hexv(Dm.word(bits, pre_t), len(bits))
                     w[f'post_{s_}'] = hexv(Dm.word(bits, post_t), len(bits))
             for o_ in outputs:
@@ -533,7 +536,7 @@ if bug and F:
 
 name = args.name or (f"{meta.get('id', args.case)}: {meta.get('op', '')} at L{meta.get('line', '?')}" if meta else args.case)
 case = dict(id=args.case, name=name, design=config.get('design', config['top']), top=config['top'],
-            tests=tests, outputs=outputs, watch=[short.get(w, w) for w in watch],
+            tests=tests, outputs=outputs, watch=[wave_name[w] for w in watch],
             total_tests=len(tests), total_obs=F + P, fail_obs=F, pass_obs=P,
             has_ground_truth=bool(bug), mutated_lines=bug,
             mutant_note=(f"{meta.get('before', '').strip()}  ->  {meta.get('after', '').strip()}" if meta else ''),

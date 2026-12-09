@@ -23,6 +23,7 @@ ROOT = PIPELINE_DIR.parent
 if str(PIPELINE_DIR) not in sys.path:
     sys.path.insert(0, str(PIPELINE_DIR))
 
+from case_metadata import wave_names  # noqa: E402
 from event_contraction import contract_events  # noqa: E402
 from rv32_asm import assemble, to_hex_lines  # noqa: E402
 from slicer import Slicer  # noqa: E402
@@ -174,6 +175,7 @@ def run_pico_testcase(
         outputs = list(config['outputs'])
         watch = list(config.get('watch', []))
         short_w = config.get('watch_short', {})
+        wave_name = dict(zip(watch, wave_names([short_w.get(w, w) for w in watch])))
 
         Dm = Design(str(dut_dir), clock=config['clock'], top=config['top'])
         Dg = Design(str(gold_dir), clock=config['clock'], top=config['top'])
@@ -350,7 +352,7 @@ def run_pico_testcase(
                 if ln:
                     at_rows.append([en, ln])
 
-        watch_keys = [short_w.get(w, w) for w in watch]
+        watch_keys = [wave_name[w] for w in watch]
         wcols = ['test', 'edge', 'rel_edge', 'time_ns'] + [f'{p}_{w}' for w in watch_keys for p in ('pre', 'post')] + \
                 [x for o in outputs for x in (o, f'exp_{o}')]
         wave_rows = []
@@ -361,7 +363,7 @@ def run_pico_testcase(
                 for nm in watch:
                     if nm in Dm.m['netnames']:
                         bits = Dm.m['netnames'][nm]['bits']
-                        s_ = short_w.get(nm, nm)
+                        s_ = wave_name[nm]
                         w[f'pre_{s_}'] = hexv(Dm.word(bits, pre_t), len(bits))
                         w[f'post_{s_}'] = hexv(Dm.word(bits, post_t), len(bits))
                 for o_ in outputs:

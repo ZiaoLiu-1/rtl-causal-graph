@@ -14,7 +14,7 @@ from pathlib import Path
 
 import relate
 
-from case_metadata import REFERENCE_FIELDS, public_case
+from case_metadata import REFERENCE_FIELDS, cypher_ident, public_case, wave_names
 
 ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
 ap.add_argument('store')
@@ -52,9 +52,15 @@ caused = q("MATCH (a:Event)-[c:CAUSED_BY]->(b:Event) RETURN a.n AS a, b.n AS b, 
            "c.via_line AS vl, coalesce(c.is_primary, true) AS pri, c.edge_uid AS uid")
 root = q("MATCH (o:Obs)-[:ROOT_EVENT]->(e:Event) RETURN o.n AS o, e.n AS e")
 at = q("MATCH (e:Event)-[:AT]->(l:Line) RETURN e.n AS e, l.no AS l")
-wcols = ['test', 'edge', 'rel_edge', 'time_ns'] + [f'{p}_{w}' for w in watch for p in ('pre', 'post')] + \
+# Stores built before watched names were made identifier-safe keep the raw property name (`pre_core.v0_reg`):
+# read it quoted, hand the page the safe column name.
+watch_safe = wave_names(watch)
+rcols = ['test', 'edge', 'rel_edge', 'time_ns'] + [f'{p}_{w}' for w in watch for p in ('pre', 'post')] + \
         [x for o in outputs for x in (o, f'exp_{o}')]
-wave = q("MATCH (w:WaveSample) RETURN " + ', '.join(f'w.{c} AS {c}' for c in wcols) + " ORDER BY test, edge")
+wcols = ['test', 'edge', 'rel_edge', 'time_ns'] + [f'{p}_{w}' for w in watch_safe for p in ('pre', 'post')] + \
+        [x for o in outputs for x in (o, f'exp_{o}')]
+wave = q("MATCH (w:WaveSample) RETURN " + ', '.join(f'w.{cypher_ident(r)} AS {cypher_ident(c)}' for r, c in zip(rcols, wcols)) +
+         " ORDER BY test, edge")
 
 
 def table(rows, cols):
@@ -63,6 +69,8 @@ def table(rows, cols):
 
 db.close()
 public = public_case(case, args.name)
+if 'watch' in public:
+    public['watch'] = watch_safe
 touch.sort(key=lambda r: (r['o'], r['l']))
 data = {
     'version': 2,
@@ -70,7 +78,7 @@ data = {
     'display_name': public['name'],
     'blurb': args.blurb,
     'case': public,
-    'watch': watch,
+    'watch': watch_safe,
     'lines': table(lines, ['no', 'text', 'd', 'bs', 'be', 'ep']),
     'obs': table(obs, ['n', 'id', 'test', 'subcase', 'out', 'diff_mask', 'start_edge', 'end_edge', 'rel_edge',
                        'time_ns', 'expected', 'actual', 'fail']),
