@@ -16,13 +16,18 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DEFAULT_MODELS = ('gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna', 'stub-extra-model')
+# Per-observation claims (event_n, value) for the checks that scripts/live_model_check.py asks about;
+# any other observation gets (event_n, claim_value) below.
+DEFAULT_CLAIMS = {
+    'p03_branches:mem_addr:122': (0, '0x00000004'),  # picorv32-m06, supported by the validator
+}
 
 
 class OpenAIStub:
-    def __init__(self, keys, models=DEFAULT_MODELS, claim_value='0x80', event_n=1, port=0):
+    def __init__(self, keys, models=DEFAULT_MODELS, claim_value='0x80', event_n=1, port=0, claims=DEFAULT_CLAIMS):
         self.keys = set(keys)
         self.models = list(models)
-        self.claim_value, self.event_n = claim_value, event_n
+        self.claim_value, self.event_n, self.claims = claim_value, event_n, dict(claims or {})
         self.requests = []  # (method, path, authorization header, model)
         stub = self
 
@@ -78,8 +83,8 @@ class OpenAIStub:
                 first = next((it.get('content') for it in items if it.get('role') == 'user'), '') or ''
                 m = re.search(r'Page state: (\{.*\})\n', first)
                 scope = (json.loads(m.group(1)) if m else {}).get('citation_scope', {})
-                claim = {**scope, 'kind': 'event_value', 'event_n': stub.event_n,
-                         'field': 'value', 'value': stub.claim_value}
+                event_n, value = stub.claims.get(scope.get('obs_id'), (stub.event_n, stub.claim_value))
+                claim = {**scope, 'kind': 'event_value', 'event_n': event_n, 'field': 'value', 'value': value}
                 return self.reply(200, {'output': [{'type': 'function_call', 'call_id': 'stub-1',
                                                     'name': 'submit_claim', 'arguments': json.dumps(claim)}],
                                         'usage': usage})
