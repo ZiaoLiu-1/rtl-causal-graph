@@ -197,7 +197,7 @@ Result: 182 observations, 8 failing. For each of the 8 failing checks, the origi
 | Condition | 8 of 12 | 0 of 12 |
 | All | 28 of 40 | 10 of 40 |
 
-Per failing check, `origin_with_comb` names the changed line on 1070 of 1594 (earlier query 831); one change accounts for 740 of those checks, and without it the counts are 330 of 854 and 94 of 854. Each answer carries a confidence label; on these stores the lead row rated `clean` named the changed line on 968 of 1086 checks (89.1%), and on 968 of 1038 (93.3%) when the 48 checks of one change whose parameter constant was folded away are rated `partial`, as the current builder does. Designs, commits, licences and the scoring rules: [docs/evidence/matrix/](docs/evidence/matrix/README.md); the full table and the confidence counts: [docs/EVIDENCE.md](docs/EVIDENCE.md#twelve-design-re-measure).
+Per failing check, `origin_with_comb` names the changed line on 1070 of 1594 (earlier query 831); one change accounts for 740 of those checks, and without it the counts are 330 of 854 and 94 of 854. Each answer carries a confidence label; on stores built with the current builder (12 designs, 40 changes), a lead row rated `clean` named the changed line on 968 of 1,038 checks (93.3%); the rule that picks the lead row was chosen on this same matrix, so that figure is in-sample. Designs, commits, licences and the scoring rules: [docs/evidence/matrix/](docs/evidence/matrix/README.md); the full table and the confidence counts: [docs/EVIDENCE.md](docs/EVIDENCE.md#twelve-design-re-measure).
 
 Known limits:
 - Memory arrays cut the trace: memory words have no reference value, so the cause tree stops there (the build prints a warning).

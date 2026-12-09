@@ -72,8 +72,9 @@ inputs), `lines_named` (distinct lines in the answer) and `confidence`, the firs
 | `tied` | more than one line qualifies |
 | `clean` | one line, its write's data inputs all match the reference run, none of the above |
 
-Measured on the 40 headline bugs of the 13-design matrix (independent re-measure stores, earliest-to-latest
-failing checks): `clean` names the changed line on 968 of 1,038 checks; 102 correct answers carry another label
+Measured on the 40 headline bugs of the 12-design matrix (stores rebuilt with this builder, earliest-to-latest
+failing checks; the lead-row rule was chosen on this same matrix, so the figure is in-sample): `clean` names the
+changed line on 968 of 1,038 checks; 102 correct answers carry another label
 (mostly `inputs_differ` on the common_cells counter). Wrong `clean` answers remain where nothing in the store
 shows the problem: a statement attributed to a neighbouring line (spimemio b02, serv_sub b01b) and part of
 spimemio b03b.
@@ -98,7 +99,7 @@ Paths are relative to the config file.
 | `mutate` | no | sources `campaign.py` may change (default: all) |
 | `flatten` | no | `"auto"` (default: flatten when the top has submodules), `true`, `false` |
 | `systemverilog` | no | `true` reads with `read_verilog -sv` and `iverilog -g2012` |
-| `watch`, `watch_short` | no | registers sampled into `WaveSample` nodes; flattened names look like `inst.sub.reg` |
+| `watch`, `watch_short` | no | registers sampled into `WaveSample` nodes; flattened names look like `inst.sub.reg` and are stored and shown as `inst_sub_reg` unless `watch_short` renames them |
 | `include_dirs` | no | folders (relative to the config) searched for `` `include `` files, nested includes too; passed to iverilog and Yosys as `-I` |
 | `graph` | no | overrides for builder settings: `valid_when`, `defines`, `case_defines`, `cap`, `compress`, `validate_unknowns`, `validation_extra`, `max_truncated_fraction` |
 
@@ -136,7 +137,7 @@ lines relies on the leaf-name lookup in `pipeline/rtlmap.py` `find_assign`; sing
 
 ## Limits
 
-- Tried on the uart and i2c examples, and on a matrix of 13 designs onboarded by two independent agents
+- Tried on the uart and i2c examples, and on a matrix of 12 designs onboarded by two independent agents
   (verilog-axis FIFOs, register and arbiter, simpleuart, spimemio, nandland SPI master, siphash, common_cells
   counter, i2c slave, SERV). `inout` ports are rejected.
 - One clock, rising edge. Flops with an asynchronous reset or load (`always @(posedge clk or negedge rst)`,

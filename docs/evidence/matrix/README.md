@@ -9,7 +9,7 @@ No third-party RTL and no store is copied here.
 |---|---|
 | `table.txt` | One line per planted change: design/change, kind (`clk`, `comb`, `cond`), failing checks `N`, then for each query the number of failing checks whose rows name the changed line (`old` = the stored result of the earlier query, `oc` = `origin_for_check`, `comb` = `origin_with_comb`, with `ex` exact single-line answers and `z` checks with no row). A leading `*` marks a hand-edited variant. |
 | `scores.json` | The scorer's full output: per change, per query, the counts above and the raw rows for every failing check. |
-| `lead_policy.json` | Output of `python3 scripts/lead_row_matrix.py` on the same stores: which `origin_with_comb` row should lead `find_origin`'s answer, and how the confidence label of that row compares with the known changed line. |
+| `lead_policy.json` | Output of `python3 scripts/lead_row_matrix.py` on the same stores: which `origin_with_comb` row should lead `find_origin`'s answer, and how the confidence label of that row compares with the known changed line. Measured on stores rebuilt with the current builder (12 designs, 40 changes, 1,594 failing checks): a lead row rated `clean` names the changed line on 968 checks and another line on 70; rows with any other rating: right 102, wrong 329; no row: 125. The lead-row rule was chosen on this same matrix, so these figures are in-sample. |
 
 ## Scoring
 

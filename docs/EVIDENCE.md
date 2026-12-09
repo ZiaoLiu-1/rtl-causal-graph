@@ -201,11 +201,11 @@ Several rules reach the upper bound (the lead row names the changed line wheneve
 
 | Lead row | Names the changed line | Does not |
 |---|---|---|
-| rated `clean` | 968 | 118 |
-| any other label | 102 | 281 |
+| rated `clean` | 968 | 70 |
+| any other label | 102 | 329 |
 | no row | – | 125 |
 
-These stores were built before the builder recorded folded constants. 48 of the 118 clean-but-wrong checks belong to `spi_master_orig/b02_comb`, whose changed line computes a constant from a parameter that Yosys folds away; the current builder records such a constant and rates the answer `partial` (`tests/test_constructs.py`, `test_folded_constant_is_recorded_and_the_answer_is_partial`). Without those 48, a `clean` lead row named the changed line on 968 of 1038 checks (93.3%). The remaining clean-but-wrong answers, with what the result files record about them:
+These counts are for stores rebuilt with this branch's builder, which records a constant that Yosys folds away and rates such an answer `partial` (`tests/test_constructs.py`, `test_folded_constant_is_recorded_and_the_answer_is_partial`; this moved the 48 checks of `spi_master_orig/b02_comb` out of the `clean` row). A `clean` lead row names the changed line on 968 of 1,038 checks (93.3%); the lead-row rule was chosen on this same matrix, so that figure is in-sample. The 70 clean-but-wrong checks, with what the result files record about them:
 
 - `spimemio/b02_comb`, 39 checks: the change is `rtl/spimemio.v:467` (`flash_io0_do = obuffer[7]` to `obuffer[6]`, in an `always @*` block); the clean answer names `rtl/spimemio.v:453`, a combinational statement in the same block. Why that statement qualifies was not established.
 - `spimemio/b03b_cond`, 25 checks: the change is the state-register write at `rtl/spimemio.v:310`; clean answers name `rtl/spimemio.v:226`, `:567` and `:334`. The flash input is driven open loop with a fixed pattern; the cause was not established.

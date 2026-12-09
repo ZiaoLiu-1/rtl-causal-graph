@@ -70,20 +70,19 @@
  "failing_checks": 1594,
  "confidence_of_lead_row": {
   "clean_right": 968,
-  "clean_wrong": 118,
+  "clean_wrong": 70,
   "no_row": 125,
-  "other_wrong": 281,
+  "other_wrong": 329,
   "other_right": 102
  },
  "lead_row_labels": {
-  "clean": 1086,
+  "clean": 1038,
   "inputs_differ": 148,
-  "partial": 66,
+  "partial": 114,
   "comb_unresolved": 160,
   "tied": 9
  },
  "clean_but_wrong_by_store": {
-  "spi_master_orig__b02_comb": 48,
   "spimemio__b02_comb": 39,
   "spimemio__b03b_cond": 25,
   "serv_sub__b01b_clocked": 5,

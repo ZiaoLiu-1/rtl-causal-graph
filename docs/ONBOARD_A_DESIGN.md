@@ -205,7 +205,7 @@ Reading the rows:
 
 | `confidence` | What it means | What to do |
 |---|---|---|
-| `clean` | One line, and the write's data inputs all match the reference run. | Report the line as the origin. On the twelve-design re-measure a `clean` answer named the changed line on 968 of 1038 checks (93.3%; [EVIDENCE](EVIDENCE.md#twelve-design-re-measure)); it can still be wrong, so open the line. |
+| `clean` | One line, and the write's data inputs all match the reference run. | Report the line as the origin. On the twelve-design re-measure, with stores built by this branch's builder, a `clean` answer named the changed line on 968 of 1,038 checks (93.3%, in-sample: the lead-row rule was chosen on the same matrix; [EVIDENCE](EVIDENCE.md#twelve-design-re-measure)); it can still be wrong, so open the line. |
 | `tied` | Several lines qualify (`lines_named` says how many). | Report all of them; do not pick one. |
 | `inputs_differ` | Even the best candidate write reads values that already differ from the reference run: the change is upstream of what the graph recorded (loop compression, memories). | Do not call the line the origin. It is the earliest recorded divergent write, a place to start reading; look upstream of it. |
 | `partial` | The cause tree has events without a reference value or with unknown bits (memory words, X), the origin has unknown values, or the build folded a constant that differs (`CaseMeta.folded_constants`). | Report the line with the gap; it may be downstream of the change. Read the build warnings. |
@@ -224,7 +224,7 @@ Then `http://127.0.0.1:8621/?app=1&case=<store name without .rl>&view=debug`. Wi
 
 From [onboard/README.md](../onboard/README.md#limits) and [examples/uart/campaign/RESULTS.md](../examples/uart/campaign/RESULTS.md):
 
-- Tried on the `verilog-uart` modules, the `verilog-i2c` master and a matrix of 13 designs onboarded by two independent agents (verilog-axis FIFOs, register and arbiter, simpleuart, spimemio, nandland SPI master, siphash, common_cells counter, i2c slave, SERV). Not tried: multiple real clocks. `inout` ports are rejected (`error: ... inout ports are not handled: ['b']`).
+- Tried on the `verilog-uart` modules, the `verilog-i2c` master and a matrix of 12 designs onboarded by two independent agents (verilog-axis FIFOs, register and arbiter, simpleuart, spimemio, nandland SPI master, siphash, common_cells counter, i2c slave, SERV). Not tried: multiple real clocks. `inout` ports are rejected (`error: ... inout ports are not handled: ['b']`).
 - One clock, rising edge. Asynchronous reset or load flops (`always @(posedge clk or negedge rst_n)`) are traced; a reset pulse that covers no clock-edge sample is not seen. Other sequential cells (`$dffsr`, latches, ...) are not traced, and the build prints a `warning:` naming them and their lines; with failing checks and no cause edge at all it ends with an error. The stimuli are written by hand. A change must reach a checked output during a stimulus to be detected.
 - `` `include `` files: list their folders under `"include_dirs"` (nested includes are found). Memories: words written into a `reg [..] mem [..]` have no reference value, so origin queries stop before them; the build warns.
 - `"systemverilog": true` has been tried with `logic`, `always_ff`, `always_comb` and macros from included headers. Yosys 0.33 rejects packages with functions; the error says so.
