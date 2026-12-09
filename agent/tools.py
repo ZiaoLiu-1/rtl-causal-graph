@@ -26,6 +26,59 @@ from case_metadata import REFERENCE_FIELDS  # noqa: E402
 WRITE = re.compile(r'\b(CREATE|MERGE|DELETE|DETACH|SET|REMOVE|DROP|LOAD\s+CSV|FOREACH|ALTER|GRANT|DENY|REVOKE)\b', re.I)
 MAX_ROWS = 50
 AUDITED_STORE = ROOT / 'stores' / f"{_AUDITED['case_id']}.rl"
+# The divergence-origin queries live in onboard/queries/ (the single source of truth, shared with
+# onboard/query.py). Embedded copies of the two this branch ships are used only when a file is missing.
+QUERY_DIR = ROOT / 'onboard' / 'queries'
+EMBEDDED_QUERIES = {
+    'origin_for_check': (
+        "MATCH (:Obs {id: $obs})-[:ROOT_EVENT]->(r:Event) MATCH p = ANY SHORTEST (r)-[:CAUSED_BY]->*(e:Event "
+        "{delta: 'different'}) WHERE EXISTS { (e)-[:CAUSED_BY]->(:Event) } AND NOT EXISTS { MATCH "
+        "(e)-[:CAUSED_BY]->(x:Event) WHERE x.delta <> 'same' } MATCH (e)-[:AT]->(l:Line) RETURN e.signal AS "
+        "signal, e.edge AS edge, l.no AS line, e.value AS value, e.ref_value AS golden, COUNT { "
+        "(e)-[:CAUSED_BY]->() } AS inputs, length(p) AS hops ORDER BY hops, edge DESC"),
+    'origin_with_guards': (
+        "MATCH (:Obs {id: $obs})-[:ROOT_EVENT]->(r:Event)\n"
+        "MATCH p = ANY SHORTEST (r)-[:CAUSED_BY]->*(e:Event {delta: 'different'})\n"
+        "WHERE EXISTS { (e)-[:CAUSED_BY]->(:Event) }\n"
+        "  AND NOT EXISTS { MATCH (e)-[:CAUSED_BY]->(x:Event) WHERE x.delta <> 'same' }\n"
+        "MATCH (e)-[:AT]->(l:Line)\n"
+        "OPTIONAL MATCH (e)-[g:CAUSED_BY {via_kind: 'control'}]->(:Event)\n"
+        "WITH e, l, p, collect(DISTINCT g.via_line) AS guards\n"
+        "RETURN e.signal AS signal, e.edge AS edge, l.no AS line, guards, length(p) AS hops\n"
+        "ORDER BY hops, edge DESC"),
+}
+COMB_QUERIES = ('origin_with_comb', 'origin_with_comb_guards')  # run only when the files and CombWrite nodes exist
+
+
+def _onboard_query_module():
+    """onboard/query.py (load_query, load_linemap, annotate), imported by path; None if unavailable."""
+    import importlib.util
+    path = ROOT / 'onboard' / 'query.py'
+    try:
+        spec = importlib.util.spec_from_file_location('onboard_query', path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    except (OSError, ImportError, AttributeError):
+        return None
+
+
+ONBOARD_QUERY = _onboard_query_module()
+
+
+def origin_query(name):
+    """(cypher, where it came from) for a query in onboard/queries/, the embedded copy, or (None, None)."""
+    path = QUERY_DIR / f'{name}.cypher'
+    if path.is_file():
+        if ONBOARD_QUERY is not None:
+            text = ONBOARD_QUERY.load_query(path)
+        else:
+            text = '\n'.join(ln for ln in path.read_text().splitlines() if not ln.lstrip().startswith('//'))
+        rel = path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
+        return text.strip(), f'file {rel}'
+    if name in EMBEDDED_QUERIES:
+        return EMBEDDED_QUERIES[name], f'embedded copy in agent/tools.py ({path.name} not found)'
+    return None, None
 
 
 def plain(v):
@@ -148,6 +201,8 @@ def fn(name, description, properties=None, required=()):
                            'additionalProperties': False}}
 
 
+CLAIM_KINDS = ('event_value', 'upstream_path')
+CLAIM_FIELDS = ('value', 'pre_value', 'ref_value')  # claim_validator.FIELDS (checked by a test)
 INT = {'type': 'integer'}
 STR = {'type': 'string'}
 SPECS = [
@@ -155,8 +210,13 @@ SPECS = [
         **fn('submit_claim', 'Submit one structured evidence citation for server validation. '
              'For event_value include field and value and omit path. '
              'For upstream_path include path and omit field and value. Keep the diagnosis a hypothesis.',
-             {key: (INT if key == 'event_n' else {'type': 'array', 'items': {'type': 'integer'}} if key == 'path' else STR)
-              for key in ('kind', 'case_id', 'revision_sha', 'run_id', 'obs_id', 'event_n', 'field', 'value', 'path')},
+             {'kind': {'type': 'string', 'enum': list(CLAIM_KINDS)},
+              'case_id': STR, 'revision_sha': STR, 'run_id': STR, 'obs_id': STR, 'event_n': INT,
+              'field': {'type': 'string', 'enum': list(CLAIM_FIELDS),
+                        'description': 'Which recorded value of the event: one of these literals, never a '
+                                       'signal name. value = the DUT value, pre_value = before the edge, '
+                                       'ref_value = the reference run.'},
+              'value': STR, 'path': {'type': 'array', 'items': INT}},
              ('kind', 'case_id', 'revision_sha', 'run_id', 'obs_id', 'event_n')),
         'strict': False,
     },
@@ -166,6 +226,13 @@ SPECS = [
     fn('describe_failure', 'One failing check: the wrong pin value, the statement that wrote it, and its direct '
        'causes (earlier register writes) with values, source lines and whether each fed the value (data) or '
        'decided a branch (control).', {'obs': INT}, ['obs']),
+    fn('find_origin', 'Call this first for "why is this output wrong" questions. Runs the divergence-origin '
+       'query on one failing check: the nearest write on the cause path whose value differs from the reference '
+       'run while all its recorded inputs match it. Returns each origin row (signal, edge, store line, source '
+       'file:line when known, value, golden, inputs, hops from the failing pin, and n, the event number to cite '
+       'in submit_claim), the guard lines of that write, and, for stores with combinational nodes, the changed '
+       'combinational line. An empty origin list means the query found no such write.',
+       {'obs': INT}, ['obs']),
     fn('trace_value', 'Follow the wrong value back through the cause graph for as long as it is copied unchanged '
        'from one register to the next. Reports the recorded endpoint, its inputs and guards, and whether '
        'classification relies on internal reference comparison.', {'obs': INT}, ['obs']),
@@ -201,8 +268,9 @@ SPECS = [
 
 # --------------------------------------------------------------------------------------------------- tool bodies
 class Tools:
-    def __init__(self, graph, case_id='', on_probe_persisted=None):
+    def __init__(self, graph, case_id='', on_probe_persisted=None, source_store=None):
         self.g = graph
+        self.source_store = source_store  # the store as opened (its .files.json sidecar sits beside it)
         self.case_id = case_id or graph.q('Case identifier', 'MATCH (m:CaseMeta) RETURN m.id AS id')[0]['id']
         self.actions = []
         self._on_probe_persisted = on_probe_persisted
@@ -354,6 +422,53 @@ class Tools:
                 'uncertainty': uncertainty, 'input_ports': input_ports,
                 **({'audited_guard_receipt': audit} if audit else {}),
                 'structural_pin_driver': pin_driver, 'reference_mode': reference_mode, 'note': note}
+
+    def origin_event(self, obs_id, line, signal=None, edge=None):
+        """Event numbers of the divergent write(s) of this check at a line (signal and edge when given)."""
+        rows = self.g.q('Event number of the origin write', """
+            MATCH (e:Event {obs: $obs, delta: 'different'})-[:AT]->(:Line {no: $line})
+            WHERE ($signal IS NULL OR e.signal = $signal) AND ($edge IS NULL OR e.edge = $edge)
+            RETURN e.n AS n ORDER BY e.edge DESC, n""", obs=obs_id, line=line, signal=signal, edge=edge)
+        return [r['n'] for r in rows]
+
+    def t_find_origin(self, obs):
+        found = self.g.q('Observation id', 'MATCH (o:Obs {n: $n}) RETURN o.id AS id, o.fail AS fail', n=obs)
+        if not found:
+            raise ValueError(f'no observation {obs}')
+        obs_id = found[0]['id']
+        linemap = ONBOARD_QUERY.load_linemap(self.source_store or self.g.path) if ONBOARD_QUERY else None
+        annotate = ONBOARD_QUERY.annotate if ONBOARD_QUERY else (lambda row, _lm: row)
+        sources, out = {}, {'obs': obs, 'obs_id': obs_id, 'failing': found[0]['fail']}
+
+        def run(name, key):
+            cypher, source = origin_query(name)
+            if cypher is None:
+                return None
+            sources[name] = source
+            rows = [annotate(r, linemap) for r in self.g.q(f'Divergence origin ({name})', cypher, obs=obs_id)]
+            out[key] = rows
+            return rows
+
+        for row in run('origin_for_check', 'origin') or []:
+            ns = self.origin_event(obs_id, row['line'], row['signal'], row['edge'])
+            row['n'] = ns[0] if len(ns) == 1 else None
+            if len(ns) > 1:
+                row['n_candidates'] = ns
+        run('origin_with_guards', 'origin_guards')
+        comb = self.g.q('Combinational nodes in this store', 'MATCH (c:CombWrite) RETURN count(c) AS c')[0]['c']
+        if comb and all(origin_query(name)[0] for name in COMB_QUERIES):
+            for row in run('origin_with_comb', 'comb_origin') or []:
+                ns = self.origin_event(obs_id, row['written_at'])
+                row['write_n'] = ns[0] if len(ns) == 1 else None
+            run('origin_with_comb_guards', 'comb_origin_guards')
+        out['query_source'] = sources
+        if not out.get('origin') and not out.get('comb_origin'):
+            out['note'] = ('The origin query returned no row for this check. Say so, then fall back to '
+                           'trace_value.')
+        elif out.get('comb_origin'):
+            out['note'] = ('comb_origin names the changed combinational line; cite its write_n (the clocked '
+                           'write that read it) in submit_claim, since only events can be cited.')
+        return out
 
     def t_find_cause_paths(self, obs, to_line=None, to_signal=None, data_only=False, limit=3):
         if to_line is None and to_signal is None:
