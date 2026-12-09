@@ -1,1 +1,1 @@
-relate-db>=1.5
+relate-db==1.5.0
