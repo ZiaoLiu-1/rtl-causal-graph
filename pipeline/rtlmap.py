@@ -168,6 +168,7 @@ class RtlMap:
     def find_assign(self, reg, lo, hi, skip=(), strict=False, blocking=False):
         """first line in [lo, hi] that assigns reg (or calls a task that does); lines in skip (nested
         if/case bodies, which belong to deeper branches) are tried only if nothing else matches."""
+        reg = reg.rsplit('.', 1)[-1]                   # flattened hierarchy: source text has the leaf name only
         pat = re.compile(r'\b' + re.escape(reg) + r'\s*(\[[^\]]*\])?\s*' + (r'=(?!=)' if blocking else r'<='))
         ranges = [[ln for ln in range(lo, hi + 1) if ln not in skip]]
         if not strict:
