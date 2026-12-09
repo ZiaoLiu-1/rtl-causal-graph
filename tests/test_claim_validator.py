@@ -248,7 +248,8 @@ class ClaimValidatorTests(unittest.TestCase):
                                   'question': 'Cite the recorded write.'}).encode(),
                       {'Content-Type': 'application/json'})
         try:
-            with urlopen(req, timeout=30) as resp:
+            # A cold m06 Ask builds its MCP snapshot first: about 30 s on a quiet machine.
+            with urlopen(req, timeout=180) as resp:
                 return resp.status, json.load(resp)
         except HTTPError as resp:
             with resp:
