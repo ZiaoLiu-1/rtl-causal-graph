@@ -102,7 +102,7 @@ flowchart LR
 Debugging questions are path and cross-failure questions, which is why the evidence is a graph. For the m06 check `p03_branches:mem_addr:122`, following `CAUSED_BY` one or more hops from the root event reaches 226 upstream events. Those events and the root are joined by 399 recorded `CAUSED_BY` dependency links, the 399 the workbench panel shows:
 
 ```cypher
-MATCH (:Obs {id: $id})-[:ROOT_EVENT]->(r:Event)
+MATCH (:Obs {id: 'p03_branches:mem_addr:122'})-[:ROOT_EVENT]->(r:Event)
 MATCH (r)-[:CAUSED_BY]->+(e:Event)
 RETURN count(DISTINCT e) AS causes
 ```
@@ -112,8 +112,8 @@ Counted other ways for the same check: those 226 events have `AT` links to 147 d
 The shortest recorded path from the wrong pin to a write at L1806 is one hop, `mem_addr @ E122` back to `reg_out @ E121`:
 
 ```cypher
-MATCH (:Obs {id: $id})-[:ROOT_EVENT]->(r:Event)
-MATCH (b:Event)-[:AT]->(:Line {no: 1806}) WHERE b.obs = $id
+MATCH (:Obs {id: 'p03_branches:mem_addr:122'})-[:ROOT_EVENT]->(r:Event)
+MATCH (b:Event)-[:AT]->(:Line {no: 1806}) WHERE b.obs = r.obs
 MATCH p = ANY SHORTEST (r)-[:CAUSED_BY]->+(b)
 RETURN [n IN nodes(p) | n.signal + ' @ E' + toString(n.edge)] AS path, length(p) AS hops
 ORDER BY hops LIMIT 1
