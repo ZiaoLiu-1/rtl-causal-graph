@@ -86,7 +86,8 @@ class StoreChecks:
             for check, (edge, value, golden, inputs, hops) in exp['origins'].items():
                 rows = run(con, q, {'obs': check}, lm)
                 self.assertEqual(rows, [dict(signal=exp['signal'], edge=edge, line=exp['line'], kind='write',
-                                             written_at=exp['line'], hops=hops, source='rtl/uart_tx.v:97')], check)
+                                             written_at=exp['line'], hops=hops, diff_inputs=0, lines_named=1,
+                                             confidence='clean', source='rtl/uart_tx.v:97')], check)
         finally:
             con.close()
 

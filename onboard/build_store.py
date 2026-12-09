@@ -400,7 +400,7 @@ class Golden:
 
     def build(self, case_id, cases, out, linemap, mutant=None, name=None):
         """Run the unchanged builder; write the store and its line-map sidecar. Returns the builder output."""
-        out = Path(out)
+        out = Path(out).resolve()
         cmd = [sys.executable, str(BUILDER), '--config', str(self.config_path), '--golden', str(self.dir),
                '--cases', str(cases), '--case', case_id, '--out', str(out)]
         if name:
@@ -426,6 +426,7 @@ def write_sidecar(store, design, linemap, mutant):
 def build(design, out, bug=None, dut_dir=None, case_id=None, work=None, log=print):
     """Build one store. Returns (builder stdout, mutant record or None)."""
     check_tools()
+    out = Path(out).resolve()      # relative to the current folder, also for the builder, which runs in the repo
     if bug is None and dut_dir is None:
         if design['bug_path'] is None:
             raise OnboardError('nothing to compare: give --bug, --dut-dir, or a "bug" entry in the config')

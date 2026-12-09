@@ -60,6 +60,24 @@ sample before each divergent write's clock edge:
   hops still traced from it.
 On a store built before these were added it returns the rows of `origin_for_check`, with `kind: write`.
 
+`origin_with_comb` and `origin_with_comb_guards` also return `diff_inputs` (the origin write's differing data
+inputs), `lines_named` (distinct lines in the answer) and `confidence`, the first that applies of:
+
+| confidence | meaning |
+|---|---|
+| `unrated` | the store has no `Event.budget` (built before these properties, such as the shipped PicoRV32 stores): no signal |
+| `inputs_differ` | even the best candidate write already reads differing registers or inputs: the change is upstream of what the graph recorded, the named line is downstream of it |
+| `partial` | the cause tree has events without a reference value or with unknown bits (memory words, X), the origin has uncertainty, or `CaseMeta.folded_constants` is not empty |
+| `comb_unresolved` | the origin write reads a divergent `CombWrite`, but none whose inputs all match: the difference is in combinational logic the query did not narrow down |
+| `tied` | more than one line qualifies |
+| `clean` | one line, its write's data inputs all match the reference run, none of the above |
+
+Measured on the 40 headline bugs of the 13-design matrix (independent re-measure stores, earliest-to-latest
+failing checks): `clean` names the changed line on 968 of 1,038 checks; 102 correct answers carry another label
+(mostly `inputs_differ` on the common_cells counter). Wrong `clean` answers remain where nothing in the store
+shows the problem: a statement attributed to a neighbouring line (spimemio b02, serv_sub b01b) and part of
+spimemio b03b.
+
 `query.py` opens the store read-only, drops `//` comment lines from the `.cypher` file, and prints one JSON object
 per row. `bin/rtl-graph.mjs` has no command that runs a Cypher file, hence this script.
 
@@ -108,7 +126,10 @@ The generated testbench is open loop: the golden and the changed design get the 
    does not trace (count and source lines), slices stopped at the step cap, memory-word writes without a
    reference value, a planted line with no event, and failing checks with no cause edge. In the last case
    `build_store.py` exits with an error after writing the store. A planted line that Ochiai did not rank is
-   printed as `not in the ranked list`.
+   printed as `not in the ranked list`. The same lines are stored in `CaseMeta.warnings`; named nets that Yosys
+   folded into constants differing from the reference run are in `CaseMeta.folded_constants`; each failing
+   `Obs` has `weak_causes` (cause events without a reference value or with unknown bits) and `capped` (the
+   slice hit the step cap).
 
 Flattened register names are hierarchical (`uart_inst.uart_tx_inst.data_reg`). Attributing their writes to source
 lines relies on the leaf-name lookup in `pipeline/rtlmap.py` `find_assign`; single-module designs do not.
