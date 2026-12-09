@@ -5,12 +5,15 @@ when a file is missing), and origin_with_comb*.cypher whenever those files exist
 is the answer. The loops cover its three kinds: a write (m06, archived_suite, line 1806; UART, local_store, store
 line 98 = rtl/uart_tx.v:97), a combinational statement (the shipped I2C store: line 524, clocked write 836) and a
 changed condition (a small design with a planted condition change, built here with onboard/build_store.py; needs
-iverilog, vvp and yosys). Stores are copied before a server starts on them.
+iverilog, vvp and yosys). Also: the lead sentence for every confidence label, the lead-row rule (a condition before
+nearer writes, on an I2C condition change built here) and a weak answer with a store warning (a folded parameter
+constant). Stores are copied before a server starts on them.
 """
 from contextlib import closing
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -23,7 +26,7 @@ import tools  # noqa: E402
 import workspace_store as ws  # noqa: E402
 from openai_stub import OpenAIStub  # noqa: E402
 from test_claim_validator_local import FAKE_KEY, Server  # noqa: E402
-from test_constructs import CLOCKED_COND, COND_STIM, TOOLS, Built  # noqa: E402
+from test_constructs import CLOCKED_COND, COND_STIM, FOLDED, TOOLS, Built  # noqa: E402
 
 ROOT = ws.ROOT
 QUERIES = ROOT / 'onboard' / 'queries'
@@ -249,6 +252,105 @@ class ConditionOriginHttpTests(unittest.TestCase):
         self.assertEqual((validation['status'], validation['scope']['kind']), ('supported', 'local_store'))
         self.assertEqual(ask['proposed_claim']['claim']['event_n'], found['written_to']['event_n'])
         self.assertEqual(validation['evidence_rows'][0]['line'], found['written_to']['line'])
+
+
+class ConfidenceLeadTests(unittest.TestCase):
+    """The first sentence for each origin_with_comb confidence label."""
+
+    BODY = "`rtl/x.v:7` `q <= a;`: `q` is 0x1 where the reference run has 0x0, 2 hops from the failing pin."
+    LINES = ['`rtl/x.v:7`', '`rtl/x.v:9`', '`rtl/y.v:3`', '`rtl/y.v:4`']
+
+    def lead(self, confidence, gap=None):
+        return tools.confidence_lead(confidence, self.BODY, self.LINES, gap)
+
+    def test_each_label(self):
+        self.assertEqual(self.lead('clean'), 'Divergence origin: ' + self.BODY)
+        self.assertEqual(self.lead('unrated'), 'Divergence origin: ' + self.BODY + ' This store was built before '
+                         'confidence ratings were recorded, so this answer is not rated.')
+        self.assertEqual(self.lead('tied'), 'Several lines qualify as the divergence origin (`rtl/x.v:7`, '
+                         '`rtl/x.v:9`, `rtl/y.v:3` and 1 more); the graph does not single one out. First listed: '
+                         + self.BODY)
+        self.assertEqual(self.lead('inputs_differ'), 'Earliest recorded divergent write, not the origin: '
+                         + self.BODY + ' The values this write reads already differ from the reference run, so the '
+                         'change is upstream of what the graph recorded; this line is a place to start reading, not '
+                         'the cause.')
+        self.assertIn('could not narrow the change to one statement', self.lead('comb_unresolved'))
+        self.assertIn('may be downstream of the change', self.lead('comb_unresolved'))
+        self.assertEqual(self.lead('partial', 'memory words or unknown values in the cause tree'),
+                         'Possible divergence origin: ' + self.BODY + ' The cause tree has a gap (memory words or '
+                         'unknown values in the cause tree), so the named line may be downstream of the change.')
+        for label in ('unrated', 'tied', 'inputs_differ', 'comb_unresolved', 'partial'):
+            with self.subTest(label):
+                self.assertTrue(any(p in self.lead(label).lower() for p in tools.HEDGE_PHRASES))
+        self.assertFalse(any(p in self.lead('clean').lower() for p in tools.HEDGE_PHRASES))
+
+
+@unittest.skipUnless(TOOLS, 'iverilog, vvp and yosys are needed on PATH')
+class LeadRowPolicyTests(unittest.TestCase):
+    """A condition change in the I2C example (line 537, `> 0` -> `> 1`), built here: for the check
+    t01_write:scl_o:167 the query lists two nearer writes (831, 843) before the condition; the condition leads."""
+
+    def test_condition_leads_over_nearer_writes_and_tied_is_said(self):
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        bug = tmp / 'c01.json'
+        bug.write_text(json.dumps({'id': 'c01', 'file': 'rtl/i2c_master.v', 'line': 537, 'op': 'EDIT',
+                                   'before': 'if (bit_count_reg > 0) begin', 'after': 'if (bit_count_reg > 1) begin'}))
+        store = tmp / 'i2c_master-c01.rl'
+        r = subprocess.run([sys.executable, str(ROOT / 'onboard' / 'build_store.py'),
+                            str(ROOT / 'examples/i2c/i2c_master.json'), '--bug', str(bug), '--out', str(store)],
+                           capture_output=True, text=True, timeout=600)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        graph = tools.CaseGraph(store, custom=True)
+        self.addCleanup(graph.close)
+        obs = graph.q('check', "MATCH (o:Obs {id: 't01_write:scl_o:167'}) RETURN o.n AS n")[0]['n']
+        res = tools.Tools(graph, case_id='i2c_master-c01', source_store=store).call('find_origin', {'obs': obs})
+        self.assertEqual([r['kind'] for r in res['best_origin']][:2], ['write', 'write'])  # query order
+        found = res['answer']
+        self.assertEqual((found['kind'], found['source'], found['confidence']),
+                         ('condition', 'rtl/i2c_master.v:537', 'tied'))
+        self.assertTrue(res['answer_lead'].startswith(
+            'Several lines qualify as the divergence origin (`rtl/i2c_master.v:537`, `rtl/i2c_master.v:831`, '
+            '`rtl/i2c_master.v:843`); the graph does not single one out. First listed: the condition at '
+            '`rtl/i2c_master.v:537`'), res['answer_lead'])
+        self.assertIn('whether the named line is the cause is uncertain (tied)', found['confidence_note'])
+
+
+@unittest.skipUnless(TOOLS, 'iverilog, vvp and yosys are needed on PATH')
+class WeakAnswerHttpTests(unittest.TestCase):
+    """A parameter constant folded by the synthesiser (test_constructs.FOLDED): the build records the folded
+    constant and a warning; the agent's snapshot drops CaseMeta, so find_origin reads both from the store and
+    rates the answer partial like the query does on the store itself."""
+
+    def test_partial_answer_with_store_warning(self):
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (tmp / 'build').mkdir()
+        built = Built(tmp / 'build', FOLDED, 'inputs: a\n1 1\n1 3\n2 5\n',
+                      'assign inv = (MODE == 2) | (MODE == 3);', 'assign inv = (MODE == 1) | (MODE == 3);', ['q'])
+        self.assertEqual(built.rc, 0, built.stdout + built.stderr)
+        store = copy_store(built.store, tmp)
+        with closing(ws._require_relate().connect(str(store), read_only=True)) as db:
+            checks = ws._q(db, 'MATCH (o:Obs {fail: true}) RETURN o.id AS id, o.n AS n')
+            warnings = ws._q(db, 'MATCH (m:CaseMeta) RETURN m.warnings AS w')[0]['w']
+        first = min(checks, key=lambda c: int(c['id'].rsplit(':', 1)[1]))
+        stub = OpenAIStub([FAKE_KEY], origin_checks={first['id']}).start()
+        self.addCleanup(stub.stop)
+        srv = Server(tmp, store, stub.base_url)
+        self.addCleanup(srv.stop)
+        self.assertEqual(srv.post('/api/model/connect', {'key': FAKE_KEY})[0], 200)
+        code, ask = srv.post('/api/ask', {'case': store.stem, 'page': {'obs': first['n']}, 'question': QUESTION})
+        self.assertEqual(code, 200, ask)
+        evidence = origin_steps(ask)[0]['origin_evidence']
+        self.assertEqual(evidence['answer']['confidence'], 'partial')
+        self.assertTrue(evidence['answer_lead'].startswith('Possible divergence origin: '), evidence['answer_lead'])
+        self.assertIn('The cause tree has a gap (a constant the synthesiser folded away (`inv`)), so the named line '
+                      'may be downstream of the change.', evidence['answer_lead'])
+        self.assertEqual(evidence['store_warnings'], warnings[:3])
+        self.assertTrue(any('inv' in w for w in evidence['store_warnings']))
+        # The cited value is still a real event, validated as before; the answer keeps the two apart.
+        self.assertEqual(ask['claim_validation']['status'], 'supported')
+        self.assertIn('The cited value can be verified against the store; whether the named line is the cause is '
+                      'uncertain (partial).', ask['answer'])
+        self.assertIn('Build warning: ', ask['answer'])
 
 
 if __name__ == '__main__':

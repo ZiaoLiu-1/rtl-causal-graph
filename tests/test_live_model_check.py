@@ -96,9 +96,12 @@ class LiveModelCheckTests(unittest.TestCase):
         [res] = result['results']
         self.assertEqual((res['check'], res['expected'], res['lead_is_expected'], res['lead_is_origin']),
                          ('t02_binary:m_axis_tdata:86', 'rtl/uart_tx.v:97', True, True))
-        self.assertEqual(result['expected_totals'], {'gpt-6.2-sol': {'lead_is_expected': 1, 'asks': 1}})
+        self.assertEqual(result['expected_totals'], {'gpt-6.2-sol': {
+            'all': {'lead_is_expected': 1, 'asks': 1}, 'clean': {'lead_is_expected': 1, 'asks': 1}}})
+        self.assertEqual((res['confidence'], res['hedged']), ('clean', None))
+        self.assertIn('confidence', r.stdout.splitlines()[0])
         self.assertIn('lead_is_expected', r.stdout.splitlines()[0])
-        self.assertIn('gpt-6.2-sol: lead is the expected line 1/1', r.stdout)
+        self.assertIn('gpt-6.2-sol: lead is the expected line 1/1 over the stores with --expect (clean 1/1)', r.stdout)
         # --expect on the command line; a wrong expectation is counted as a miss.
         r = self.run_script(self.env_file(f'OPENAI_API_KEY={FAKE_KEY}\n'), '--stores', str(uart),
                             '--expect', f'{uart}=rtl/uart_tx.v:96', '--models', 'gpt-6.2-sol')
