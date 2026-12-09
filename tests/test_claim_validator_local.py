@@ -182,6 +182,24 @@ class LocalScopeTests(unittest.TestCase):
                     res = self.check(d, {**claim, 'field': field, 'value': row[field]})
                     self.assertEqual((res['status'], res['reason']), ('supported', 'VALUE_MATCH'))
 
+    def test_local_width_needs_agreeing_recorded_digits(self):
+        # In-memory graph, as in test_claim_validator.test_indeterminate_native_values.
+        d = DESIGNS['uart']
+        pin, scope = self.pin(d)
+        claim = value_claim(d, scope)
+        with closing(ws._require_relate().connect(':memory:')) as db:
+            ws._q(db, 'CREATE (:Obs {id: $id, n: 50, test: "t02_binary"})', {'id': d['obs']})
+            ws._q(db, 'CREATE (:Event {n: 0, obs: $id, kind: "assign", signal: "s", value: "0x25", '
+                      'pre_value: "0x000", ref_value: "0xa5"})', {'id': d['obs']})
+            res = validator.event_value(db, d['store'], claim, {'obs_id': d['obs'], 'event_n': 0}, scope=pin)
+            self.assertEqual(res['reason'], 'WIDTH_OR_PHASE_UNVERIFIED')
+            ws._q(db, 'MATCH (e:Event) SET e.pre_value = "0x00", e.kind = "other"')
+            res = validator.event_value(db, d['store'], claim, {'obs_id': d['obs'], 'event_n': 0}, scope=pin)
+            self.assertEqual(res['reason'], 'WIDTH_OR_PHASE_UNVERIFIED')  # same kinds as archived only
+            ws._q(db, 'MATCH (e:Event) SET e.kind = "assign"')
+            res = validator.event_value(db, d['store'], claim, {'obs_id': d['obs'], 'event_n': 0}, scope=pin)
+            self.assertEqual((res['reason'], res['evidence_rows'][0]['bit_width']), ('VALUE_MATCH', 8))
+
     def test_archived_results_carry_the_archived_label(self):
         res = validator.validate(M06, M06_STORE, {**M06_CLAIM, 'event_n': 1})
         self.assertEqual((res['status'], res['reason']), ('supported', 'VALUE_MATCH'))
