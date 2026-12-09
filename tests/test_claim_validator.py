@@ -294,6 +294,8 @@ class ClaimValidatorTests(unittest.TestCase):
             ({**CLAIM, 'value': '0x00000014'}, 334, 'VALUE_MISMATCH'),
             ({**m01_claim, 'value': '0x08'}, 221, 'VALUE_MISMATCH'),
             ({**CLAIM, 'kind': 'root_cause_proof'}, 334, 'INVALID_CLAIM'),
+            ({**CLAIM, 'path': [0, 1]}, 334, 'INVALID_CLAIM'),
+            ({**CLAIM, 'kind': 'upstream_path', 'path': [0, 1]}, 334, 'INVALID_CLAIM'),
             ({**CLAIM, 'revision_sha': 'wrong-revision'}, 334, 'SCOPE_UNVERIFIED'),
             ({**path, 'kind': 'upstream_path', 'event_n': 0, 'path': [0, 1, 0]}, 334, 'HOP_MISMATCH'),
         ]:
@@ -310,7 +312,11 @@ class ClaimValidatorTests(unittest.TestCase):
                 self.assertEqual(ask['claim_validation']['reason'], reason)
                 self.assertEqual(ask['answer_kind'], 'hypothesis')
                 first_tools = model.call_args_list[0].args[0]['tools']
-                self.assertTrue(any(tool['name'] == 'submit_claim' for tool in first_tools))
+                claim_tool = next(tool for tool in first_tools if tool['name'] == 'submit_claim')
+                self.assertIs(claim_tool['strict'], False)
+                parameters = claim_tool['parameters']
+                self.assertEqual(set(parameters['properties']) - set(parameters['required']),
+                                 {'field', 'value', 'path'})
                 history = model.call_args_list[1].args[0]['input']
                 tool_output = next(it for it in history if it.get('type') == 'function_call_output')
                 self.assertEqual(json.loads(tool_output['output']), ask['claim_validation'])

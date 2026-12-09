@@ -1,317 +1,217 @@
 # RTL Causal Graph
 
-**A queryable hardware-debugging evidence layer shared by people and AI.** When a simulation check fails, the project records pin checks, waveform samples, the register and memory writes on the failure's recorded dependency path, and the RTL lines behind them in single-file Relate graph databases (`.rl`). A DV engineer, an RTL engineer and an AI agent read the same evidence with Cypher. Before a structured citation (an event value or an upstream path) is written into a bug verdict, the Claim Validator re-reads the evidence and rejects any mismatch. Accepted citations are stored with a receipt. Free-text answers and causal interpretations are not validated.
+**When a Verilog simulation fails, find the recorded write behind the wrong value, and let people and AI agents check the same evidence in one Relate graph file.**
 
-The bundled example is [PicoRV32](https://github.com/YosysHQ/picorv32), with seven RV32I programs across three planted-bug cases (m01, m06, m22).
+**[Open the live demo on m06](https://ziaoliu-1.github.io/rtl-causal-graph/?app=1&case=picorv32-m06&view=debug&obsId=p03_branches%3Amem_addr%3A122)** (no install, read-only, Relate WASM in your browser) · [Open m01, the fastest case to load](https://ziaoliu-1.github.io/rtl-causal-graph/?app=1&case=picorv32-m01) · [Landing page](https://ziaoliu-1.github.io/rtl-causal-graph/) · [Command-line walkthrough](docs/WALKTHROUGH.md)
 
-<details>
-<summary>Show a worked example in the debugger</summary>
+![Debug view of m06: the failing mem_addr check at Edge 122, the selected reg_out write at Edge 121 by L1806 with its three recorded inputs matching the reference, and the Verilog source](docs/screenshot.png)
 
-![A failing memory-address check with its cause path, waveform and source](docs/screenshot.png)
+*The Debug view on the live demo's m06 link, after choosing **E121** under "Multiple timed writes at L1806". The m06 graph is about eight times larger than m01, so it takes longer to open in the browser.*
 
-</details>
+## Try it
 
-## Quick start (Docker)
+**1. In the browser, no install.** The links above open the static GitHub Pages build. It runs Triage, Debug, Graph, Browse RTL, the Cypher console and Guided trace on an in-browser Relate WASM graph. It has no server, so bug filing, verdicts, live probes and the AI agent are unavailable there; those screens say they need the local server.
 
-Requires Docker with Compose v2.
+**2. Locally with Python** (Python 3.11 or newer, no Docker, no API key):
 
 ```bash
-git clone <this repository> rtl-causal-graph
+git clone https://github.com/ZiaoLiu-1/rtl-causal-graph.git
 cd rtl-causal-graph
-docker compose up --build
-```
-
-The image contains Icarus Verilog, Yosys, Python 3, Node 22 and the Relate CLI v1.5.0 (see the `Dockerfile`). The first build downloads packages and takes several minutes. `docker compose up` serves the app on <http://127.0.0.1:8000> and runs the self-tests in the background. Check the `selftest` field at `/api/status` for progress. Without `OPENAI_API_KEY`, the browser runs guided mode without a model. Stop with Ctrl+C, then run `docker compose down`.
-
-Run the full test suite in the image: `docker run --rm rtl-causal-graph:latest self-test`.
-
-## One verified DV → RTL → DV flow
-
-This walk-through uses m06, a planted bug in the jump-target computation, and the observation `p03_branches:mem_addr:122`. The agent runs in scripted mode with a fixed tool sequence, without a language model or API key. Every output below was recorded from a run of these commands. Outputs are shortened with `…` where noted. Timestamps and tokens differ per run.
-
-Run these Bash commands from the repo directory after building the image in Quick start. Steps 3 to 5 also need `jq` on the host. Stop the Compose server with `docker compose down` first to free port 8000.
-
-### Step 0. Start a scripted server
-
-```bash
-docker run -d --rm --name rtl-scripted -p 8000:8000 rtl-causal-graph:latest \
-  python3 agent/server.py --host 0.0.0.0 --port 8000 --scripted
-until curl -sf http://127.0.0.1:8000/api/status >/dev/null; do sleep 1; done
-```
-
-### Step 1. DV files a bug from the failing pin check
-
-```bash
-curl -s -X POST http://127.0.0.1:8000/api/workflow/bug -H 'Content-Type: application/json' \
-  -d '{"case":"picorv32-m06","obs_ids":["p03_branches:mem_addr:122"],"actor":"DV engineer","title":"mem_addr mismatch in p03_branches"}'
-```
-
-```text
-{"ok": true, "bug": {"id": "BUG-1", "title": "mem_addr mismatch in p03_branches", "status": "filed", "actor": "DV engineer", "role": "DV", "owner_role": "RTL", … "disposition": "needs_rtl_review", … "obs_ids": ["p03_branches:mem_addr:122"], "event_ns": []}, "possible_duplicates": []}
-```
-
-### Step 2. RTL queries the evidence with the read-only Relate CLI
-
-```bash
-docker exec rtl-scripted relate --read-only -d stores/picorv32-m06.rl --markdown \
-  'MATCH (e:Event {obs: $id, n: 1})-[:AT]->(l:Line) OPTIONAL MATCH (e)-[r:CAUSED_BY]->(p:Event) RETURN e.signal AS signal, e.edge AS edge, e.time_ns AS time_ns, e.value AS value, e.ref_value AS ref_value, l.no AS line, r.via_kind AS via, p.signal AS parent, p.value AS parent_value, p.delta AS parent_delta ORDER BY parent' \
-  --param id=p03_branches:mem_addr:122
-```
-
-```text
-| signal    | edge | time_ns | value        | ref_value    | line | via       | parent        | parent_value | parent_delta |
-|-----------|------|---------|--------------|--------------|------|-----------|---------------|--------------|--------------|
-| "reg_out" | 121  | 1200.0  | "0x00000004" | "0x00000014" | 1806 | "control" | "cpu_state"   | "0x08"       | "same"       |
-| "reg_out" | 121  | 1200.0  | "0x00000004" | "0x00000014" | 1806 | "data"    | "decoded_imm" | "0x00000008" | "same"       |
-| "reg_out" | 121  | 1200.0  | "0x00000004" | "0x00000014" | 1806 | "data"    | "reg_pc"      | "0x0000000c" | "same"       |
-```
-
-Event 1 is the write of `reg_out` at Edge 121 (1200 ns) by L1806. It holds `0x00000004` where the reference holds `0x00000014`, while all three recorded parents (`reg_pc`, `decoded_imm`, `cpu_state`) match the reference (`delta = 'same'`). The recorded dependency points to L1806 as the place to inspect, with causation still to be established.
-
-The Relate CLI prints a one-line notice about anonymous usage metrics. Run `relate telemetry off` to disable collection.
-
-### Step 3. RTL asks the scripted agent
-
-```bash
-curl -s -X POST http://127.0.0.1:8000/api/ask -H 'Content-Type: application/json' \
-  -d '{"case":"picorv32-m06","question":"Why is mem_addr wrong here?","page":{"obs":334}}' > ask.json
-jq -r .answer ask.json
-jq -c '{answer_kind, steps: [.steps[] | {tool, queries: (.queries | length)}]}' ask.json
-jq -c '.proposed_claim | .provenance_token = "…"' ask.json
-jq -c '.claim_validation | del(.evidence_rows)' ask.json
-```
-
-The value `334` is the `Obs.n` for `p03_branches:mem_addr:122` (`MATCH (o:Obs {id: $id}) RETURN o.n`).
-
-```text
-Scripted test run, no language model. `mem_addr` read 0x00000004 at Edge 122, expected 0x00000014. The recorded trace ends at `reg_out` at Edge 121 (L1806). …
-{"answer_kind":"hypothesis","steps":[{"tool":"trace_value","queries":7},{"tool":"show_failure","queries":1},{"tool":"show_path","queries":2},{"tool":"highlight_lines","queries":0},{"tool":"submit_claim","queries":0}]}
-{"claim":{"case_id":"picorv32-m06","revision_sha":"78add3a1edbfab93929d0d6fc04e84aca0961e8a8e9e0cd5b54f4cf68f162626","run_id":"run-archived-picorv32-m06","obs_id":"p03_branches:mem_addr:122","kind":"event_value","event_n":1,"field":"value","value":"0x00000004"},"input_source":"scripted_model","model":"scripted test sequence","provenance_token":"…"}
-{"status":"supported","reason":"VALUE_MATCH","query_id":"claim.event_value.v1"}
-```
-
-The free-text answer is labelled a hypothesis and is not validated. Validation applies to the structured `proposed_claim`. The graph tools list the Cypher queries they ran; `highlight_lines` runs none. `submit_claim` lists none because the validator reads the store through its own connection, and its query is named by `query_id`. The server signs each proposal with a `provenance_token`, using a key generated when the server starts. Step 5 forwards the proposal with its token, so the saved verdict records that the claim came unchanged from this agent run. The `jq` commands print `…` in place of the token. `ask.json` holds the real token, so keep it out of shared logs.
-
-### Step 4. The Claim Validator checks the cited value
-
-```bash
-jq -c '{case: "picorv32-m06", claim: .proposed_claim.claim}' ask.json |
-  curl -s -X POST http://127.0.0.1:8000/api/workflow/claim/validate -H 'Content-Type: application/json' -d @-
-BAD='{"kind":"event_value","case_id":"picorv32-m06","revision_sha":"78add3a1edbfab93929d0d6fc04e84aca0961e8a8e9e0cd5b54f4cf68f162626","run_id":"run-archived-picorv32-m06","obs_id":"p03_branches:mem_addr:122","event_n":1,"field":"value","value":"0x00000014"}'
-curl -s -X POST http://127.0.0.1:8000/api/workflow/claim/validate -H 'Content-Type: application/json' -d "{\"case\":\"picorv32-m06\",\"claim\":$BAD}"
-```
-
-The first request validates the agent's proposal from Step 3. `BAD` is a claim typed by hand with an altered value, kept as a negative control. Its `revision_sha` is the DUT RTL digest; read it from `default_revision.rtl_sha` in `GET /api/workflow/state?case=picorv32-m06`.
-
-```text
-{"status": "supported", "reason": "VALUE_MATCH", "query_id": "claim.event_value.v1", "evidence_rows": [{"obs_id": "p03_branches:mem_addr:122", "obs_n": 334, "test": "p03_branches", "event_id": "p03_branches:mem_addr:122#1", "event_n": 1, "kind": "assign", "signal": "reg_out", "edge": 121, "time_ns": 1200.0, "line": 1806, "value": "0x00000004", "pre_value": "0x00000004", "ref_value": "0x00000014", "sample_phase": "DUT post-edge sample before next posedge", "sample_time_ps": 1209999, "bit_width": 32}]}
-{"status": "contradicted", "reason": "VALUE_MISMATCH", "query_id": "claim.event_value.v1", "evidence_rows": [ …same row… ]}
-```
-
-The validator rejects `0x00000014` even though it is exactly the reference value, because the claim is about what the DUT wrote. Here `pre_value` equals `value`, making this a same-value write (see Guarantees and limits).
-
-### Step 5. The RTL verdict carries the agent's citation
-
-Submit the negative control first. Then forward the agent's proposal from Step 3 unchanged, adding only the bug, the actor and the verdict kind.
-
-```bash
-curl -s -w '\nHTTP %{http_code}\n' -X POST http://127.0.0.1:8000/api/workflow/verdict -H 'Content-Type: application/json' \
-  -d "{\"case\":\"picorv32-m06\",\"bug_id\":\"BUG-1\",\"kind\":\"confirmed_rtl_bug\",\"actor\":\"RTL engineer\",\"summary\":\"altered value, negative control\",\"input_source\":\"manual_negative_control\",\"claim\":$BAD}"
-jq -c '.proposed_claim + {case: "picorv32-m06", bug_id: "BUG-1", kind: "confirmed_rtl_bug", actor: "RTL engineer"}' ask.json |
-  curl -s -w '\nHTTP %{http_code}\n' -X POST http://127.0.0.1:8000/api/workflow/verdict -H 'Content-Type: application/json' -d @-
-```
-
-```text
-{"reason": "VALUE_MISMATCH"}
-HTTP 422
-{"ok": true, "verdict": {"id": "VER-1", "bug_id": "BUG-1", "kind": "confirmed_rtl_bug", "actor": "RTL engineer", "role": "RTL", "summary": "", … }, "bug_status": "confirmed", "claim_receipt": {"claim": {…}, "input_source": "scripted_model", "model": "scripted test sequence", "status": "supported", "reason": "VALUE_MATCH", "query_id": "claim.event_value.v1", "evidence_rows": [ … ]}}
-HTTP 200
-```
-
-A rejected citation writes nothing. The accepted verdict stores the claim receipt in the workspace store: the claim and evidence rows from Step 3's proposal, its source `scripted_model` with the model label, and the status, reason and query ID. The verdict response does not contain the token. The server accepts a scripted source only with a matching token: a proposal without its token, with a different token or with a changed claim is refused with `CLAIM_SOURCE_UNVERIFIED`. The evidence check runs before the source check: a changed claim that the evidence still supports is refused with `CLAIM_SOURCE_UNVERIFIED`, while a changed DUT value fails the evidence check first and returns `VALUE_MISMATCH`. A claim sent without `input_source`, such as one typed by hand, is recorded as `manual_input`.
-
-### Step 6. DV reads the result back
-
-```bash
-curl -s 'http://127.0.0.1:8000/api/workflow/state?case=picorv32-m06&role=DV'
-```
-
-```text
-"bugs": [{"id": "BUG-1", … "status": "confirmed", …}]
-"verdicts": [{"id": "VER-1", "bug_id": "BUG-1", "kind": "confirmed_rtl_bug", "actor": "RTL engineer", "role": "RTL", "created_at": "…"}]
-```
-
-The DV view omits the verdict summary, the claim receipt and RTL source line numbers. It keeps pin-level facts: cluster pins, sample observation, and actual and expected pin values. Here `role=DV` selects the DV view on a server started in the default RTL role. A server started with `--workflow-role DV` enforces that role and refuses the RTL endpoints (`/api/ask`, `/api/workflow/claim/validate`, `/api/workflow/verdict`) with `ROLE_FORBIDDEN` (see `agent/server.py`).
-
-### Step 7. Check the shipped evidence and stop the server
-
-```bash
-docker exec rtl-scripted sha256sum stores/picorv32-m06.rl
-docker stop rtl-scripted
-```
-
-```text
-1cd50ac127a1664cccb740c57f0bf473038bba4a15ca223596035ef86335472c  stores/picorv32-m06.rl
-```
-
-Workflow writes (bugs, verdicts and receipts) go to `workspace/picorv32-m06.rl` inside the container, a copy-on-write workspace store. The shipped evidence stays unchanged and `--rm` discards the workspace when the container stops.
-
-The browser follows the same path in the DV and RTL desks, where DV files a bug from a failing check, RTL writes a verdict and DV sees the result.
-
-## Evidence files
-
-| File | Contents | Who writes it |
-|---|---|---|
-| `stores/picorv32-{m01,m06,m22}.rl` | Native Relate stores with observations, events, `CAUSED_BY` edges, lines, waveform samples and case metadata. Frozen since Day 2 (commit `05d63d5b`). | `pipeline/build_graph.py` |
-| `web/data/picorv32-*.json.gz` | Compact exports loaded into the browser's in-memory Relate WASM graph. Frozen with the stores. | `pipeline/export_web.py` |
-| `web/data/*.reveal.json` | Planted reference diffs, fetched only after the user opts in with **Show planted change** in Triage or **Planted diff** in the header. The session is then marked as revealed. | `pipeline/export_web.py` |
-| `workspace/<case>.rl` | Copy-on-write stores for bugs, verdicts, runs, claim receipts and appended probe results. Shipped stores stay unchanged. | The server |
-| `web/data/counterfactual_receipts.json` | Receipt for the four-arm m06 Icarus intervention. It uses the older key names `decoy_edge` and `decoy_ns`; the UI reads the newer names and falls back to these. `wrong_tick` is the ID of one arm. | `python3 tests/witness_gate.py counterfactual --write-receipt` |
-
-The Claim Validator binds the native stores to these SHA-256 digests (`ARCHIVES` in `agent/claim_validator.py`).
-
-| Case | SHA-256 |
-|---|---|
-| m01 | `bf964bf62fbcf9f111a6717b970a4115d70df1c0e17bbc5f2902bdacad451773` |
-| m06 | `1cd50ac127a1664cccb740c57f0bf473038bba4a15ca223596035ef86335472c` |
-| m22 | `64c3d2ce0ac7544a7c78f8a90cac7392faf435173c86b77f48845503b9c56d94` |
-
-## Guarantees and limits
-
-| Topic | What holds | Limit |
-|---|---|---|
-| Control-dependence budget | The `--hops` option in `pipeline/build_graph.py` defaults to 2. At each active if/case mux, memory read address and memory write enable or address, the slicer also follows the deciding signal with one hop less. It follows data dependencies within the slice's work budget. | With the default, the slice omits causes more than two control decisions away, and it can stop earlier when the work budget is spent. A missing edge does not establish independence. |
-| Work budget | `configs/picorv32.json` sets `cap` to 20,000 work items per slice. The slicer counts items taken from its work stack, not graph nodes. One item can cover several bits and add several nodes or none: with `cap` set to 1, a slice of a three-input test design completed with 4 nodes. | A slice stops when the budget is spent. The `.rl` carries no truncation marker. |
-| Instance compression | With `compress: "instance"`, the slicer skips a register-bit assignment already expanded in that slice with an equal or higher control budget. For a new assignment through an already expanded statement path, it jumps to the latest earlier assignment that went another way (see the docstring in `pipeline/slicer.py`). | Distinct loop iterations can remain in the slice. The stored path can omit intermediate writes. |
-| Write events | Events group register bits by edge and statement. A memory read finds each bit's writer using its own write enable (`bit_mask`). | The Yosys RTLIL netlist path supplies inferred assignments, including same-value writes where `value` equals `pre_value`. These writes need not change the waveform. In the shipped stores, 64–72% of assignment events are same-value writes. |
-| X and unknown values | When a mux select or a write enable is X, the slicer keeps every candidate arm and tags the event with `uncertainty` (`unknown_select@L<n>`, `unknown_enable@L<n>`) and its `input_ports`. An unknown memory address is tagged `unknown_address@L<n>`. At a known read address, the slicer also follows earlier writes whose uncertain address could match it. At an unknown read address it searches for no writer: the slice keeps the unresolved read and its address dependency, with zero candidate writers. A trace through a tagged event reports `uncertain_dependency` without naming a single source. A read of memory bits with no recorded simulation-time write is tagged `unwritten_memory@L<read line>`. The slicer assigns no probabilities. | Memory preloaded before time 0 (for example by `$readmemh`) has no simulation-time write, so every bit of such a read is marked unwritten. In a one-byte test that read `0xA5` from a `$readmemh` file, all eight bits were marked unwritten. |
-| Where uncertainty tags exist | Stores built by `pipeline/build_graph.py` from commit `5a7b827` on and live probes (**+ Test**, Fork) from `fccb08b` on. The `unwritten_memory` tag dates from `6eb3760`. | The shipped frozen stores predate these tags. Readers treat the absent `uncertainty` field as empty, so traces from these stores never report `uncertain_dependency`. |
-| Frozen files and rebuilds | The three native stores and three web exports are frozen. The native stores are hash-checkable against the digests above. | A from-scratch rebuild may pick a different primary `CAUSED_BY` parent among equally short candidates. On m06, with the pipeline at `5a7b827` (whose rebuilds match `6eb3760` after renumbering), changing only the Python hash seed changed the primary parent of 3,531 of 26,902 non-root events (13.1%), while edge endpoint pairs, event step values and all 68 failure trace verdicts stayed the same. A rebuild with the current slicer also differs in content, keeping more candidate lines under unknown selects. With the same commit, image and `PYTHONHASHSEED`, two rebuilds of m06 produced a byte-identical web JSON export, but the native `.rl` files still differed byte for byte; the cause is not yet determined. A different hash seed also changes the web JSON export. |
-| Claim Validator | Supports `event_value` and `upstream_path`. The run, revision SHA and observation must resolve to an archived store bound by digest. Values are compared at the recorded bit width. | Probes, other revisions or unprovable membership return `SCOPE_UNVERIFIED`. The claimed field decides: a field holding X cannot support a determinate value (`insufficient_evidence`, `INDETERMINATE_VALUE`). For m06 event 12569 (`p07_loop:mem_addr:138`), a claim that its DUT `pre_value` is `0x00000001` is supported, while the same value claimed for its X `ref_value` is not. `supported` means the cited fact matches recorded evidence. Causal interpretation remains separate. |
-| Oracle | Differential golden RTL uses the unmodified `examples/picorv32/src/picorv32.v`. Archived programs use open-loop Yosys pin replay, sampled just before the next rising edge. | A check passes when the DUT and reference four-state bit strings are equal. The displayed hex can hide a difference: DUT `x001` against reference `x010` fails although both display as `0xX`. Each shipped store counts 21 checks whose value contains X on both sides as passing. Their slices add 301 passing line incidences to the counts used by Ochiai. |
-| Ranking | Ochiai suspiciousness over the lines each observation's slice touches is shown as a hint. | Slice containment cannot establish causation. Shipped ranks come from the frozen stores. A rebuild with the current slicer ranks lines differently. How ranking should treat candidate arms under unknown selects is an open decision. |
-| Counterfactual check | On m06, `tests/witness_gate.py` runs four Icarus arms. Flipping `reg_out` bit 4 at 1200.001 ns restores `0x14`. The same flip at 1190.001 ns (earlier-write negative control) and flipping bit 0 at 1200.001 ns (same-edge other-bit negative control) both fail to restore it. Forcing the golden design's bit 4 to 0 reproduces the failure. | The receipt covers one observation in one case. No other case has an intervention receipt. |
-| MCP snapshot | See MCP access and what it hides. | Snapshot redaction provides no isolation guarantee. |
-
-## Historical measurements (earlier slicer)
-
-These numbers were measured before the Day 3 changes, with an earlier version of the slicer and the original pass/fail comparison. The raw evaluation data is absent from this repository, so the measurements cannot be recomputed from it. Each row has its own denominator.
-
-| Question | Result | Denominator |
-|---|---|---|
-| Did any check detect the mutation? | 13/30 | 30 random single-line PicoRV32 mutations, seven programs |
-| Did any failing check's recorded cause tree contain the changed line? | 13/13 | the 13 detected mutations |
-| Did the first failing check's tree contain the changed line? | 12/13 | the 13 detected mutations |
-| Did Ochiai rank the changed line in the top three? | 1/13 | the 13 detected mutations |
-| Tiny Tapeout: detected | 24/30 | 30 mutations |
-| Tiny Tapeout: Ochiai top three | 13/24 | the 24 detected mutations |
-
-Containment measures whether the slice includes the planted line. Other lines are on the same tree. The ranking computation in the current code is unchanged.
-
-## AI model: what judges need
-
-The server uses OpenAI's Responses API. In `agent/server.py`, `OPENAI_BASE_URL` defaults to `https://api.openai.com/v1` and `OPENAI_MODEL` defaults to `gpt-5-mini`.
-
-Set `OPENAI_API_KEY` in the environment of the process running `agent/server.py`. With Compose, export it in the shell before `docker compose up`. The `docker-compose.yml` passes `OPENAI_API_KEY` and `OPENAI_MODEL` into the container. With `docker run`, add `-e OPENAI_API_KEY -e OPENAI_MODEL`. Only the server reads the key for `responses_call`. `/api/status` reports agent and draft availability, the model name, the workflow role, whether the testcase runner is available, local source paths, supported runner cases, any custom store, the self-test state and workspace cases. It does not include the key.
-
-| Mode | How to run | What it shows | Model call |
-|---|---|---|---|
-| Scripted | `agent/server.py --scripted` (see the DV → RTL → DV flow) | A fixed tool sequence. Answers start with “Scripted test run, no language model.” | None |
-| Mocked | `npm test` (`test_mocked_openai_wrong_and_unsupported_claims_remain_verbatim` in `tests/test_claim_validator.py`) | Replaces `responses_call` in-process and checks that wrong and unsupported model claims are kept verbatim and rejected. | None (no network) |
-| Real model | Set `OPENAI_API_KEY` and start the server without `--scripted`. | Open-ended questions and AI-drafted testcases. | Yes, paid by the key owner |
-
-All acceptance runs for this submission used scripted mode or mocked tests. A real-model round trip has not yet been recorded. The real-model run and demo recording wait for an authorized key. Without a key, the browser's guided mode and all graph queries work.
-
-For Codex or Claude Code workflows via MCP, see [`skills/codex-rtl-testcase/SKILL.md`](skills/codex-rtl-testcase/SKILL.md).
-
-## MCP access and what it hides
-
-`rtl-graph mcp <store.rl>` starts Relate's read-only stdio MCP server (`relate serve --mcp stdio`) on a disposable snapshot of the store. Add `--print-config` to print the client configuration. The snapshot reduces `CaseMeta` to public fields, dropping `mutated_lines`, `mutant_note` and `has_ground_truth`. A case name containing an `at L<n>` line hint is replaced by the case ID (see `pipeline/mcp_blind.py` and `pipeline/case_metadata.py`).
-
-Event values, `ref_value` and `delta` remain queryable. The internal reference run determines `delta`, so an agent can use the reference in this diagnostic mode. The project makes no blind-evaluation claim: isolation of agent tools, HTTP, files and generated client configs has not been verified.
-
-## Browser UI
-
-- **Triage** queries the pass/fail matrix and offers **Show planted change** to reveal the reference diff. The header's **Planted diff** control reveals it too. Both fetch the reveal file only after the click.
-- **Browse RTL** shows the selected case's DUT source and queries line coverage when you select a line. For m06 that is `examples/picorv32/cases/m06/project.v`, where L1806 subtracts; the golden `examples/picorv32/src/picorv32.v` adds.
-- **Graph** offers Custom, Dagre and ELK layouts. **Exclude L###** re-ranks remaining hubs through parameterized Cypher without mutating evidence.
-- **Debug** follows recorded writes and shows the four m06 intervention arms described in Guarantees and limits. In m22 every failing check's trace ends at the pin driver L585. For `p01_alu:mem_instr:103` and the Edge 103 checks of the six other programs, the pin's input from L1950 matches the reference (`delta = 'same'`), so the trace does not stop there.
-- **+ Test** runs RV32I probes with Icarus Verilog and Yosys and appends the results.
-- **DV and RTL desks** show the bug and verdict workflow.
-
-The browser imports a compact export into a fresh **in-memory Relate WASM graph**. The export retains observation and event numbers, failing-check relationships and waveform samples. The browser sets `Line.passing_reads` from the export's passing-read counts; native `.rl` Line nodes have no such property. Browser WASM does not directly open `.rl` here. Relate WASM supports persistence through OPFS, which this application leaves unused. [Relate storage and bindings](https://neo4j.com/labs/genai-ecosystem/relate/)
-
-| Capability | Local CLI / server |
-|---|---|
-| Triage, waveform, causal graph, guided trace and Cypher console | In-tab WASM |
-| Load a custom native store | `rtl-graph open <store.rl>` exports it for the browser |
-| Copy the focused file and line | Yes, with a VS Code link for verified local source |
-| Run RV32I probes and append results | Supported bundled cases with Icarus Verilog and Yosys |
-| Open-ended agent and AI-drafted probes | Optional, server-side `OPENAI_API_KEY` (see AI model: what judges need) |
-| Native MCP access | `rtl-graph mcp <store.rl>` with the Relate CLI |
-
-Select **Graph**, then **Event graph**, for the selected observation's cone (Graph opens on **Suite convergence**): recorded dependencies within two `CAUSED_BY` relationships of its failed pin (`*0..2`). Suite-wide views use other traversals. Arrows point from driver to consumer. The slicer's separate budget allows two **control** hops plus intervening data dependencies. The waveform and datapath can follow these longer paths.
-
-## Local install without Docker
-
-Use Python 3.11 or newer with `relate-db` from `requirements.txt`, and Node.js 20+ for the CLI and tests. On Python 3.10 the server starts, but the agent's Ask returns HTTP 500 because `agent/tools.py` calls `hashlib.file_digest`, which Python added in 3.11. The MCP command requires the Relate CLI.
-
-There are three ways to get a store or a config:
-
-- **Build from existing artifacts.** `rtl-graph build` with a reviewed config, the DUT Verilog, per-test Yosys replay artifacts (`word.json`, `pre.il`, `full.vcd`) and reference expectations, plus a `mutants.json` file in the folder passed to `--cases` (a JSON array of planted-change records; write `[]` for a design with none, otherwise the build stops with `FileNotFoundError`) needs Python and `relate-db`, not Icarus or Yosys. With only `python3`, `node` and `which` on PATH, the m06 example in CLI built 911 observations and 26,970 events.
-- **Live simulation.** **+ Test** probes and the testcase runner need `iverilog`, `vvp` and `yosys`. Without them `/api/status` reports `runner: false`.
-- **Yosys-assisted discovery.** `rtl-graph init` uses Yosys to propose the top module, clock, reset and outputs for review. Without Yosys it writes a draft with no outputs for you to fill in.
-
-```bash
 pip install -r requirements.txt
-python3 agent/server.py            # http://127.0.0.1:8000
-python3 agent/server.py --scripted # scripted agent, no key
+python3 agent/server.py
 ```
 
-## CLI
+Open <http://127.0.0.1:8000/?app=1&case=picorv32-m06>. Add `&tour=1` for a guided tour. The local server adds the DV and RTL desks' bug and verdict workflow. Running new test programs (**+ Test**) needs Icarus Verilog and Yosys, which the Docker image includes.
 
-The Docker entrypoint accepts `rtl-graph <args>`. Files written inside the container are lost when `--rm` removes it, so mount a host directory for outputs you want to keep.
+**3. With Docker, everything included** (Icarus Verilog, Yosys, the Relate CLI and the self-tests):
 
 ```bash
-docker run --rm rtl-causal-graph:latest rtl-graph mcp stores/picorv32-m06.rl --print-config
-mkdir -p out
-docker run --rm -v "$PWD/out:/out" rtl-causal-graph:latest rtl-graph init examples/picorv32/src --out /out/rtl-graph.config.json
-docker run --rm -v "$PWD/out:/out" rtl-causal-graph:latest rtl-graph build --config configs/picorv32.json \
-  --golden examples/picorv32/golden --cases examples/picorv32/cases --case m06 --out /out/picorv32-m06.rl
+docker compose up --build   # the first build takes several minutes
 ```
 
-On Linux the files in `out/` are owned by root. With the local install, use the same arguments with `node bin/rtl-graph.mjs …`. Review what `init` proposes: for the bundled PicoRV32 source it picks `picorv32_wb` as the top module, while the bundled config uses `picorv32`.
+Open the same address. Stop with Ctrl+C, then `docker compose down`. More options are in [docs/USAGE.md](docs/USAGE.md).
 
-`rtl-graph build` writes a new store at the specified output path. The example leaves `stores/` untouched, and the rebuild can differ from the frozen store (see Guarantees and limits).
+### What each mode does
+
+| Mode | How to run | What it adds | Model call |
+|---|---|---|---|
+| Static Guided mode | The Pages links above, or any static host of `web/` | Triage, Debug, Graph, Browse RTL, Cypher console. Ask answers from preset Relate queries in the tab (Guided mode). Bug filing, verdicts and probes show a notice that they need the local server. | None |
+| DV and RTL report workflow | `python3 agent/server.py` or Docker | DV files a bug from a failing check, RTL writes a verdict, the Claim Validator checks any structured citation before the verdict is saved, and DV reads the result back. Works without a key; `--scripted` runs the agent's tool sequence with no model. | None |
+| Server-side model | The same server with `OPENAI_API_KEY` set in its environment | Open-ended Ask with graph tools, and AI-drafted testcases. See [AI agent and Claim Validator](#ai-agent-and-claim-validator). | Yes, paid by the key owner |
+
+## The problem
+
+A test fails because an output pin has the wrong value. The waveform shows that `mem_addr` is wrong, but not which of the CPU's 3,050 Verilog lines produced it. Engineers usually trace it back by hand, signal by signal and clock edge by clock edge.
+
+RTL Causal Graph replays the failing simulation next to a golden (unmodified) copy of the design. For each failing check it records the register and memory writes on the failure's recorded dependency path, within the slicer's budgets, and the Verilog lines behind them, and stores the result as a single-file [Relate](https://relatedb.ai) graph (`.rl`). You can query it with Cypher, walk it in the browser, or hand it to an AI agent.
+
+## What one query finds
+
+The bundled example is the [PicoRV32](https://github.com/YosysHQ/picorv32) RISC-V CPU with three planted one-line bugs (cases m01, m06 and m22). Each case runs seven RV32I programs and compares the output pins with the golden run.
+
+This query lists the Verilog lines linked to a divergent event (an event whose recorded value differs from the golden run, `delta = 'different'`) in every failing observation:
+
+```cypher
+MATCH (o:Obs) WHERE o.fail = true
+WITH count(o) AS failing
+MATCH (e:Event {delta: 'different'})-[:AT]->(l:Line)
+WITH failing, l, count(DISTINCT e.obs) AS checks
+WHERE checks = failing
+RETURN l.no AS line, trim(l.text) AS statement, checks, failing
+ORDER BY line
+```
+
+| Case | Failing checks | Lines linked to a divergent event in every failing observation | Planted bug |
+|---|---|---|---|
+| m06 | 68 of 911 | L575 `mem_addr <= mem_la_addr;`, matched only through the failing pin's own `pin_mismatch` events (L575 drives the pin), and **L1806** `reg_out <= reg_pc - decoded_imm;`, through register-write (`assign`) events | L1806: `+` became `-` |
+| m22 | 53 of 911 | **L585** `mem_instr <= mem_do_prefetch && mem_do_rinst;`, matched only through the failing pin's own `pin_mismatch` events | L585: `\|\|` became `&&`. It drives the failing pin itself |
+| m01 | 37 of 886 | L1623 `cpu_state <= cpu_state_trap;`, through register-write events | L1042, a branch-decode slice. **Not found by this query:** L1042 has events in only 2 of the 37 failing observations, one with `delta = 'same'` and one with `delta = 'different'` |
+
+To run it on a shipped store, use `relate --read-only -d stores/picorv32-m06.rl --markdown '<query>'`. "Divergent" compares each recorded event with the same signal in the golden run, so it needs a golden reference. A line in this table is a place to look, not proof of cause: see [What the evidence does and does not show](#what-the-evidence-does-and-does-not-show).
+
+## A two-minute tour
+
+| Step | What you see |
+|---|---|
+| ![Triage view of m06](web/assets/img/step-counterfactual-640.webp) | **1. Triage.** In m06, 2 of the 7 programs fail, with 68 of 911 output checks mismatched. **Relate causal grouping** groups failing checks by the write sites they share, using Cypher on the in-browser graph. |
+| ![Suite convergence graph of m06](web/assets/img/step-dag-640.webp) | **2. Graph.** **Suite convergence** connects the failing programs, the `mem_addr` pin, the signals and the Verilog statements their failing checks pass through. **Event graph** shows one check's recorded dependencies within two `CAUSED_BY` hops of its failed pin. |
+| ![Debug view of m06 at the E121 write](web/assets/img/step-debugger-640.webp) | **3. Debug.** Pick `p03_branches · mem_addr @ E122`: `mem_addr` read `0x00000004`, expected `0x00000014`. The cone holds two recorded writes at L1806, at E120 and E121. Choose **E121**: its recorded inputs (`reg_pc`, `decoded_imm`, `cpu_state`) all match the reference while its value does not. The path and the Verilog source annotation follow the selection, and **Queries** lists the Cypher the views ran. |
+
+4. **Ask and hand off** (local server). RTL asks *"What is the data path of this error?"*. Without a key, Guided mode traces the same path in the browser. With a key, the agent calls graph tools and proposes a structured claim, which the Claim Validator re-reads against the store before it can enter a bug verdict. DV reads the result back without RTL internals.
+
+[docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) runs the DV → RTL → DV flow from the command line, with every output recorded.
 
 ## How Relate is used
 
-| Element | Meaning |
-|---|---|
-| `(:Obs {n, id, test, out, start_edge, actual, expected, fail})` | One output pin value checked against golden; `fail = true` on mismatch |
-| `(:Event {n, obs, kind, signal, edge, time_ns, value, pre_value, ref_value, delta, bit_mask})` | One event on a failure's causal DAG. `kind` is `assign` (register write), `mem_write`, `hold` (the register kept its own bit, see `pipeline/slicer.py`; 36 in m01) or `pin_mismatch` (the failing pin, the root). `delta` compares the whole recorded word with the reference run at the same edge (`bit_mask` is stored separately and not applied): `different`, `same`, `unknown` (an X value prevents the comparison) or `no_ref` (no reference value; in the shipped stores, the memory writes) |
-| `(:Line {no, text})` | One line of the Verilog source. The browser adds `passing_reads`, computed from passing `TOUCHES`; native stores have no such property |
-| `(Obs)-[:ROOT_EVENT]->(Event)` | Connects each failing check to its wrong pin event |
-| `(Event)-[:CAUSED_BY {via_kind, via_line, is_primary, edge_uid}]->(Event)` | Observation-scoped multi-parent causal DAG edges from effect to earlier cause (`data` or `control` at `via_line`), preserving reconvergent diamond paths. Cause and effect can share a clock edge: m01 has 36 same-edge pairs, such as a `mem_valid` pin mismatch caused by a `hold` |
-| `(Event)-[:AT]->(Line)` | The RTL statement behind the event: the line that wrote it, or for a `pin_mismatch` the line that drives the pin (L575 in m06, L585 in m22). Not every event has an AT link: in m01 the 37 pin mismatches, the 36 holds and 198 of 1,494 assignments have none |
-| `(Obs)-[:TOUCHES {role, sig, post_val}]->(Line)` | Lines in the dynamic slice; failing vs passing reads compute Ochiai hints |
-| `(:WaveSample {test, edge, ...})` | Watched registers and outputs of failing tests at each edge that has a complete following clock interval; the final clock boundary has no sample |
-| `(:CaseMeta)` | Case metadata: tests, outputs, watched signals and counts; the MCP snapshot keeps only the public fields |
-| `(:Bug)`, `(:Verdict)`, `(:Run)`, `(:Revision)` | Workflow records in the workspace store, with the claim receipt on the verdict |
+Each failing check becomes a small causal graph:
 
-## Verification
-
-```bash
-npm test                                   # WASM Cypher checks + Python unittest
-python3 tests/witness_gate.py quick         # six gates incl. the m06 counterfactual and a real relate MCP stdio session (skipped if the Relate CLI is not on PATH)
-docker run --rm rtl-causal-graph:latest self-test   # all of the above inside the image
+```mermaid
+flowchart LR
+  O["Obs<br/>failing pin check"] -->|ROOT_EVENT| P["Event<br/>wrong pin value"]
+  P -->|CAUSED_BY| W["Event<br/>register write"]
+  W -->|CAUSED_BY| X["Event<br/>upstream write"]
+  W -->|AT| L["Line<br/>Verilog statement"]
+  O -->|TOUCHES| L
 ```
 
-- **WASM and layout checks** (`tests/test_web_queries.mjs`) exercise Relate WASM Cypher across the bundles, Dagre and ELK layouts, co-located Edge 174 events, the m06 write at Edge 121 (1200 ns), m22 rejecting L1950 (`delta = 'same'`), the four line metrics, reversible Pin/Exclude queries, the absence of the three reference fields and of `at L<n>` names from the main bundles, and the contents of the `.reveal.json` sidecars. These tests read the files from disk; the fetch on reveal happens in the browser.
-- **Slicer and MCP snapshot redaction tests** exercise non-monotonic VCD timestamp guards, four-state `$mux` selector branching, `$pmux` multi-hot `parallel_case` conflicts, unsupported sequential cell guards, native `.rl` CaseMeta redaction, and live RV32I testcase simulation.
-- **Witness gate** (`tests/witness_gate.py` and `tests/test_witness_wasm.mjs`) checks native Relate 1.5.0 and WASM diamond parity, edge deletion and degree-preserving edge rewiring, the four-arm m06 Icarus intervention, and a real `relate serve --mcp stdio` session that checks the three removed CaseMeta keys are absent.
+- `CAUSED_BY` points from an effect to a recorded cause at the same or an earlier clock edge, and is labelled `data` or `control`. An event can have several parents, so paths that split and rejoin are kept.
+- Each event stores the design's value, the golden value and `delta` (`same`, `different`, `unknown` or `no_ref`).
+- `AT` links an event to the Verilog line behind it. Not every event has one: in m01 the pin mismatches, the holds and some assignments have none.
+- `TOUCHES` links each check to the lines its slice read. Counts over passing and failing checks give a ranking hint (Ochiai).
+
+Debugging questions are path and cross-failure questions, which is why the evidence is a graph. For the m06 check `p03_branches:mem_addr:122`, following `CAUSED_BY` one or more hops from the root event reaches 226 upstream events. Those events and the root are joined by 399 recorded `CAUSED_BY` dependency links, the 399 the workbench panel shows:
+
+```cypher
+MATCH (:Obs {id: 'p03_branches:mem_addr:122'})-[:ROOT_EVENT]->(r:Event)
+MATCH (r)-[:CAUSED_BY]->+(e:Event)
+RETURN count(DISTINCT e) AS causes
+```
+
+Counted other ways for the same check: those 226 events have `AT` links to 147 distinct lines (148 with the root's own L575), and the check's slice (`TOUCHES`) covers 260 lines.
+
+The shortest recorded path from the wrong pin to a write at L1806 is one hop, `mem_addr @ E122` back to `reg_out @ E121`:
+
+```cypher
+MATCH (:Obs {id: 'p03_branches:mem_addr:122'})-[:ROOT_EVENT]->(r:Event)
+MATCH (b:Event)-[:AT]->(:Line {no: 1806}) WHERE b.obs = r.obs
+MATCH p = ANY SHORTEST (r)-[:CAUSED_BY]->+(b)
+RETURN [n IN nodes(p) | n.signal + ' @ E' + toString(n.edge)] AS path, length(p) AS hops
+ORDER BY hops LIMIT 1
+```
+
+This path is a dependency recorded in the graph. The separate intervention check below covers this one m06 observation.
+
+One evidence file has several readers:
+
+| Reader | How it reads the evidence |
+|---|---|
+| Relate CLI | `relate --read-only -d stores/picorv32-m06.rl '<cypher>'` |
+| Python: server, agent tools, Claim Validator | `relate-db` 1.5 with read-only connections |
+| Browser | An in-memory Relate WASM graph loaded from a compact export (`web/data/*.json.gz`) |
+| Any MCP client | `rtl-graph mcp stores/picorv32-m06.rl` serves a read-only snapshot through Relate's MCP server. Add `--print-config` to print the client configuration instead; that flag starts no server. |
+
+The m06 store holds 28,349 nodes and 214,327 relationships. Bugs, verdicts and claim receipts go to a separate copy-on-write store under `workspace/`, so the shipped evidence stays unchanged. The full data model is in [docs/EVIDENCE.md](docs/EVIDENCE.md#data-model).
+
+## AI agent and Claim Validator
+
+- **Provider and model:** the OpenAI Responses API. The default model is `gpt-5-mini`; set `OPENAI_MODEL` to change it.
+- **Where the key goes:** set `OPENAI_API_KEY` in the environment of the process that runs `agent/server.py`. With Compose, export it before `docker compose up`. With `docker run`, add `-e OPENAI_API_KEY -e OPENAI_MODEL`. The key stays on the server, and `/api/status` does not return it.
+- **Without a key:** Guided mode and every graph query still work. `python3 agent/server.py --scripted` runs the agent's tool sequence without a model.
+- **What the validator checks:** a structured claim (an event's value, or an upstream path) must resolve to the right store, revision, run and observation, and match the recorded value at its bit width. A wrong value is refused with `VALUE_MISMATCH` and writes nothing, even when the wrong value equals the golden value. Free-text answers are labelled as hypotheses and are not validated.
+- **What the agent can see:** the shipped stores name the planted change in `CaseMeta` so results can be checked. The agent tools and the MCP server read a snapshot without it (`mutated_lines`, `mutant_note`, and case names with line hints). Values, golden values and `delta` stay queryable, so this is a diagnostic mode that relies on the golden run, not a blind evaluation.
+
+**Recorded real-model run** ([26-second recording](https://ziaoliu-1.github.io/rtl-causal-graph/media/m06-live-claim-check.mp4), plays in the browser; source file [docs/media/m06-live-claim-check.mp4](docs/media/m06-live-claim-check.mp4)). One example, the m06 check `p03_branches:mem_addr:122`, on commit `95a3713b`, with OpenAI Responses `gpt-5-mini`:
+
+- The model submitted m06 E121 `reg_out.value = 0x00000004` verbatim and got `VALUE_MATCH`.
+- Changing only the value to the golden `0x00000014` in the RTL Desk gave HTTP 422 `VALUE_MISMATCH`. BUG-1 stayed filed with 0 verdicts.
+- Restoring the signed original proposal gave HTTP 200. VER-1's claim, its `live_model` source and its `evidence_rows` match, and DV reads back confirmed.
+
+An earlier attempt with the same question on commit `5e7f286e` failed: the model attached a `path` to an `event_value` claim, and the server returned `INVALID_CLAIM`. Commit `95a3713b` then stated in the `submit_claim` tool description which claim fields go together. These two runs are the only real-model results recorded here; the walkthrough and the tests use scripted mode or mocked model calls.
+
+## What the evidence does and does not show
+
+- A recorded path is a dynamic dependency, not proof of cause. A write whose value differs from the golden run while its recorded inputs match it is a strong place to look.
+- One intervention backs m06, for one observation. In Icarus, flipping `reg_out` bit 4 at 1200.001 ns restores the expected `0x14`. The same flip at the earlier write (1190.001 ns) and a flip of bit 0 do not. No other case has an intervention receipt.
+- What a slice records is bounded: by default it follows two control decisions (`--hops 2`), spends at most 20,000 work items, and instance compression can omit intermediate writes. Causes outside these bounds are missing, and a missing edge does not establish independence.
+- In m01 the planted line L1042 is linked to events in only 2 of the 37 failing observations. The data shows that; it does not show which of the bounds above, or anything else, kept it off the other 35.
+- Every checked value needs a golden reference run. Designs without one are out of scope.
+- The line ranking (Ochiai) is a hint. In an earlier evaluation with an older slicer, 13 of 30 random single-line mutations were detected. The changed line was on the recorded cause tree for all 13, and ranked in the top three for 1 of 13.
+- The shipped `.rl` stores name the planted change in `CaseMeta` (for example the case name), so a person opening a store can see the answer. The agent tools and MCP read a snapshot without it, as described above.
+
+The full table of guarantees and limits is in [docs/EVIDENCE.md](docs/EVIDENCE.md#guarantees-and-limits), with the [historical measurements](docs/EVIDENCE.md#historical-measurements-earlier-slicer) and their denominators.
+
+## Use it on your own design
+
+`rtl-graph` is `node bin/rtl-graph.mjs` locally, or the Docker image's entrypoint.
+
+```bash
+rtl-graph init <rtl-dir> --out rtl-graph.config.json   # proposes top, clock, reset and outputs (uses Yosys)
+rtl-graph build --config <config> --golden <golden-dir> --cases <cases-dir> --case <id> --out my.rl
+rtl-graph open my.rl                                   # exports the store for the browser
+rtl-graph mcp my.rl                                    # starts the read-only MCP server on stdio
+rtl-graph mcp my.rl --print-config                     # only prints the MCP client configuration
+```
+
+A build needs per-test Yosys replay artifacts (`word.json`, `pre.il`, `full.vcd`), golden expectations and a `mutants.json` file in the cases folder (`[]` when nothing is planted). Review what `init` proposes before building. Details and Docker commands are in [docs/USAGE.md](docs/USAGE.md#cli).
+
+## Tests
+
+```bash
+npm test                                   # Relate WASM Cypher checks and Python unittest
+python3 tests/witness_gate.py quick        # six gates, including the m06 intervention and a real relate MCP session
+docker run --rm rtl-causal-graph:latest self-test
+```
+
+Details are in [docs/USAGE.md](docs/USAGE.md#verification).
+
+## Repository map
+
+| Path | Contents |
+|---|---|
+| `pipeline/` | Yosys replay, dynamic slicer, graph builder and browser export |
+| `agent/` | HTTP server, agent tools, Claim Validator and workspace store |
+| `frontend/`, `web/` | React source and the built browser app |
+| `stores/` | Shipped evidence stores for m01, m06 and m22 |
+| `examples/picorv32/` | PicoRV32 source, planted cases, test programs and golden artifacts |
+| `bin/rtl-graph.mjs` | Command-line interface |
+| `scripts/build-pages.sh` | Builds the static GitHub Pages tree from `web/` |
+| `tests/` | WASM, Python and witness tests |
+| `docs/` | [Walkthrough](docs/WALKTHROUGH.md), [evidence guarantees and limits](docs/EVIDENCE.md) and [usage details](docs/USAGE.md) |
+
+## Terms
+
+| Term | Meaning |
+|---|---|
+| DUT | The design under test: the Verilog being debugged |
+| Golden RTL | An unmodified copy of the design, simulated alongside it to give expected values |
+| Edge | One rising clock edge, the unit of time here |
+| Check (`Obs`) | One output pin compared with the golden run at one edge |
+| DV and RTL engineers | DV engineers run tests and triage failures. RTL engineers own and fix the Verilog |
 
 ## Related work
+
+<details>
+<summary>How this compares with dynamic slicing, spectrum-based localization, FVDebug, RTLDetective and others</summary>
 
 We have not run or benchmarked any of the tools below. 'Their description' paraphrases each source; 'Here' states only what this repository does.
 
@@ -330,23 +230,19 @@ We have not run or benchmarked any of the tools below. 'Their description' parap
 
 Vendor and paper results are the authors' own; none were reproduced here.
 
-## Out of scope
-
-- Generic testbenches and UVM
-- Coverage collection
-- Regression managers
-- Designs without a reviewed config
-- Forcing memory arrays in interventions
-- Commercial simulators and FSDB waveforms
-- Live simulation outside the bundled PicoRV32 testbench (`examples/picorv32/tb/picorv32_tb.v`)
-
-The oracle is a golden RTL run; archived programs use open-loop Yosys pin replay. Every checked value needs a golden reference run.
+</details>
 
 ## Hackathon submission and credits
 
 Developed for the Relate by Neo4j Hackathon after November 11, 2026. The persistent stores in `stores/` and the debugger are available for judging. The public submission repository must carry the GitHub topic `relate`. The submission deadline is December 11, 2026 at 6 PM Pacific. [Contest rules](https://relate.devpost.com/rules)
 
-AI assisted with engineering and review, including implementation, interface copy and verification. The optional runtime debugging agent and testcase drafting use the submitter's or user's own server-side `OPENAI_API_KEY`. Guided tracing, graph queries and preset local simulations work without an OpenAI key.
+- **Relate capabilities used:** single-file native stores read through `relate-db` and the Relate CLI, Relate WASM in the browser, Relate's read-only MCP server, and variable-length and shortest-path Cypher.
+- **Third-party tools:** Yosys and Icarus Verilog for simulation and replay, PicoRV32 as the example design, and the browser libraries listed below.
+- **AI use in development and review.** AI coding agents wrote most of this code and its documentation under the author's direction. What you can check in this repository:
+  - Commits authored as `Codex <codex@localhost>` were made by OpenAI Codex. List authors with `git log --format='%an' | sort | uniq -c`.
+  - `CLAUDE.md` is the project instruction file for Anthropic's Claude Code.
+  - By the author's statement, the commits authored as `ZiaoLiu-1` were also written with AI coding assistants (Anthropic Claude and Google Gemini), and AI agents (Claude and Codex) reviewed changes by re-running the tests and queries. These review records are not part of this repository.
+- **AI use at runtime:** the optional debugging agent and testcase drafting call OpenAI with the server operator's own `OPENAI_API_KEY` (see [AI agent and Claim Validator](#ai-agent-and-claim-validator)). Guided tracing, graph queries and preset local simulations work without an OpenAI key.
 
 | Component | Role | License |
 |---|---|---|
