@@ -92,8 +92,8 @@ class LiveServer:
     def post(self, path, body=None, **kw):
         return self.request('POST', path, {} if body is None else body, **kw)
 
-    def ask(self, question='Cite the recorded write.'):
-        return self.post('/api/ask', {'case': CASE, 'question': question, 'page': {'obs': OBS_N}})
+    def ask(self, question='Cite the recorded write.', **kw):
+        return self.post('/api/ask', {'case': CASE, 'question': question, 'page': {'obs': OBS_N}}, **kw)
 
     def stop(self):
         self.proc.terminate()
@@ -289,6 +289,33 @@ class PageKeyTests(ModelPanelTestBase):
         self.assertEqual(code, 200)
         self.assert_no_secret(FAKE_KEY)
 
+    def test_page_key_is_spent_only_by_this_page(self):
+        p = self.srv.port
+        responses = lambda: [r for r in self.stub.requests if r[1] == '/v1/responses']
+        # No key yet: the guard does not apply, the request fails as before for want of a key.
+        self.assertEqual(self.srv.ask(host='evil.example')[0], 503)
+        self.assertEqual(self.srv.post('/api/model/connect', {'key': FAKE_KEY})[1]['key_source'], 'page')
+        for kw in [{'host': 'evil.example'}, {'host': f'evil.example:{p}'}, {'host': '192.168.1.20:8000'},
+                   {'host': '', 'headers': {}}, {'headers': {'Host': None}},
+                   {'headers': {'Origin': 'http://evil.example'}}, {'headers': {'Origin': 'null'}},
+                   {'headers': {'Origin': f'http://localhost:{p}'}}]:
+            with self.subTest(**{k: str(v) for k, v in kw.items()}):
+                code, res = self.srv.ask(**kw)
+                self.assertEqual(code, 403, res)
+                self.assertIn('key pasted in the page', res['error'])
+                code, _ = self.srv.post('/api/testcase/draft', {'case': 'picorv32-m06'}, **kw)
+                self.assertEqual(code, 403)
+        self.assertEqual(responses(), [], 'a refused request never reaches the model API')
+        for kw in [{}, {'headers': {'Origin': f'http://127.0.0.1:{p}'}},
+                   {'host': f'localhost:{p}', 'headers': {'Origin': f'http://localhost:{p}'}},
+                   {'host': f'[::1]:{p}'}]:
+            with self.subTest(**{k: str(v) for k, v in kw.items()}):
+                code, ask = self.srv.ask(**kw)
+                self.assertEqual(code, 200, ask)
+                self.assertEqual(ask['claim_validation']['reason'], 'VALUE_MATCH')
+        self.assertEqual(len(responses()), 8)  # two model turns per allowed Ask
+        self.assert_no_secret(FAKE_KEY)
+
     def test_methods_and_content_type(self):
         for path in ['/api/model/connect', '/api/model/select', '/api/model/key']:
             with self.subTest(path=path):
@@ -330,6 +357,17 @@ class EnvironmentKeyTests(ModelPanelTestBase):
         self.assertEqual(self.srv.ask()[0], 200)
         self.assertEqual(self.stub.requests[-1][2], f'Bearer {ENV_KEY}')
         self.assert_no_secret(FAKE_KEY, ENV_KEY)
+
+    def test_env_key_keeps_lan_and_cross_origin_behaviour(self):
+        # The page-key guard does not apply to an environment key: same result as before it existed.
+        for kw in [{'host': '192.168.1.20:8000'},
+                   {'host': '192.168.1.20:8000', 'headers': {'Origin': 'http://192.168.1.20:8000'}},
+                   {'headers': {'Origin': 'http://evil.example'}}]:
+            with self.subTest(**{k: str(v) for k, v in kw.items()}):
+                code, ask = self.srv.ask(**kw)
+                self.assertEqual(code, 200, ask)
+                self.assertEqual(self.stub.requests[-1][2], f'Bearer {ENV_KEY}')
+        self.assert_no_secret(ENV_KEY)
 
 
 class ScriptedModeTests(ModelPanelTestBase):

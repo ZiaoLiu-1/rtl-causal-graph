@@ -957,15 +957,21 @@ class Handler(SimpleHTTPRequestHandler):
             'suggested_models': list(SUGGESTED_MODELS),
         }
 
-    def model_request_refusal(self):
-        """Guards for the key and model endpoints: local Host, same Origin, JSON body, RTL live sessions."""
+    def local_origin_refusal(self, what):
+        """Host must be localhost, 127.0.0.1 or [::1] (DNS rebinding); a present Origin must be this page (CSRF)."""
         host = (self.headers.get('Host') or '').strip().lower()
-        m = re.fullmatch(r'(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?', host)
-        if not m:
-            return 403, {'error': 'Model settings accept requests only for localhost, 127.0.0.1 or [::1].'}
+        if not re.fullmatch(r'(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?', host):
+            return 403, {'error': f'{what} accept requests only for localhost, 127.0.0.1 or [::1].'}
         origin = self.headers.get('Origin')
         if origin is not None and origin.strip().lower() != f'http://{host}':
-            return 403, {'error': 'Model settings accept requests only from this page.'}
+            return 403, {'error': f'{what} accept requests only from this page.'}
+        return None
+
+    def model_request_refusal(self):
+        """Guards for the key and model endpoints: local Host, same Origin, JSON body, RTL live sessions."""
+        refusal = self.local_origin_refusal('Model settings')
+        if refusal:
+            return refusal
         if self.headers.get_content_type() != 'application/json':
             return 415, {'error': 'Content-Type must be application/json.'}
         if self.workflow_role == 'DV':
@@ -1067,6 +1073,11 @@ class Handler(SimpleHTTPRequestHandler):
                 '/api/ask', '/api/testcase/run', '/api/testcase/draft', '/api/workflow/reset',
             ):
                 return self.send_json(403, {'reason': 'ROLE_FORBIDDEN'})
+            # A key pasted in the page may be spent only by this page; an environment key keeps the old rules.
+            if path_only in ('/api/ask', '/api/testcase/draft') and not self.scripted and key_source() == 'page':
+                refusal = self.local_origin_refusal('Requests that use the key pasted in the page')
+                if refusal:
+                    return self.send_json(*refusal)
             if path_only in ('/api/testcase/run', '/api/testcase/draft'):
                 case = str(req.get('case') or 'picorv32-m06')
                 canonical = case if case.startswith('picorv32-') else f'picorv32-{case}'
