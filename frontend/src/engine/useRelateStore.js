@@ -295,7 +295,20 @@ export function useRelateStore(initialWorkflowRole = 'DV') {
   const [agent, setAgent] = useState({
     on: false, busy: false, model: null, runner: false, draft: false,
     local: false, sources: {}, supportedCases: [], customStore: null, selftest: null,
+    keySource: null, suggestedModels: [],
   });
+  // Model fields from /api/status or a /api/model/* reply. The key itself never reaches the page.
+  const applyModelStatus = useCallback(info => {
+    if (!info) return;
+    setAgent(prev => ({
+      ...prev,
+      on: !!info.agent,
+      draft: !!info.draft,
+      model: info.model || null,
+      keySource: info.key_source || null,
+      suggestedModels: Array.isArray(info.suggested_models) ? info.suggested_models : prev.suggestedModels,
+    }));
+  }, []);
 
   // Refs mirroring key state for synchronous callbacks (explorer.js, tour, keyboard)
   const snapRef = useRef({});
@@ -1735,6 +1748,8 @@ export function useRelateStore(initialWorkflowRole = 'DV') {
               supportedCases: info.supported_runner_cases || [],
               customStore: info.custom_store || null,
               selftest: info.selftest || null,
+              keySource: info.key_source || null,
+              suggestedModels: Array.isArray(info.suggested_models) ? info.suggested_models : [],
             });
           }
         } catch { /* static hosting */ }
@@ -2668,6 +2683,7 @@ export function useRelateStore(initialWorkflowRole = 'DV') {
     sessionTaintReason,
     taintSession,
     agent,
+    applyModelStatus,
     askQuestion,
     runQuery,
     peekObsChain,

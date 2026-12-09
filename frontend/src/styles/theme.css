@@ -2278,3 +2278,33 @@ html[data-theme="dark"] .delta-unknown { color: #fb923c; }
   .role-card { padding: 16px; gap: 9px; }
   .role-picker-title { font-size: 1.45rem; }
 }
+
+/* Model control: key, model and connection test for the local server's Ask agent */
+.model-control { position: relative; }
+.model-pill strong { font-weight: 600; }
+.model-pill[data-state="nokey"] strong { color: var(--decision-ink); }
+.model-panel {
+  position: fixed; top: 66px; right: 16px; z-index: 60;
+  width: min(420px, calc(100vw - 32px)); max-height: calc(100vh - 90px); overflow: auto;
+  padding: 14px 16px; border-radius: 12px; border: 1px solid var(--rule-strong);
+  background: var(--surface); color: var(--ink); white-space: normal;
+  box-shadow: 0 12px 32px rgba(10, 37, 64, 0.18);
+  font-size: 0.8rem; line-height: 1.45;
+}
+.model-panel p { margin: 0 0 8px; }
+.model-field { display: flex; flex-direction: column; gap: 4px; margin: 0 0 8px; font-weight: 500; }
+.model-field input, .model-field select, .model-custom input {
+  font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--rule-strong);
+  background: var(--canvas); color: var(--ink);
+}
+.model-note { color: var(--ink-3); font-size: 0.74rem; }
+.model-custom { display: flex; gap: 6px; margin: 0 0 8px; }
+.model-custom input { flex: 1; }
+.model-actions { display: flex; gap: 8px; margin: 4px 0 8px; }
+.model-result { padding: 6px 8px; border-radius: 6px; }
+.model-result.ok { background: var(--expected-tint); color: var(--expected-ink); }
+.model-result.error { background: var(--wrong-tint); color: var(--wrong-ink); word-break: break-word; }
+.model-cmd {
+  display: block; padding: 8px; border-radius: 6px; background: var(--code-bg);
+  font-size: 0.72rem; overflow-wrap: anywhere; user-select: all;
+}

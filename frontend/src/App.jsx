@@ -5,6 +5,7 @@ import { classifyEventDelta, fmt, isValidFullSha256, normalizeAsm, resolveAsset,
 import { b64urlDecode, computeNamedQueryDigest, evidenceScopeKey, HANDOFF_SCHEMA_VERSION } from './engine/handoff.js';
 import { restoreWorkflowProvenance } from './engine/portableVerdict.js';
 import { Header } from './components/Header.jsx';
+import { ModelPanel } from './components/ModelPanel.jsx';
 import { RolePicker } from './components/RolePicker.jsx';
 import { DvDesk, DV_STEPS } from './components/DvDesk.jsx';
 import { RtlDesk, RTL_STEPS } from './components/RtlDesk.jsx';
@@ -1330,6 +1331,7 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
           activeCase={store.activeCase}
           onBackHome={onBackHome}
           onOpenImportPacket={() => setHandoffModal({ open: true, mode: 'import', obs: null, includeInternalPath: true })}
+          modelControl={store.ready ? <ModelPanel agent={store.agent} onStatus={store.applyModelStatus} /> : null}
         />
 
         {store.agent?.selftest && (store.agent.selftest.state === 'running' || store.agent.selftest.state === 'failed') && (

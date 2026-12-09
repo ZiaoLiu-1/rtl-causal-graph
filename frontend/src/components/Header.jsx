@@ -36,6 +36,7 @@ export function Header({
   activeCase,
   onBackHome,
   onOpenImportPacket,
+  modelControl = null,
 }) {
   const [bumpKey, setBumpKey] = useState(0);
   useEffect(() => {
@@ -100,6 +101,8 @@ export function Header({
               <span>{isDv ? 'RTL Desk' : 'DV Desk'}</span>
             </button>
           )}
+
+          {modelControl}
 
           {(isDv || isRtl) && (
             <button type="button" id="desk-export-handoff" className="btn sm" disabled={!ready}
@@ -229,6 +232,7 @@ export function Header({
       </nav>
 
       <div className="bar-tools">
+        {modelControl}
         {onOpenImportPacket && (
           <button
             type="button"
