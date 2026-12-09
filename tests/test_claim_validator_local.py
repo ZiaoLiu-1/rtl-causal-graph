@@ -358,20 +358,22 @@ class LocalScopeTests(unittest.TestCase):
 
 # ------------------------------------------------------------------------------------------------ over HTTP
 LAUNCH = ('import sys, pathlib; sys.path.insert(0, {agent!r}); import workspace_store; '
-          'workspace_store.WORKSPACE_DIR = pathlib.Path({ws!r}); import server; '
+          'workspace_store.WORKSPACE_DIR = pathlib.Path({ws!r}); import tools; '
+          'tools.QUERY_DIR = pathlib.Path({queries!r}); import server; '
           'sys.argv = ["server.py"] + {argv!r}; server.main()')
 
 
 class Server:
-    def __init__(self, workdir, store, base_url, scripted=False):
+    def __init__(self, workdir, store, base_url, scripted=False, query_dir=None):
         with socket.socket() as s:
             s.bind(('127.0.0.1', 0))
             self.port = s.getsockname()[1]
-        argv = ['--host', '127.0.0.1', '--port', str(self.port), '--store', str(store)]
+        argv = ['--host', '127.0.0.1', '--port', str(self.port)] + (['--store', str(store)] if store else [])
         argv += ['--scripted'] if scripted else []
         env = {k: v for k, v in os.environ.items() if not k.startswith('OPENAI_')}
         env.update(OPENAI_BASE_URL=base_url, TMPDIR=str(workdir), PYTHONDONTWRITEBYTECODE='1')
-        code = LAUNCH.format(agent=str(ROOT / 'agent'), ws=str(workdir / 'workspace'), argv=argv)
+        code = LAUNCH.format(agent=str(ROOT / 'agent'), ws=str(workdir / 'workspace'), argv=argv,
+                             queries=str(query_dir or ROOT / 'onboard' / 'queries'))
         self.log = open(workdir / f'server-{self.port}.log', 'wb')
         self.proc = subprocess.Popen([sys.executable, '-c', code], cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
                                      stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True)
@@ -420,7 +422,7 @@ class Server:
 class LocalScopeHttpTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.stub = OpenAIStub([FAKE_KEY]).start()
+        cls.stub = OpenAIStub([FAKE_KEY], origin_checks=()).start()  # one claim on the root event
         LocalScopeTests.setUpClass()
 
     @classmethod
