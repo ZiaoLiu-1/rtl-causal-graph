@@ -412,8 +412,9 @@ function cmdDocker(argv) {
       if (p.status !== 0) process.exit(p.status ?? 1);
     }
   }
-  const runArgs = ['run', '--rm', '-p', `${port}:8000`];
-  if (process.env.OPENAI_API_KEY) runArgs.push('-e', `OPENAI_API_KEY=${process.env.OPENAI_API_KEY}`);
+  const runArgs = ['run', '--rm', '-p', `127.0.0.1:${port}:8000`];
+  // Pass the key by name so its value never appears in the docker command line (ps, shell history).
+  if (process.env.OPENAI_API_KEY) runArgs.push('-e', 'OPENAI_API_KEY');
   if (process.env.OPENAI_MODEL) runArgs.push('-e', `OPENAI_MODEL=${process.env.OPENAI_MODEL}`);
   if (typeof flags.workspace === 'string') runArgs.push('-v', `${path.resolve(flags.workspace)}:/workspace:ro`);
   runArgs.push(image, 'serve', '--port', '8000');

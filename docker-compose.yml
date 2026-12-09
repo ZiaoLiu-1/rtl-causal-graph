@@ -6,7 +6,7 @@ services:
     image: rtl-causal-graph:latest
     container_name: rtl-causal-graph
     ports:
-      - "${RTL_GRAPH_PORT:-8000}:8000"
+      - "127.0.0.1:${RTL_GRAPH_PORT:-8000}:8000"
     environment:
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - OPENAI_MODEL=${OPENAI_MODEL:-gpt-6.1-terra}
