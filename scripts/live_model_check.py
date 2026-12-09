@@ -11,7 +11,9 @@ What it does (standard library only):
      that request body) -> /api/model/select -> /api/ask for each model on each store -> the negative control
      (a deliberately false claim sent to /api/workflow/verdict, which must answer 422) -> DELETE /api/model/key
      -> /api/status shows no key;
-  4. writes --out (JSON) and prints a table (its scope column: archived_suite or local_store for each claim). Before finishing it scans the JSON text, the printed table and the
+  4. writes --out (JSON) and prints a table (its scope column: archived_suite or local_store for each claim;
+     origin_line_named: whether the answer names the line onboard/queries/origin_for_check.cypher returns for the
+     check, computed by onboard/query.py, not by the model). --asks N repeats each Ask N times and reports k/N. Before finishing it scans the JSON text, the printed table and the
      servers' logs for the key and for every 12-character piece of it; a hit deletes the output file.
 
 Exit code: 0 when every selected model produced at least one validator-supported claim on at least one store;
@@ -238,7 +240,8 @@ def pick_check(srv, store):
 
 def source_lines(text):
     found = set()
-    for m in re.finditer(r'\bL(\d{1,6})\b|\blines?\s+#?(\d{1,6})\b', text or '', re.IGNORECASE):
+    # L98, line 98, line #98, line `98`, lines `236`
+    for m in re.finditer(r'\bL`?(\d{1,6})\b|\blines?\s+[`#]*(\d{1,6})\b', text or '', re.IGNORECASE):
         found.add(int(m.group(1) or m.group(2)))
     return sorted(found)
 
@@ -255,6 +258,36 @@ def wrong_value(claim, rows):
 def retryable(status, error):
     return status in (500, 502, 503, 504) and bool(re.search(
         r'returned (429|5\d\d)|did not answer|cannot reach|not JSON', error or ''))
+
+
+def origin_reference(store, obs_id):
+    """The divergence origin of this check, computed independently of the model by onboard/query.py with
+    onboard/queries/origin_for_check.cypher (a subprocess; this script stays standard-library only)."""
+    path = Path(store['path']) if store['path'] else ROOT / 'stores' / f'{store["case"]}.rl'
+    cmd = [sys.executable, str(ROOT / 'onboard' / 'query.py'), str(path),
+           str(ROOT / 'onboard' / 'queries' / 'origin_for_check.cypher'), '--param', f'obs={json.dumps(obs_id)}']
+    try:
+        out = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=300).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    rows = [json.loads(ln) for ln in out.splitlines() if ln.startswith('{')]
+    return rows[0] if rows else None
+
+
+def reliability(sessions):
+    """Per model and store: k/N Asks with a supported claim and k/N whose answer named the origin line."""
+    out = []
+    for s in sessions:
+        by = {}
+        for r in s.get('results') or []:
+            by.setdefault(r['model_requested'], []).append(r)
+        for model, runs in by.items():
+            ok = sum(any(c.get('status') == 'supported' for c in r.get('claims') or []) for r in runs)
+            named = sum(r.get('origin_line_named') is True for r in runs)
+            out.append({'model': model, 'store': s['store'], 'asks': len(runs), 'supported': ok,
+                        'origin_line_named': named if s.get('origin') else None,
+                        'origin_line': (s.get('origin') or {}).get('line')})
+    return out
 
 
 def ask_once(srv, store, check, model, a):
@@ -302,7 +335,9 @@ def ask_once(srv, store, check, model, a):
                answer_line_matches_evidence=bool(set(lines) & evidence),
                usage=res.get('usage') or {}, server_seconds=res.get('seconds'),
                answer=(res.get('answer') or '')[:1500], error=None)
-    return out, next((c['args'] for c in claims), None)
+    # The negative control alters a claim the validator supported (a model may retry after a refusal).
+    return out, next((c['args'] for c in claims if c['status'] == 'supported'),
+                     next((c['args'] for c in claims), None))
 
 
 def negative_control(srv, store, claim, evidence_rows):
@@ -340,6 +375,7 @@ def run_store(store, key, models_arg, a, workdir, redact, port, base_url, report
         if not check:
             return {**session, 'skipped': why}
         session['check'] = check[0]
+        session['origin'] = origin_reference(store, check[0])
         st, conn = srv.request('POST', '/api/model/connect', {'key': key}, timeout=60)
         if not isinstance(conn, dict):
             conn = {'error': str(conn)}
@@ -363,12 +399,17 @@ def run_store(store, key, models_arg, a, workdir, redact, port, base_url, report
                 results.append({'model_requested': m, 'store': store['label'], 'case': store['case'], 'check': check[0],
                                 'http_status': st, 'error': f'select failed: {sel}'[:300], 'claims': []})
                 continue
-            res, claim = ask_once(srv, store, check, m, a)
-            results.append(res)
-            if claim and not first_claim:
-                first_claim = claim
-                _, v = srv.request('POST', '/api/workflow/claim/validate', {'case': store['case'], 'claim': claim})
-                first_rows = (v or {}).get('evidence_rows') or [] if isinstance(v, dict) else []
+            for attempt in range(a.asks):
+                res, claim = ask_once(srv, store, check, m, a)
+                res['ask'] = attempt + 1
+                res['origin_line'] = (session['origin'] or {}).get('line')
+                res['origin_line_named'] = (None if res['origin_line'] is None or res.get('error')
+                                            else res['origin_line'] in (res.get('answer_source_lines') or []))
+                results.append(res)
+                if claim and not first_claim:
+                    first_claim = claim
+                    _, v = srv.request('POST', '/api/workflow/claim/validate', {'case': store['case'], 'claim': claim})
+                    first_rows = (v or {}).get('evidence_rows') or [] if isinstance(v, dict) else []
         session['results'] = results
         session['negative_control'] = negative_control(srv, store, first_claim, first_rows)
         st, _ = srv.request('DELETE', '/api/model/key', {})
@@ -425,15 +466,18 @@ def summarize(sessions, models):
             tokens = u.get('total_tokens') or ((u.get('input_tokens') or 0) + (u.get('output_tokens') or 0)) or '-'
             lines = ','.join(f'L{n}' for n in r.get('answer_source_lines') or []) or '-'
             scopes = ' '.join(sorted({c.get('scope') or '-' for c in claims})) or '-'
-            rows.append([r['model_requested'], s['store'], r.get('http_status'), f'{r.get("wall_seconds", 0):.1f}',
-                         r.get('model_reported') or '-', len(claims), ' '.join(verdicts), scopes, lines, tokens])
+            named = {True: 'yes', False: 'no'}.get(r.get('origin_line_named'), '-')
+            rows.append([r['model_requested'], s['store'], r.get('ask', 1), r.get('http_status'),
+                         f'{r.get("wall_seconds", 0):.1f}', r.get('model_reported') or '-', len(claims),
+                         ' '.join(verdicts), scopes, lines, r.get('origin_line') or '-', named, tokens])
     failures = [f'FAIL {m}: no validator-supported claim on any store ({"; ".join(reasons.get(m) or ["not asked"])})'
                 for m in models if not supported[m]]
     return rows, failures
 
 
 def render_table(rows, sessions, total):
-    head = ['model', 'store', 'HTTP', 'secs', 'reported', 'claims', 'validator', 'scope', 'line', 'tokens']
+    head = ['model', 'store', 'ask', 'HTTP', 'secs', 'reported', 'claims', 'validator', 'scope', 'line',
+            'origin', 'origin_line_named', 'tokens']
     table = [head] + [[str(c) for c in r] for r in rows]
     widths = [max(len(r[i]) for r in table) for i in range(len(head))]
     out = ['  '.join(c.ljust(w) for c, w in zip(r, widths)).rstrip() for r in table]
@@ -449,6 +493,10 @@ def render_table(rows, sessions, total):
             out.append(f'store {s["store"]} skipped: {s["skipped"]}')
         if 'key_forgotten' in s and not s['key_forgotten']:
             out.append(f'WARNING: status still shows a key after Forget key on {s["store"]}')
+    for x in reliability(sessions):
+        named = '-' if x['origin_line_named'] is None else f'{x["origin_line_named"]}/{x["asks"]}'
+        out.append(f'{x["model"]} on {x["store"]}: supported {x["supported"]}/{x["asks"]}, '
+                   f'origin line {x["origin_line"] or "-"} named {named}')
     out.append(f'total wall time {total:.0f} s')
     return '\n'.join(out)
 
@@ -465,6 +513,8 @@ def parse_args(argv):
     ap.add_argument('--port', type=int, default=0, help='loopback port for the server (default: a free one)')
     ap.add_argument('--quick', action='store_true', help='first available model, m06 only')
     ap.add_argument('--ask-timeout', type=int, default=420, help='seconds to wait for one Ask (default: %(default)s)')
+    ap.add_argument('--asks', type=int, default=1,
+                    help='Asks per model and store, to measure reliability as k/N (default: %(default)s)')
     ap.add_argument('--retries', type=int, default=1, help='retries of an Ask after an API 429/5xx (default: %(default)s)')
     return ap.parse_args(argv)
 
@@ -524,10 +574,12 @@ def main(argv=None):
             'availability': {s['store']: {k: s['connect'].get(k) for k in ('ok', 'available_suggested', 'other_models', 'note')}
                              for s in sessions if s.get('connect')},
             'model_availability': availability(sessions, selected),
-            'stores': [{k: s.get(k) for k in ('store', 'case', 'check', 'skipped', 'key_forgotten')} for s in sessions]
+            'stores': [{k: s.get(k) for k in ('store', 'case', 'check', 'origin', 'skipped', 'key_forgotten')}
+                       for s in sessions]
                       + [{'store': x['spec'], 'skipped': x['reason']} for x in skipped],
             'results': [r for s in sessions for r in s.get('results') or []],
             'negative_controls': [s['negative_control'] for s in sessions if s.get('negative_control')],
+            'reliability': reliability(sessions),
             'total_wall_seconds': round(total, 1), 'failures': failures + ([setup_error] if setup_error else []),
             'ok': not failures and not setup_error,
         }
