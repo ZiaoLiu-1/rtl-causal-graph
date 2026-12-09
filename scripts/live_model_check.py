@@ -12,8 +12,11 @@ What it does (standard library only):
      (a deliberately false claim sent to /api/workflow/verdict, which must answer 422) -> DELETE /api/model/key
      -> /api/status shows no key;
   4. writes --out (JSON) and prints a table (its scope column: archived_suite or local_store for each claim;
-     origin_line_named: whether the answer names the line onboard/queries/origin_for_check.cypher returns for the
-     check, computed by onboard/query.py, not by the model). --asks N repeats each Ask N times and reports k/N. Before finishing it scans the JSON text, the printed table and the
+     origin: the check's best origin, computed by onboard/query.py, not by the model: origin_with_comb.cypher's
+     combinational line when it returns one, else origin_for_check.cypher's line; origin_line_named: the answer
+     names it anywhere; lead_line / lead_is_origin: the first source line the answer mentions, and whether it is the
+     origin). Each result keeps the raw find_origin results the model received. --asks N repeats each Ask N times
+     and reports k/N. Before finishing it scans the JSON text, the printed table and the
      servers' logs for the key and for every 12-character piece of it; a hit deletes the output file.
 
 Exit code: 0 when every selected model produced at least one validator-supported claim on at least one store;
@@ -41,9 +44,9 @@ BUNDLED = {'m01': 'picorv32-m01', 'm06': 'picorv32-m06', 'm22': 'picorv32-m22'}
 DEFAULT_STORES = ['m06', 'examples/uart/stores/uart_loop-h01.rl', 'examples/i2c/stores/i2c_master-b01.rl']
 # The failing check to ask about on bundled cases whose claims the validator can check.
 PREFERRED_CHECK = {'picorv32-m06': 'p03_branches:mem_addr:122', 'picorv32-m01': 'p03_branches:trap:172'}
-QUESTION = ('Explain this failure. Call trace_value for the failing check open in the page, then submit exactly one '
-            'citation with submit_claim for the register write the trace ends at, and report its validation outcome '
-            'with the source line number.')
+# The usual user question. It names no tool: the system prompt decides how the agent works it out.
+QUESTION = ('Why is the output in the failing check open in the page wrong? Cite your key evidence with '
+            'submit_claim and report its validation outcome and the source line.')
 LAUNCH = ('import sys, pathlib; sys.path.insert(0, {agent!r}); import workspace_store; '
           'workspace_store.WORKSPACE_DIR = pathlib.Path({ws!r}); import server; '
           'sys.argv = ["server.py"] + {argv!r}; server.main()')
@@ -246,6 +249,27 @@ def source_lines(text):
     return sorted(found)
 
 
+FILE_LINE = re.compile(r'([A-Za-z0-9_./-]+\.(?:v|sv|vh|svh)):(\d{1,6})\b')
+BARE_LINE = re.compile(r'\bL`?(\d{1,6})\b|\blines?\s+[`#]*(\d{1,6})\b', re.IGNORECASE)
+
+
+def mentions(text):
+    """Source-line mentions in order of appearance: 'rtl/x.v:97' (file:line) or 98 (L98, line 98, line `98`)."""
+    found = [(m.start(), m.group(0)) for m in FILE_LINE.finditer(text or '')]
+    found += [(m.start(), int(m.group(1) or m.group(2))) for m in BARE_LINE.finditer(text or '')]
+    return [value for _pos, value in sorted(found, key=lambda x: x[0])]
+
+
+def is_origin(mention, origin):
+    """A mention names the origin: its file:line, its store line, or the bare line number of its file:line."""
+    if not origin:
+        return False
+    source = origin.get('source')
+    if isinstance(mention, str):
+        return mention == source
+    return mention == origin.get('line') or (bool(source) and str(mention) == source.rsplit(':', 1)[-1])
+
+
 def wrong_value(claim, rows):
     """A hex value that differs from the recorded one by one bit."""
     base = (rows[0].get(claim.get('field') or 'value') if rows else None) or claim.get('value')
@@ -261,17 +285,29 @@ def retryable(status, error):
 
 
 def origin_reference(store, obs_id):
-    """The divergence origin of this check, computed independently of the model by onboard/query.py with
-    onboard/queries/origin_for_check.cypher (a subprocess; this script stays standard-library only)."""
+    """The best divergence origin of this check, computed independently of the model by onboard/query.py (a
+    subprocess; this script stays standard-library only): the combinational line when
+    onboard/queries/origin_with_comb.cypher exists and returns a 'comb' row, else origin_for_check.cypher's row."""
     path = Path(store['path']) if store['path'] else ROOT / 'stores' / f'{store["case"]}.rl'
-    cmd = [sys.executable, str(ROOT / 'onboard' / 'query.py'), str(path),
-           str(ROOT / 'onboard' / 'queries' / 'origin_for_check.cypher'), '--param', f'obs={json.dumps(obs_id)}']
-    try:
-        out = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=300).stdout
-    except (OSError, subprocess.SubprocessError):
-        return None
-    rows = [json.loads(ln) for ln in out.splitlines() if ln.startswith('{')]
-    return rows[0] if rows else None
+
+    def first_row(name):
+        query = ROOT / 'onboard' / 'queries' / f'{name}.cypher'
+        if not query.is_file():
+            return None
+        cmd = [sys.executable, str(ROOT / 'onboard' / 'query.py'), str(path), str(query),
+               '--param', f'obs={json.dumps(obs_id)}']
+        try:
+            out = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=300).stdout
+        except (OSError, subprocess.SubprocessError):
+            return None
+        rows = [json.loads(ln) for ln in out.splitlines() if ln.startswith('{')]
+        return rows[0] if rows else None
+
+    comb = first_row('origin_with_comb')
+    if comb and comb.get('kind') == 'comb':
+        return {**comb, 'query': 'origin_with_comb'}
+    plain = first_row('origin_for_check')
+    return {**plain, 'query': 'origin_for_check'} if plain else None
 
 
 def reliability(sessions):
@@ -284,9 +320,17 @@ def reliability(sessions):
         for model, runs in by.items():
             ok = sum(any(c.get('status') == 'supported' for c in r.get('claims') or []) for r in runs)
             named = sum(r.get('origin_line_named') is True for r in runs)
+            lead = sum(r.get('lead_is_origin') is True for r in runs)
+            secs = [r['wall_seconds'] for r in runs if isinstance(r.get('wall_seconds'), (int, float))]
+            toks = [(r.get('usage') or {}).get('total_tokens') for r in runs]
+            toks = [t for t in toks if isinstance(t, int)]
+            origin = s.get('origin') or {}
             out.append({'model': model, 'store': s['store'], 'asks': len(runs), 'supported': ok,
                         'origin_line_named': named if s.get('origin') else None,
-                        'origin_line': (s.get('origin') or {}).get('line')})
+                        'lead_is_origin': lead if s.get('origin') else None,
+                        'origin_line': origin.get('source') or origin.get('line'),
+                        'mean_seconds': round(sum(secs) / len(secs), 1) if secs else None,
+                        'mean_tokens': round(sum(toks) / len(toks)) if toks else None})
     return out
 
 
@@ -334,6 +378,8 @@ def ask_once(srv, store, check, model, a):
                answer_source_lines=lines, names_source_line=bool(lines),
                answer_line_matches_evidence=bool(set(lines) & evidence),
                usage=res.get('usage') or {}, server_seconds=res.get('seconds'),
+               answer_mentions=mentions(res.get('answer')),
+               find_origin_results=[s.get('origin_evidence') for s in steps if s.get('tool') == 'find_origin'],
                answer=(res.get('answer') or '')[:1500], error=None)
     # The negative control alters a claim the validator supported (a model may retry after a refusal).
     return out, next((c['args'] for c in claims if c['status'] == 'supported'),
@@ -403,8 +449,13 @@ def run_store(store, key, models_arg, a, workdir, redact, port, base_url, report
                 res, claim = ask_once(srv, store, check, m, a)
                 res['ask'] = attempt + 1
                 res['origin_line'] = (session['origin'] or {}).get('line')
+                res['origin_source'] = (session['origin'] or {}).get('source')
+                said = res.get('answer_mentions') or []
+                res['lead_line'] = said[0] if said else None
                 res['origin_line_named'] = (None if res['origin_line'] is None or res.get('error')
-                                            else res['origin_line'] in (res.get('answer_source_lines') or []))
+                                            else any(is_origin(m, session['origin']) for m in said))
+                res['lead_is_origin'] = (None if res['origin_line'] is None or res.get('error')
+                                         else bool(said) and is_origin(said[0], session['origin']))
                 results.append(res)
                 if claim and not first_claim:
                     first_claim = claim
@@ -464,12 +515,15 @@ def summarize(sessions, models):
                 reasons.setdefault(r['model_requested'], []).append(f'{s["store"]}: {", ".join(verdicts)}')
             u = r.get('usage') or {}
             tokens = u.get('total_tokens') or ((u.get('input_tokens') or 0) + (u.get('output_tokens') or 0)) or '-'
-            lines = ','.join(f'L{n}' for n in r.get('answer_source_lines') or []) or '-'
+            said = r.get('answer_mentions') or [f'L{n}' for n in r.get('answer_source_lines') or []]
+            lines = ','.join(m if isinstance(m, str) else f'L{m}' for m in said) or '-'
             scopes = ' '.join(sorted({c.get('scope') or '-' for c in claims})) or '-'
             named = {True: 'yes', False: 'no'}.get(r.get('origin_line_named'), '-')
+            lead = {True: 'yes', False: 'no'}.get(r.get('lead_is_origin'), '-')
             rows.append([r['model_requested'], s['store'], r.get('ask', 1), r.get('http_status'),
                          f'{r.get("wall_seconds", 0):.1f}', r.get('model_reported') or '-', len(claims),
-                         ' '.join(verdicts), scopes, lines, r.get('origin_line') or '-', named, tokens])
+                         ' '.join(verdicts), scopes, lines, r.get('origin_source') or r.get('origin_line') or '-', named,
+                         r.get('lead_line') or '-', lead, tokens])
     failures = [f'FAIL {m}: no validator-supported claim on any store ({"; ".join(reasons.get(m) or ["not asked"])})'
                 for m in models if not supported[m]]
     return rows, failures
@@ -477,7 +531,7 @@ def summarize(sessions, models):
 
 def render_table(rows, sessions, total):
     head = ['model', 'store', 'ask', 'HTTP', 'secs', 'reported', 'claims', 'validator', 'scope', 'line',
-            'origin', 'origin_line_named', 'tokens']
+            'origin', 'origin_line_named', 'lead_line', 'lead_is_origin', 'tokens']
     table = [head] + [[str(c) for c in r] for r in rows]
     widths = [max(len(r[i]) for r in table) for i in range(len(head))]
     out = ['  '.join(c.ljust(w) for c, w in zip(r, widths)).rstrip() for r in table]
@@ -495,8 +549,10 @@ def render_table(rows, sessions, total):
             out.append(f'WARNING: status still shows a key after Forget key on {s["store"]}')
     for x in reliability(sessions):
         named = '-' if x['origin_line_named'] is None else f'{x["origin_line_named"]}/{x["asks"]}'
+        lead = '-' if x['lead_is_origin'] is None else f'{x["lead_is_origin"]}/{x["asks"]}'
         out.append(f'{x["model"]} on {x["store"]}: supported {x["supported"]}/{x["asks"]}, '
-                   f'origin line {x["origin_line"] or "-"} named {named}')
+                   f'origin {x["origin_line"] or "-"} named {named}, lead is origin {lead}, '
+                   f'mean {x["mean_seconds"]} s, mean {x["mean_tokens"]} tokens')
     out.append(f'total wall time {total:.0f} s')
     return '\n'.join(out)
 

@@ -4,8 +4,8 @@
   POST /v1/responses  first turn: one submit_claim call built from the page's citation scope;
                       after a function_call_output: a short message that repeats the validation reason.
                       For the checks in `origin_checks` it plays the origin loop instead: find_origin, then
-                      submit_claim on the origin event (n and recorded value), then an answer that names the
-                      origin line (and the combinational line when the tool returns one) and its hop count.
+                      submit_claim on answer.cite, then an answer that starts with the tool's answer_lead
+                      verbatim and repeats answer.cite_note, as the system prompt asks.
                       With bad_field_first=True its first claim puts the signal name in `field`; after an
                       INVALID_FIELD result it resubmits with the first allowed field.
 
@@ -117,10 +117,10 @@ class OpenAIStub:
 
                 if scope.get('obs_id') in stub.origin_checks and origin is None and not claims:
                     return call('find_origin', {'obs': state.get('obs')})
-                rows = (origin or {}).get('origin') or []
-                comb = (origin or {}).get('comb_origin') or []
-                if origin is not None and rows and rows[0].get('n') is not None:
-                    event_n, value, signal = rows[0]['n'], rows[0]['value'], rows[0]['signal']
+                found = (origin or {}).get('answer') or {}
+                cite = found.get('cite') or {}
+                if cite:
+                    event_n, value, signal = cite['event_n'], cite['value'], found.get('signal') or 'out'
                 else:
                     (event_n, value), signal = stub.claims.get(scope.get('obs_id'), (stub.event_n, stub.claim_value)), 'out'
                 claim = {**scope, 'kind': 'event_value', 'event_n': event_n, 'field': 'value', 'value': value}
@@ -133,19 +133,12 @@ class OpenAIStub:
                 reason, scope_kind = last.get('reason'), (last.get('scope') or {}).get('kind')
                 if origin is None:
                     return text(f'Stub model answer ({model}): the cited write was checked, result {reason}.')
-                if not rows and not comb:
-                    return text(f'Stub model answer ({model}): the origin query returned no row for this check; '
-                                f'the cited write was checked, result {reason}.')
-                r = rows[0]
-                where = f' ({r["source"]})' if r.get('source') else ''
-                answer = (f'Stub model answer ({model}): the divergence origin is `{r["signal"]}` at edge '
-                          f'{r["edge"]}, line `{r["line"]}`{where}, {r["hops"]} hops from the failing pin.')
-                if comb:
-                    c = comb[0]
-                    answer += (f' The changed combinational statement is `{c["signal"]}` at line `{c["line"]}`'
-                               f' (written at line {c["written_at"]}).')
-                return text(answer + f' The cited origin write (event {event_n}) was checked: {reason}'
-                                     f' ({scope_kind}).')
+                # As the system prompt asks: lead with answer_lead verbatim, then basis, cite note and the result.
+                answer = f"{origin['answer_lead']} It rests on internal reference comparison and is a hypothesis."
+                if found.get('cite_note'):
+                    answer += ' ' + found['cite_note']
+                return text(answer + f' The cited event {event_n} was checked: {reason} ({scope_kind}).'
+                                     f' [stub model {model}]')
 
         self.httpd = ThreadingHTTPServer(('127.0.0.1', port), Handler)
         self.httpd.daemon_threads = True
