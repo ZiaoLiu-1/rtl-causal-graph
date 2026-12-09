@@ -65,6 +65,11 @@ How to work:
 - Ground every claim in tool results. Quote signal names, edges, values and line numbers exactly as returned.
 - If the user does not name a failure, use the one open in the page (given in the page state); otherwise call
   list_failures and pick the earliest one that matches.
+- For "why is this output wrong" questions, call find_origin first. Report the origin line (and its source
+  file:line when given) and how many hops from the failing pin it is, and cite its event n in submit_claim. If it
+  returns no origin row, say so plainly, then use trace_value.
+- If submit_claim is rejected (for example INVALID_FIELD), fix the claim using the allowed values in the result
+  and submit it again.
 - For a data path, use trace_value. Report its classification, recorded inputs and guards, and whether
   it used internal reference comparison. Keep hold dependencies and structural pin drivers distinct from
   reference divergence candidates.
@@ -389,7 +394,7 @@ def _run_agent(case_id, question, page, scripted):
         tools.g.log = old_log
         return persisted
 
-    tools = Tools(g, case_id=case_id, on_probe_persisted=_on_probe)
+    tools = Tools(g, case_id=case_id, on_probe_persisted=_on_probe, source_store=case_store(case_id))
     state = {k: page.get(k) for k in ('obs', 'failure', 'path_events', 'focus_event') if page.get(k) is not None}
     base = case_store(case_id)
     scope = claim_validator.citation_scope(case_id, base)
@@ -436,7 +441,8 @@ def _run_agent(case_id, question, page, scripted):
                 args = {}
             n_before = len(g.log)
             if c['name'] == 'submit_claim':
-                validation = claim_validator.validate(case_id, base, args)
+                # The model sees exactly this result, including the allowed values when it was refused.
+                validation = claim_tool_result(claim_validator.validate(case_id, base, args))
                 proposal = {'claim': args, 'input_source': input_source, 'model': model_id}
                 proposal['provenance_token'] = _sign_claim(case_id, proposal)
                 result = validation
@@ -446,6 +452,11 @@ def _run_agent(case_id, question, page, scripted):
                 result = tools.call(c['name'], args)
             steps.append({'tool': c['name'], 'args': args, 'queries': g.log[n_before:],
                           'error': result.get('error') if isinstance(result, dict) else None})
+            if c['name'] == 'submit_claim':
+                steps[-1]['claim_validation'] = validation  # every claim keeps its own result, rejected ones too
+            if c['name'] == 'find_origin' and isinstance(result, dict) and 'query_source' in result:
+                steps[-1]['origin_evidence'] = {key: result[key] for key in (
+                    'obs_id', 'origin', 'comb_origin', 'query_source', 'note') if key in result}
             if c['name'] == 'trace_value' and isinstance(result, dict) and 'verdict' in result:
                 steps[-1]['trace_evidence'] = {key: result[key] for key in (
                     'computed_at', 'verdict', 'reference_mode', 'inputs_of_that_write', 'audited_guard_receipt',
@@ -458,6 +469,26 @@ def _run_agent(case_id, question, page, scripted):
             'model': model_id, 'answer_kind': 'hypothesis',
             'proposed_claim': proposal, 'claim_validation': validation,
             'seconds': round(time.time() - t0, 1), 'usage': usage}
+
+
+# What a rejected claim may be corrected to; sent back to the model with the validator's reason code.
+CLAIM_HINTS = {
+    'INVALID_FIELD': {'field': list(claim_validator.FIELDS)},
+    'INVALID_CLAIM': {'kind': ['event_value', 'upstream_path'],
+                      'keys': {'event_value': ['kind', 'case_id', 'revision_sha', 'run_id', 'obs_id', 'event_n',
+                                               'field', 'value'],
+                               'upstream_path': ['kind', 'case_id', 'revision_sha', 'run_id', 'obs_id', 'event_n',
+                                                 'path']},
+                      'event_n': 'a non-negative integer'},
+    'INVALID_PATH': {'path': 'event numbers from the root event to event_n, in order'},
+    'SCOPE_UNVERIFIED': {'scope': 'copy case_id, revision_sha and run_id from citation_scope in the page state'},
+}
+
+
+def claim_tool_result(validation):
+    """The validator result as the model sees it: unchanged, plus the allowed values when it was refused."""
+    hint = CLAIM_HINTS.get(validation.get('reason'))
+    return {**validation, 'allowed': hint} if hint else validation
 
 
 def _sha256_file(path: Path):
