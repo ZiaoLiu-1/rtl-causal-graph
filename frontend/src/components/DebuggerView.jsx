@@ -679,6 +679,7 @@ export function DebuggerView({
                 {verdict.claim_receipt && (
                   <span>Sender claim receipt {verdict.claim_receipt.status} / {verdict.claim_receipt.reason}
                     {' · '}{verdict.claim_receipt.input_source}{verdict.claim_receipt.model && ` · ${verdict.claim_receipt.model}`}
+                    {verdict.claim_receipt.scope?.kind && ` · scope ${verdict.claim_receipt.scope.kind}`}
                   </span>
                 )}
                 {verdict.local_recheck && (

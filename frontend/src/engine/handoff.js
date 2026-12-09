@@ -719,7 +719,7 @@ export function formatHandoffMarkdown(packet, shareUrl = null) {
         const receipt = v.claim_receipt;
         const bind = receipt.bindings || {};
         const citation = sender ? 'Sender-declared claim receipt' : 'Local workspace claim receipt';
-        lines.push(`  - **${citation}**: \`${receipt.status}\` / \`${receipt.reason}\` · query_id \`${receipt.query_id}\` · input_source \`${receipt.input_source}\`${receipt.model ? ` · model \`${receipt.model}\`` : ''}`);
+        lines.push(`  - **${citation}**: \`${receipt.status}\` / \`${receipt.reason}\` · query_id \`${receipt.query_id}\` · input_source \`${receipt.input_source}\`${receipt.model ? ` · model \`${receipt.model}\`` : ''}${receipt.scope ? ` · scope \`${receipt.scope.kind}\` (store SHA-256 \`${receipt.scope.store_sha256}\`)` : ''}`);
         lines.push(`  - **Bindings**: Bug \`${bind.bug_id}\` · Verdict \`${bind.verdict_id}\` · Run \`${bind.run_id}\` · Revision \`${bind.revision_id}\` (SHA \`${bind.revision_sha}\`) · Obs \`${bind.obs_id}\``);
         lines.push(`  - **Original claim**: \`${JSON.stringify(receipt.claim)}\``);
         lines.push(`  - **Receipt evidence_rows**: \`${JSON.stringify(receipt.evidence_rows)}\``);

@@ -145,8 +145,9 @@ export function RtlDesk({
   const traceEndpoint = traceEvidence?.originEv;
   const originDelta = traceEndpoint ? classifyEventDelta(traceEndpoint) : null;
 
-  const revisionSha = workflowState?.default_revision?.rtl_sha;
-  const archivedRunId = workflowState?.default_archived_run?.id;
+  // The server sends the pinned claim scope (archived_suite or local_store) when one can validate this case.
+  const revisionSha = workflowState?.citation_scope?.revision_sha ?? workflowState?.default_revision?.rtl_sha;
+  const archivedRunId = workflowState?.citation_scope?.run_id ?? workflowState?.default_archived_run?.id;
   const valueClaim = (obsId, eventN, value) => ({
     kind: 'event_value',
     case_id: activeCase?.id,
