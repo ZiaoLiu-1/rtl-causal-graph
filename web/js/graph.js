@@ -212,9 +212,9 @@ export async function loadCore(db, data, onStep = () => {}, log = () => {}, opts
   const causedProps = (data.caused.cols && data.caused.cols.length >= 7)
     ? ['hop', 'via_kind', 'via_line', 'is_primary', 'edge_uid']
     : ['hop', 'via_kind', 'via_line'];
-  await relate(exec, log, 'CAUSED_BY', data.caused.rows, EVENTS, EVENTS_B, 'A[r[0]]', 'B[r[1]]', causedProps, onStep, null, noYield);
-  await relate(exec, log, 'AT', data.at.rows, EVENTS, LINES_B, 'A[r[0]]', 'B[r[1] - 1]', [], onStep, null, noYield);
-  await relate(exec, log, 'TOUCHES', data.touch.rows.slice(0, data.touch_fail_rows), OBS, LINES_B, 'A[r[0]]', 'B[r[1] - 1]',
+  await relate(exec, log, 'CAUSED_BY', data.caused.rows, EVENT_N, EVENT_N_B, causedProps, onStep, null, noYield);
+  await relate(exec, log, 'AT', data.at.rows, EVENT_N, LINE_NO, [], onStep, null, noYield);
+  await relate(exec, log, 'TOUCHES', data.touch.rows.slice(0, data.touch_fail_rows), OBS_N, LINE_NO,
                TOUCH_PROPS, onStep, 'TOUCHES from failing observations', noYield);
   return performance.now() - t0;
 }
@@ -231,7 +231,7 @@ export async function loadRest(db, data, onStep = () => {}, log = () => {}, opts
   log('Create WaveSample nodes', q + ';\nCREATE INDEX wave_test FOR (w:WaveSample) ON (w.test)', exec.mark() - m, data.wave.rows.length);
   onStep(data.wave.rows.length, 'WaveSample nodes');
   const passing = data.touch.rows.slice(data.touch_fail_rows);   // older exports keep passing reads as edges
-  if (passing.length) await relate(exec, log, 'TOUCHES', passing, OBS, LINES_B, 'A[r[0]]', 'B[r[1] - 1]',
+  if (passing.length) await relate(exec, log, 'TOUCHES', passing, OBS_N, LINE_NO,
                                    TOUCH_PROPS, onStep, 'TOUCHES from passing observations', noYield);
   return performance.now() - t0;
 }
@@ -932,17 +932,27 @@ export function syncWorkflowNodesToWasm(db, wsState) {
 
 // Relationship endpoints are looked up by position in ordered node lists (Obs.n and Event.n run 0..N-1,
 // Line.no runs 1..N), several times faster than an index lookup per row.
-const OBS = 'MATCH (x:Obs) WITH x ORDER BY x.n WITH collect(x) AS A';
-const EVENTS = 'MATCH (x:Event) WITH x ORDER BY x.n WITH collect(x) AS A';
-const EVENTS_B = 'WITH A, A AS B';
-const LINES_B = 'MATCH (y:Line) WITH A, y ORDER BY y.no WITH A, collect(y) AS B';
+// Endpoints are looked up through the obs_n / ev_n / line_no indexes created above. The old form collected every
+// Event and Line into lists once per batch and carried the Event list through each Line row, which cost about
+// 4.5 s per 4000-row batch on m06 (about 30 s of the load). Same rows, same order, same relationships.
+const OBS_N = 'Obs {n: r[0]}';
+const EVENT_N = 'Event {n: r[0]}';
+const EVENT_N_B = 'Event {n: r[1]}';
+const LINE_NO = 'Line {no: r[1]}';
 const TOUCH_PROPS = ['first_edge', 'hop', 'role', 'sig', 'post_val'];
 
-async function relate(exec, log, type, rows, listA, listB, ea, eb, names, onStep, label, noYield = false) {
+async function relate(exec, log, type, rows, matchA, matchB, names, onStep, label, noYield = false) {
   const props = names.length ? ' {' + names.map((n, i) => `${n}: r[${i + 2}]`).join(', ') + '}' : '';
-  const q = `${listA}\n${listB}\nUNWIND $rows AS r WITH ${ea} AS a, ${eb} AS b, r\nCREATE (a)-[:${type}${props}]->(b)`;
+  const q = `UNWIND $rows AS r MATCH (a:${matchA}), (b:${matchB})\nCREATE (a)-[:${type}${props}]->(b)`;
   const m = exec.mark();
-  for (const part of batches(rows)) { exec(q, { rows: part }); if (!noYield) await tick(); }
+  for (const part of batches(rows)) {
+    const out = JSON.parse(exec(q, { rows: part }));
+    // A MATCH that finds no endpoint drops the row silently; fail loudly instead, as the list form did.
+    if (out?.error || out?.stats?.relationships_created !== part.length) {
+      throw new Error(`${type}: ${out?.error || `created ${out?.stats?.relationships_created} of ${part.length} relationships`}`);
+    }
+    if (!noYield) await tick();
+  }
   log(`Create ${label || `${type} relationships`}`, q, exec.mark() - m, rows.length);
   onStep(rows.length, label || `${type} relationships`);
 }
