@@ -10,7 +10,7 @@ Serves web/ and answers:
   POST /api/testcase/draft  draft a targeted RV32I testcase from graph relationships
   POST /api/testcase/run    simulate Golden vs DUT and return graph delta to append live
 
-OPENAI_MODEL defaults to gpt-6.1-terra (gpt-5-mini is retired by OpenAI on 2026-12-11).
+OPENAI_MODEL defaults to the first of SUGGESTED_MODELS (gpt-5-mini is retired by OpenAI on 2026-12-11).
 The API key is read from the environment on this machine and is never sent to the browser.
 """
 import argparse
@@ -40,7 +40,9 @@ import workspace_store  # noqa: E402
 import claim_validator  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-MODEL = os.environ.get('OPENAI_MODEL') or 'gpt-6.1-terra'
+# The one list of suggested models; the first is the default.
+SUGGESTED_MODELS = ('gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna')
+MODEL = os.environ.get('OPENAI_MODEL') or SUGGESTED_MODELS[0]
 BASE_URL = os.environ.get('OPENAI_BASE_URL', 'https://api.openai.com/v1').rstrip('/')
 MAX_ROUNDS = 12
 _CLAIM_SIGNING_KEY = os.urandom(32)

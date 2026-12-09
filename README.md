@@ -134,7 +134,7 @@ The m06 store holds 28,349 nodes and 214,327 relationships. Bugs, verdicts and c
 
 ## AI agent and Claim Validator
 
-- **Provider and model:** the OpenAI Responses API. The default model is `gpt-6.1-terra`, which OpenAI lists as the replacement for `gpt-5-mini` (retired on December 11, 2026); set `OPENAI_MODEL` to change it.
+- **Provider and model:** the OpenAI Responses API. The default model is `gpt-6.2-sol` (`gpt-5-mini` is retired on December 11, 2026); set `OPENAI_MODEL` to change it.
 - **Where the key goes:** set `OPENAI_API_KEY` in the environment of the process that runs `agent/server.py`. With Compose, export it before `docker compose up`. With `docker run`, add `-e OPENAI_API_KEY -e OPENAI_MODEL`. The key stays on the server, and `/api/status` does not return it.
 - **Without a key:** Guided mode and every graph query still work. `python3 agent/server.py --scripted` runs the agent's tool sequence without a model.
 - **What the validator checks:** a structured claim (an event's value, or an upstream path) must resolve to the right store, revision, run and observation, and match the recorded value at its bit width. A wrong value is refused with `VALUE_MISMATCH` and writes nothing, even when the wrong value equals the golden value. Free-text answers are labelled as hypotheses and are not validated.

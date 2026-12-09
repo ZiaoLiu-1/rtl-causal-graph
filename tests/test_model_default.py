@@ -6,7 +6,7 @@ import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT = 'gpt-6.1-terra'
+DEFAULT = 'gpt-6.2-sol'
 RETIRED = 'gpt-5-mini'
 
 
@@ -29,6 +29,17 @@ class ModelDefaultTests(unittest.TestCase):
         for doc in ('README.md', 'docs/USAGE.md'):
             self.assertIn(f'`{DEFAULT}`', (ROOT / doc).read_text(), doc)
         self.assertNotIn(f"'{RETIRED}'", (ROOT / 'agent' / 'server.py').read_text())
+
+    def test_suggested_models_live_in_one_place(self):
+        out = subprocess.run([sys.executable, '-c', 'import server; print(*server.SUGGESTED_MODELS)'],
+                             cwd=ROOT / 'agent', capture_output=True, text=True, check=True)
+        suggested = out.stdout.split()
+        self.assertEqual(suggested[0], DEFAULT)
+        # The page reads the list from /api/status; no frontend source names a model.
+        for src in (ROOT / 'frontend' / 'src').rglob('*.js*'):
+            text = src.read_text()
+            for model in suggested:
+                self.assertNotIn(model, text, src)
 
 
 if __name__ == '__main__':
