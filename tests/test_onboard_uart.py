@@ -1,12 +1,13 @@
 """examples/uart: the shipped stores, a rebuild from source, a small mutation campaign, and config errors.
 
-The rebuild and campaign tests need iverilog, vvp and yosys on PATH and are skipped otherwise.
+The rebuild and campaign tests need iverilog, vvp and a Yosys build with the sim command.
 Shipped stores are opened read-only, so their bytes do not change.
 """
 from pathlib import Path
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -28,8 +29,18 @@ import relate  # noqa: E402
 
 EX = ROOT / 'examples' / 'uart'
 QD = ROOT / 'onboard' / 'queries'
-TOOLS = all(shutil.which(t) for t in ('iverilog', 'vvp', 'yosys'))
-NO_TOOLS = 'iverilog, vvp and yosys are needed on PATH to rebuild from source'
+
+
+def rebuild_tools_available():
+    if not all(shutil.which(t) for t in ('iverilog', 'vvp', 'yosys')):
+        return False
+    # Yosys can exit successfully even when help does not recognize a command.
+    result = subprocess.run(['yosys', '-Q', '-T', '-p', 'help'], capture_output=True, text=True)
+    return result.returncode == 0 and any(line.split()[:1] == ['sim'] for line in result.stdout.splitlines())
+
+
+TOOLS = rebuild_tools_available()
+NO_TOOLS = 'rebuild requires iverilog, vvp and yosys with the sim command on PATH'
 
 PLANTED = "data_reg <= {1'b1, s_axis_tdata & 8'h7f};"
 DECL = 'reg [DATA_WIDTH:0] data_reg = 0;'
@@ -63,6 +74,13 @@ EXPECTED = {
 
 
 class StoreChecks:
+    def check_origin(self, rows, expected, check, rebuilt):
+        if rebuilt:
+            # Synthesis can change the path length while preserving the source and values.
+            expected.pop('hops')
+            rows = [{key: value for key, value in row.items() if key != 'hops'} for row in rows]
+        self.assertEqual(rows, [expected], check)
+
     def check_store(self, store, exp, rebuilt=False):
         lm = load_linemap(store)
         self.assertIsNotNone(lm, f'missing line-map sidecar for {store}')
@@ -86,16 +104,16 @@ class StoreChecks:
             q = load_query(QD / 'origin_for_check.cypher')
             for check, (edge, value, golden, inputs, hops) in exp['origins'].items():
                 rows = run(con, q, {'obs': check}, lm)
-                self.assertEqual(rows, [dict(signal=exp['signal'], edge=edge, line=exp['line'], value=value,
-                                             golden=golden, inputs=inputs, hops=hops, source='rtl/uart_tx.v:97')],
-                                 check)
+                self.check_origin(rows, dict(signal=exp['signal'], edge=edge, line=exp['line'], value=value,
+                                             golden=golden, inputs=inputs, hops=hops, source='rtl/uart_tx.v:97'),
+                                  check, rebuilt)
             # single-process style: no combinational statement is named, the answer is the write (line 97)
             q = load_query(QD / 'origin_with_comb.cypher')
             for check, (edge, value, golden, inputs, hops) in exp['origins'].items():
                 rows = run(con, q, {'obs': check}, lm)
-                self.assertEqual(rows, [dict(signal=exp['signal'], edge=edge, line=exp['line'], kind='write',
+                self.check_origin(rows, dict(signal=exp['signal'], edge=edge, line=exp['line'], kind='write',
                                              written_at=exp['line'], hops=hops, diff_inputs=0, lines_named=1,
-                                             confidence='clean', source='rtl/uart_tx.v:97')], check)
+                                             confidence='clean', source='rtl/uart_tx.v:97'), check, rebuilt)
         finally:
             con.close()
 
