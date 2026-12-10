@@ -660,7 +660,9 @@ export function useRelateStore(initialWorkflowRole = 'DV') {
     graphCacheRef.current = null;
     lineMetricsCacheRef.current = new Map();
     const metaRow = runRef.current('Case summary', mods.Q.caseMeta)[0] || {};
-    const lineRows = runRef.current('Source lines', mods.Q.source);
+    const storedLines = runRef.current('Source lines', mods.Q.source);
+    // The exporter splits on newline, leaving one empty row after a final newline.
+    const lineRows = storedLines.at(-1)?.text === '' ? storedLines.slice(0, -1) : storedLines;
     const tMap = new Map(lineRows.map(l => [l.no, l.text]));
     const summaryRows = runRef.current('Per-testcase pass/fail summary', mods.Q.testcaseSummary);
     const failRows = runRef.current('Failing observations', mods.Q.failures);
@@ -1514,7 +1516,7 @@ export function useRelateStore(initialWorkflowRole = 'DV') {
       }
 
       if (!usePreloaded) {
-        pushStep(raw.lines.rows.length, 'source lines read');
+        pushStep(raw.lines.rows.length, 'source graph rows read');
         db = new mods.RelateDb();
         cnt = { nodes: 1, rels: 0 };
         const count = (n, label) => {

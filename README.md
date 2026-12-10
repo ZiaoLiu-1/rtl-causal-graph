@@ -41,7 +41,7 @@ Open the same address. Stop with Ctrl+C, then `docker compose down`. More option
 
 ## The problem
 
-A test fails because an output pin has the wrong value. The waveform shows that `mem_addr` is wrong, but not which of the CPU's 3,050 Verilog lines produced it. Engineers usually trace it back by hand, signal by signal and clock edge by clock edge.
+A test fails because an output pin has the wrong value. The waveform shows that `mem_addr` is wrong, but not which of the CPU's 3,049 Verilog lines produced it. Engineers usually trace it back by hand, signal by signal and clock edge by clock edge.
 
 RTL Causal Graph replays the failing simulation next to a golden (unmodified) copy of the design. For each failing check it records the register and memory writes on the failure's recorded dependency path, within the slicer's budgets, and the Verilog lines behind them, and stores the result as a single-file [Relate](https://relatedb.ai) graph (`.rl`). You can query it with Cypher, walk it in the browser, or hand it to an AI agent.
 
