@@ -239,9 +239,16 @@ A build needs per-test Yosys replay artifacts (`word.json`, `pre.il`, `full.vcd`
 
 ## Tests
 
+Run the quick witness checks first. They use the Python dependencies from **Try it**, Node.js and Icarus Verilog. The MCP check also needs the Relate CLI on your PATH and is skipped if the CLI is missing. The Docker image includes all of these tools.
+
 ```bash
-npm test                                   # Relate WASM Cypher checks and Python unittest
-python3 tests/witness_gate.py quick        # six gates, including the m06 intervention and a real relate MCP session
+python3 tests/witness_gate.py quick
+```
+
+For the full WASM and Python test suite, allow about 15 minutes. To run the image's self-test, use the Docker command below.
+
+```bash
+npm test
 docker run --rm rtl-causal-graph:latest self-test
 ```
 
