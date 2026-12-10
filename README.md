@@ -308,10 +308,7 @@ Developed for the Relate by Neo4j Hackathon after November 11, 2026. The persist
 
 - **Relate capabilities used:** single-file native stores read through `relate-db` and the Relate CLI, Relate WASM in the browser, Relate's read-only MCP server, and variable-length and shortest-path Cypher.
 - **Third-party tools:** Yosys and Icarus Verilog for simulation and replay, PicoRV32 as the example design, and the browser libraries listed below.
-- **AI use in development and review.** AI coding agents wrote and tested most of this code and its documentation under the author's direction. What you can check in this repository:
-  - Commits authored as `Codex <codex@localhost>` were made by OpenAI Codex. List authors with `git log --format='%an' | sort | uniq -c`.
-  - `CLAUDE.md` is the project instruction file for Anthropic's Claude Code.
-  - By the author's statement, the commits authored as `ZiaoLiu-1` were also written with AI coding assistants (Anthropic Claude and Google Gemini), and AI agents (Claude and Codex) reviewed changes by re-running the tests and queries. These review records are not part of this repository.
+- **AI use in development and review.** Under the author's direction, OpenAI Codex (GPT), Anthropic Claude and Google Gemini helped write and test most of the code and documentation. Claude and Codex also reviewed changes by rerunning tests and queries.
 - **AI use at runtime:** the optional debugging agent and testcase drafting call OpenAI with the user's own key, pasted in the page or set as `OPENAI_API_KEY` (see [AI agent and Claim Validator](#ai-agent-and-claim-validator)). Guided tracing, graph queries and preset local simulations work without an OpenAI key.
 
 | Component | Role | License |
