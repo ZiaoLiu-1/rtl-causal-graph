@@ -67,7 +67,15 @@ ORDER BY line
 | m22 | 53 of 911 | **L585** `mem_instr <= mem_do_prefetch && mem_do_rinst;`, matched only through the failing pin's own `pin_mismatch` events | L585: `\|\|` became `&&`. It drives the failing pin itself |
 | m01 | 37 of 886 | L1623 `cpu_state <= cpu_state_trap;`, through register-write events | L1042, a branch-decode slice. **Not found by this query:** L1042 has events in only 2 of the 37 failing observations, one with `delta = 'same'` and one with `delta = 'different'` |
 
-To run it on a shipped store, use `relate --read-only -d stores/picorv32-m06.rl --markdown '<query>'`. "Divergent" compares each recorded event with the same signal in the golden run, so it needs a golden reference. A line in this table is a place to look, not proof of cause: see [What the evidence does and does not show](#what-the-evidence-does-and-does-not-show).
+From the repository root, the Python environment from **Try it** can run this query directly against the shipped store in read-only mode:
+
+```bash
+python3 onboard/query.py stores/picorv32-m06.rl onboard/queries/lines_in_every_failing_check.cypher
+```
+
+The Docker image also includes the Relate CLI. If you have that CLI, you can run the same query with `relate --read-only -d stores/picorv32-m06.rl --markdown '<query>'`.
+
+"Divergent" compares each recorded event with the same signal in the golden run, so it needs a golden reference. A line in this table is a place to look, not proof of cause: see [What the evidence does and does not show](#what-the-evidence-does-and-does-not-show).
 
 ## A two-minute tour
 
