@@ -1,6 +1,6 @@
 # RTL Causal Graph
 
-**When a Verilog simulation fails, find the recorded write behind the wrong value, and let people and AI agents check the same evidence in one Relate graph file.**
+**Verification engineers and RTL designers can trace a failing Verilog simulation from a wrong output value to its recorded write. They can share the same Relate graph file with each other and with AI agents.**
 
 **[Open the live demo on m06](https://ziaoliu-1.github.io/rtl-causal-graph/?app=1&case=picorv32-m06&view=debug&obsId=p03_branches%3Amem_addr%3A122)** (no install, read-only, Relate WASM in your browser) · [Open m01, the fastest case to load](https://ziaoliu-1.github.io/rtl-causal-graph/?app=1&case=picorv32-m01) · [Landing page](https://ziaoliu-1.github.io/rtl-causal-graph/) · [Command-line walkthrough](docs/WALKTHROUGH.md)
 
