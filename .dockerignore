@@ -9,3 +9,8 @@ scratch
 receipts
 *.tmp
 frontend/node_modules
+
+# Keep local provider credentials out of the image build context.
+**/.env
+**/.env.*
+**/*.env

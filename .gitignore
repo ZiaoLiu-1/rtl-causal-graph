@@ -9,6 +9,7 @@ node_modules/
 .taste-skill/
 .env
 .env.*
+*.env
 *.pem
 *.key
 workspace/
