@@ -310,7 +310,7 @@ A build needs per-test Yosys replay artifacts (`word.json`, `pre.il`, `full.vcd`
 
 ## Tests
 
-Run the quick witness checks first (about a minute). They use the Python dependencies from **Try it** and Node.js. One check also needs Icarus Verilog (`brew install icarus-verilog` on macOS, `sudo apt-get install iverilog` on Debian or Ubuntu) and one needs the Relate CLI; each is skipped with a `SKIP` line if its tool is missing. The Docker image runs all of them.
+Run the quick witness checks first (about a minute) with the Python dependencies from **Try it**. The diamond check needs Node.js. The m06 intervention needs both `iverilog` and `vvp` from Icarus Verilog (`brew install icarus-verilog` on macOS or `sudo apt-get install iverilog` on Debian or Ubuntu). The MCP check needs Node.js and the Relate CLI. Quick prints `SKIP` for each check missing a tool and runs the remaining checks. The Docker image includes all the tools.
 
 ```bash
 python3 tests/witness_gate.py quick

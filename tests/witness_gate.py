@@ -371,6 +371,16 @@ def check_mcp_stdio():
             proc.kill()
 
 
+def quick_has_tools(check, *tools):
+    packages = {'node': 'Node.js', 'iverilog': 'Icarus Verilog', 'vvp': 'Icarus Verilog', 'relate': 'the Relate CLI'}
+    missing = [tool for tool in tools if shutil.which(tool) is None]
+    if not missing:
+        return True
+    installs = ' and '.join(dict.fromkeys(packages[tool] for tool in missing))
+    print(f"SKIP {check}: {', '.join(missing)} not on PATH (install {installs} or use the Docker image to run it)")
+    return False
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('cmd', choices=['quick', 'counterfactual', 'diamond', 'mcp-stdio'])
@@ -380,12 +390,12 @@ def main():
         check_vcd_monotonic()
         check_m22_soundness()
         check_m06_write_instance()
-        check_diamond()
-        if shutil.which('iverilog'):
+        if quick_has_tools('diamond', 'node'):
+            check_diamond()
+        if quick_has_tools('counterfactual_m06', 'iverilog', 'vvp'):
             check_counterfactual_m06(write_receipt=args.write_receipt)
-        else:
-            print('SKIP counterfactual_m06: iverilog not on PATH (install Icarus Verilog or use the Docker image to run it)')
-        check_mcp_stdio()
+        if quick_has_tools('mcp_stdio', 'node', 'relate'):
+            check_mcp_stdio()
     elif args.cmd == 'counterfactual':
         check_counterfactual_m06(write_receipt=args.write_receipt)
     elif args.cmd == 'diamond':

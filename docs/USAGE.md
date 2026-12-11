@@ -133,7 +133,7 @@ On Linux the files in `out/` are owned by root. With the local install, use the 
 
 ```bash
 npm test                                   # WASM Cypher checks + Python unittest
-python3 tests/witness_gate.py quick         # six gates incl. the m06 counterfactual and a real relate MCP stdio session (skipped if the Relate CLI is not on PATH)
+python3 tests/witness_gate.py quick         # reports SKIP for each check missing node, iverilog, vvp or relate on PATH
 docker run --rm rtl-causal-graph:latest self-test   # all of the above inside the image
 ```
 
