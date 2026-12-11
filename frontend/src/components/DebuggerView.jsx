@@ -749,7 +749,7 @@ export function DebuggerView({
                     1  Show the planted bug
                   </button>
                 )}
-                <button type="button" className="btn xs" onClick={onOpenOriginQuery}>2  Run the Cypher behind this</button>
+                <button type="button" className="btn xs" onClick={onOpenOriginQuery}>2  Run the Cypher on Relate WASM</button>
                 <button type="button" className="btn xs" onClick={() => {
                   if (!agent.local) {
                     onOpenModel();
