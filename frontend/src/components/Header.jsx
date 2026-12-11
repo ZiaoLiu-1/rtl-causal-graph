@@ -63,6 +63,7 @@ export function Header({
 
         {cases.length > 0 && (
           <div className="desk-case-picker">
+            <label htmlFor="desk-case-select" className="desk-case-label">Case</label>
             <select
               id="desk-case-select"
               className="desk-header-select"
@@ -80,7 +81,7 @@ export function Header({
           </div>
         )}
 
-        <div className="bar-tools">
+        <div className="bar-tools" role="group" aria-label="Desk actions">
           {(isDv || isRtl) && (
             <button
               type="button"
@@ -99,7 +100,8 @@ export function Header({
           {(isDv || isRtl) && (
             <button type="button" id="desk-export-handoff" className="btn sm" disabled={!ready}
               onClick={onExportHandoff}>
-              Export handoff
+              <FileJson size={13} strokeWidth={1.75} aria-hidden="true" />
+              <span>Export handoff</span>
             </button>
           )}
 

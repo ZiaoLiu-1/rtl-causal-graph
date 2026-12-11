@@ -255,6 +255,7 @@ export function useRelateStore(initialWorkflowRole = 'DV') {
   const [workflowStateRole, setWorkflowStateRole] = useState(null);
   const [workflowLoading, setWorkflowLoading] = useState(false);
   const workflowRoleRef = useRef(initialWorkflowRole);
+  const workflowProjectionRoleRef = useRef(null);
   const workflowFetchSeqRef = useRef(0);
   const pendingWorkflowRef = useRef(null);
   const [workflowRevision, setWorkflowRevision] = useState(0);
@@ -299,7 +300,12 @@ export function useRelateStore(initialWorkflowRole = 'DV') {
 
   const logQuery = useCallback((name, cypher, ms, rows, params = null, sampleRows = [], scope = 'In-tab Relate WASM') => {
     const s = snapRef.current;
-    const isDvSafe = /^(DV:|Workflow:)/.test(String(name || ''))
+    // Workflow receipts inherit the role of the rows loaded into WASM.
+    const dvView = String(name || '').startsWith('DV:') || (
+      String(name || '').startsWith('Workflow:') && name !== 'Workflow: RTL Bug Inbox' &&
+      workflowProjectionRoleRef.current === 'DV'
+    );
+    const isDvSafe = dvView
       && !/\b(Line|Event|WaveSample|CAUSED_BY|TOUCHES|AT|ROOT_EVENT)\b/.test(String(cypher || ''));
     qlogRef.current = [
       ...qlogRef.current,
@@ -1132,7 +1138,9 @@ export function useRelateStore(initialWorkflowRole = 'DV') {
     return [];
   }, []);
 
-  const applyWorkflowStateToWasm = useCallback((wsState, { logViews = true, force = false } = {}) => {
+  const applyWorkflowStateToWasm = useCallback((wsState, {
+    logViews = true, force = false, role = workflowRoleRef.current,
+  } = {}) => {
     const mods = modsRef.current;
     if (!dbRef.current || !mods?.syncWorkflowNodesToWasm || !wsState) return false;
     const sig = JSON.stringify({
@@ -1145,9 +1153,10 @@ export function useRelateStore(initialWorkflowRole = 'DV') {
       default_revision: wsState.default_revision || null,
       dv_clusters_len: (wsState.dv_clusters || []).length,
     });
-    if (!force && sig === lastWorkflowSigRef.current) return false;
-    lastWorkflowSigRef.current = sig;
+    if (!force && sig === lastWorkflowSigRef.current && workflowProjectionRoleRef.current === role) return false;
     mods.syncWorkflowNodesToWasm(dbRef.current, wsState);
+    lastWorkflowSigRef.current = sig;
+    workflowProjectionRoleRef.current = role;
     setWorkflowState(wsState);
     if (Array.isArray(wsState.dv_clusters) && wsState.dv_clusters.length) {
       setDvClusters(wsState.dv_clusters);
@@ -1161,11 +1170,25 @@ export function useRelateStore(initialWorkflowRole = 'DV') {
 
   const refreshWorkflowState = useCallback(async ({ silent = false, force = false, role: roleOverride } = {}) => {
     const desired = roleOverride || workflowRoleRef.current;
-    if (desired !== workflowRoleRef.current) {
-      workflowRoleRef.current = desired;
-      setWorkflowStateRole(null);
-    }
     const role = snapRef.current.agent?.workflowRole === 'DV' ? 'DV' : desired;
+    if (role !== workflowRoleRef.current) {
+      workflowRoleRef.current = role;
+      ++workflowFetchSeqRef.current;
+      pendingWorkflowRef.current = null;
+      setWorkflowLoading(false);
+      setWorkflowStateRole(null);
+      setWorkflowState(null);
+      setDvClusters([]);
+      setWorkflowInboxRows([]);
+      setWorkflowBoardRows([]);
+      setWorkflowReportRows([]);
+      setWorkflowRevisionRows([]);
+      if (role === 'DV' && workflowProjectionRoleRef.current === 'RTL' && dbRef.current) {
+        // Clear just the workflow nodes while waiting for the server's DV projection.
+        modsRef.current?.syncWorkflowNodesToWasm?.(dbRef.current, {});
+      }
+      workflowProjectionRoleRef.current = null;
+    }
     const curCase = snapRef.current.cases[snapRef.current.ci];
     const cid = curCase?.id;
     const startToken = loadTokenRef.current;
@@ -1205,7 +1228,8 @@ export function useRelateStore(initialWorkflowRole = 'DV') {
         dv_clusters: localClusters,
         revisions: [], bugs: [], verdicts: [], counterfactuals: [], fixes: [], runs: [],
       };
-      applyWorkflowStateToWasm(localState, { logViews: !silent, force });
+      applyWorkflowStateToWasm(localState, { logViews: !silent, force, role });
+      setWorkflowStateRole(role);
       return localState;
     }
     const pending = pendingWorkflowRef.current;
@@ -1220,7 +1244,7 @@ export function useRelateStore(initialWorkflowRole = 'DV') {
       if (seq !== workflowFetchSeqRef.current || loadTokenRef.current !== startToken
           || snapRef.current.cases[snapRef.current.ci]?.id !== cid) return null;
       if (st?.workspace_exists) workspaceCasesRef.current.add(cid);
-      applyWorkflowStateToWasm(st, { logViews: !silent, force });
+      applyWorkflowStateToWasm(st, { logViews: !silent, force, role });
       setWorkflowStateRole(role);
       return st;
     } catch {
@@ -1392,6 +1416,7 @@ export function useRelateStore(initialWorkflowRole = 'DV') {
 
     ++workflowFetchSeqRef.current;
     pendingWorkflowRef.current = null;
+    workflowProjectionRoleRef.current = null;
     setWorkflowStateRole(null);
     setWorkflowLoading(false);
     setReady(false);
@@ -2458,6 +2483,7 @@ export function useRelateStore(initialWorkflowRole = 'DV') {
     const token = ++loadTokenRef.current;
     ++workflowFetchSeqRef.current;
     pendingWorkflowRef.current = null;
+    workflowProjectionRoleRef.current = null;
     setWorkflowStateRole(null);
     setWorkflowLoading(false);
     setReady(false);

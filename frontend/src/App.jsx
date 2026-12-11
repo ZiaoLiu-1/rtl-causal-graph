@@ -170,6 +170,19 @@ function buildVerifiedJudgmentRecord(j, obsN, hit) {
 export function App({ initialView = null, startTour = false, onBackHome = null, registerNavigator = null } = {}) {
   const store = useRelateStore(initialDeskFromUrl(initialView) === 'rtl' ? 'RTL' : 'DV');
   const [verdictModelClaim, setVerdictModelClaim] = useState(null);
+  const returnToVerdict = useRef(null);
+  // Observation-scoped drafts live only in this app instance. RTL and signed
+  // evidence stay out of browser storage when the user moves between desks.
+  const verdictDrafts = useRef(new Map());
+  useEffect(() => {
+    const warnOnReload = event => {
+      if (![...verdictDrafts.current.values()].some(draft => draft.drafted)) return;
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warnOnReload);
+    return () => window.removeEventListener('beforeunload', warnOnReload);
+  }, []);
   const [desk, setDesk] = useState(() => initialDeskFromUrl(initialView));
   const [dvStep, setDvStep] = useState(() => initialStepFromUrl('dv'));
   const [dvBoardView, setDvBoardView] = useState(() => (new URLSearchParams(location.search).get('sub') === 'report' ? 'report' : 'board'));
@@ -223,12 +236,12 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
       setActingRole('DV');
       setDesk('dv');
       setDvStep('run');
-      store.refreshWorkflowState({ role: 'DV' });
+      store.refreshWorkflowState({ role: 'DV', force: true });
     } else if (nextRole === 'rtl') {
       setActingRole('RTL');
       setDesk('rtl');
       setRtlStep('inbox');
-      store.refreshWorkflowState({ role: 'RTL' });
+      store.refreshWorkflowState({ role: 'RTL', force: true });
     } else {
       setDesk('role');
     }
@@ -239,12 +252,16 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
     if (nextRole === 'dv') {
       setActingRole('DV');
       setDesk('dv');
-      store.refreshWorkflowState({ role: 'DV' });
+      store.refreshWorkflowState({ role: 'DV', force: true });
     } else if (nextRole === 'rtl') {
       setActingRole('RTL');
       setDesk('rtl');
-      setRtlStep('inbox');
-      store.refreshWorkflowState({ role: 'RTL' });
+      const target = returnToVerdict.current;
+      const obs = target?.caseKey === (store.activeCase?.uiKey || store.activeCase?.id) && store.failById.get(target.obsId);
+      if (obs) store.selectObs(obs.n);
+      setRtlStep(obs ? 'verdict' : 'inbox');
+      returnToVerdict.current = null;
+      store.refreshWorkflowState({ role: 'RTL', force: true });
     } else {
       setDesk('role');
     }
@@ -266,7 +283,7 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
       if (nextRole === 'dv' || nextRole === 'rtl') {
         setActingRole(nextRole === 'rtl' ? 'RTL' : 'DV');
         setDesk(nextRole);
-        store.refreshWorkflowState({ role: nextRole === 'rtl' ? 'RTL' : 'DV' });
+        store.refreshWorkflowState({ role: nextRole === 'rtl' ? 'RTL' : 'DV', force: true });
       } else if (nextView === 'role') {
         setDesk('role');
       } else if (nextView) {
@@ -1283,6 +1300,7 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
     };
   }, [store]);
 
+  const dvStateReady = store.workflowState?.case_id === store.activeCase?.id && store.workflowStateRole === 'DV';
   const dvQueryCount = store.qlog.filter(q => q.roleScope === 'dv').length;
 
   return (
@@ -1323,7 +1341,7 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
           totalQueries={store.totalQueries}
           queryBump={store.queryBump}
           queriesOpen={queriesOpen}
-          onToggleQueries={() => setQueriesOpen(v => !v)}
+          onToggleQueries={() => { if (desk !== 'dv' || dvStateReady) setQueriesOpen(v => !v); }}
           onStartTour={() => { setDesk('classic'); setTourOpen(true); }}
           ready={store.ready}
           activeCase={store.activeCase}
@@ -1373,7 +1391,14 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
             </div>
           )}
 
-          {store.ready && desk === 'dv' && (
+          {store.ready && desk === 'dv' && !dvStateReady && (
+            <div className="desk-body" role="status">
+              <p>{store.workflowLoading ? 'Loading the DV workspace for this case…' : 'The DV workspace for this case is unavailable. Reload it to continue.'}</p>
+              {!store.workflowLoading && <button type="button" className="btn sm"
+                onClick={() => store.refreshWorkflowState({ role: 'DV', force: true })}>Reload DV workspace</button>}
+            </div>
+          )}
+          {store.ready && desk === 'dv' && dvStateReady && (
             <div className="view-frame">
               <DvDesk
                 store={store}
@@ -1394,7 +1419,20 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
           {store.ready && desk === 'rtl' && (
             <div className="view-frame">
               <RtlDesk
+                key={JSON.stringify([store.activeCase?.uiKey || store.activeCase?.id, store.exportSha256, store.failByN.get(store.sel)?.id])}
                 store={store}
+                drafts={verdictDrafts.current}
+                onBackDebug={store.agent?.workflowRole === 'DV' ? undefined : () => setView('debug')}
+                onFileForObservation={(clusterId, obsId) => {
+                  const cluster = store.dvClusters.find(row => row.cluster_id === clusterId && row.obs_ids?.includes(obsId));
+                  if (!cluster) return;
+                  returnToVerdict.current = { caseKey: store.activeCase?.uiKey || store.activeCase?.id, obsId };
+                  setSelectedClusterId(cluster.cluster_id);
+                  setDvStep('file');
+                  setActingRole('DV');
+                  setDesk('dv');
+                  store.refreshWorkflowState({ role: 'DV', force: true });
+                }}
                 incomingModelClaim={verdictModelClaim}
                 onConsumeModelClaim={() => setVerdictModelClaim(null)}
                 step={rtlStep}
@@ -1475,7 +1513,11 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
                   <DebuggerView
                     store={store}
                     onLoadModelClaim={(proposal, validation, hypothesis) => {
-                      setVerdictModelClaim({ proposal, validation, hypothesis, caseId: store.activeCase?.id });
+                      setVerdictModelClaim({ proposal, validation, hypothesis, caseId: store.activeCase?.id, obsId: store.failByN.get(store.sel)?.id });
+                      setActingRole('RTL');
+                      setSelectedBugId('');
+                      setQueriesOpen(false);
+                      store.refreshWorkflowState({ role: 'RTL', force: true });
                       setDesk('rtl');
                       setRtlStep('verdict');
                     }}

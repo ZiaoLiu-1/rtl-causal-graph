@@ -1,5 +1,5 @@
 import { canConfigureModel } from './ModelPanel.jsx';
-import { ModelClaim } from './ModelClaim.jsx';
+import { AnswerMarkdown, ModelClaim } from './ModelClaim.jsx';
 import { auditedGuardReceipt, classifyTraceEndpoint, formatAuditedGuard, formatTraceUncertainty, traceArchiveContext } from '../engine/traceEvidence.js';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
@@ -84,22 +84,6 @@ const SourceLineRow = React.memo(function SourceLineRow({
     </div>
   );
 });
-
-function renderInlineMarkdown(text) {
-  const parts = [];
-  const re = /(`[^`]+`|\*\*[^*]+\*\*)/g;
-  let last = 0;
-  let m;
-  let k = 0;
-  while ((m = re.exec(text))) {
-    if (m.index > last) parts.push(text.slice(last, m.index));
-    if (m[0].startsWith('`')) parts.push(<code key={k++} className="mono">{m[0].slice(1, -1)}</code>);
-    else parts.push(<strong key={k++}>{m[0].slice(2, -2)}</strong>);
-    last = m.index + m[0].length;
-  }
-  if (last < text.length) parts.push(text.slice(last));
-  return parts;
-}
 
 export function DebuggerView({
   store,
@@ -860,24 +844,23 @@ export function DebuggerView({
                   </div>
                 )}
                 {askResult && guidedStep === 0 && (
-                  <div className="ask-answer-card" id="tour-panel" ref={answerRef}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <strong style={{ fontSize: 13 }}>{askResult.error ? 'Agent error' : 'Diagnostic hypothesis'} · {askResult.question}</strong>
-                      <button type="button" className="link-btn" onClick={() => setAskResult(null)}>Hide</button>
-                    </div>
-                    <div style={{ fontSize: 12.5, color: 'var(--ink-2)', display: 'grid', gap: 6 }}>
-                      {String(askResult.answer || '').split(/\n+/).map((line, i) => (
-                        <p key={i} style={{ margin: 0 }}>{renderInlineMarkdown(line)}</p>
-                      ))}
+                  <div className="ask-answer-card ask-result" id="tour-panel" ref={answerRef}>
+                    <div>
+                      <div className="ask-result-heading">
+                        <strong>{askResult.error ? 'Agent error' : 'Diagnostic hypothesis'}</strong>
+                        <button type="button" className="link-btn" onClick={() => setAskResult(null)}>Hide</button>
+                      </div>
+                      <p className="ask-result-question">{askResult.question}</p>
+                      {!askResult.error && (
+                        <div className="ask-result-meta">
+                          <span>{plural(askResult.queryCount, 'query', 'queries')} ({askResult.engine}) in {askResult.ms.toFixed(1)} ms</span>
+                          <button type="button" className="link-btn" onClick={() => onInspectQuery(askResult.firstQueryIndex)}>Inspect queries</button>
+                        </div>
+                      )}
                     </div>
                     <ModelClaim proposal={askResult.proposedClaim} validation={askResult.claimValidation}
                       hypothesis={askResult.answer} onLoad={onLoadModelClaim} />
-                    {!askResult.error && (
-                      <div style={{ fontSize: 11.5, color: 'var(--ink-3)', display: 'flex', gap: 10 }}>
-                        <span>{plural(askResult.queryCount, 'query', 'queries')} ({askResult.engine}) in {askResult.ms.toFixed(1)} ms</span>
-                        <button type="button" className="link-btn" onClick={() => onInspectQuery(askResult.firstQueryIndex)}>Inspect queries</button>
-                      </div>
-                    )}
+                    <AnswerMarkdown text={askResult.answer} />
                   </div>
                 )}
               </section>

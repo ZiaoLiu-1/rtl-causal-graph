@@ -1,5 +1,6 @@
 import { formatAuditedGuard } from '../engine/traceEvidence.js';
-import { ModelClaim } from './ModelClaim.jsx';
+import { AnswerMarkdown, ModelClaim } from './ModelClaim.jsx';
+import { draftStorageKey, incomingCitationAction, matchesVerdictScope, matchingVerdictBugs } from '../engine/verdictDraft.js';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, CheckCircle2, FlaskConical, RefreshCw, Sparkles } from 'lucide-react';
 import {
@@ -55,6 +56,9 @@ export function RtlDesk({
   onBackRoles,
   incomingModelClaim,
   onConsumeModelClaim,
+  onFileForObservation,
+  onBackDebug,
+  drafts,
 }) {
   const {
     activeCase, fails, failByN, failById, sel, selectObs, lines, path, byN, focus, setFocus,
@@ -68,17 +72,30 @@ export function RtlDesk({
   const [seedBusy, setSeedBusy] = useState(false);
   const [seedError, setSeedError] = useState('');
 
+  const f = sel != null ? failByN.get(sel) : null;
+  const draftKey = draftStorageKey(activeCase?.uiKey || activeCase?.id, store.exportSha256, f?.id);
+  const [restored] = useState(() => drafts.get(draftKey) || {});
+  const [verdictTarget, setVerdictTarget] = useState(() => {
+    const params = new URLSearchParams(location.search);
+    const linked = params.get('role') === 'rtl' && params.get('step') === 'verdict'
+      && params.get('case') === activeCase?.id && params.get('obsId') === f?.id;
+    return restored.target || (!incomingModelClaim && linked ? params.get('bug') || '' : '');
+  });
+  const [hypothesis, setHypothesis] = useState(restored.hypothesis || '');
+  const [pendingClaim, setPendingClaim] = useState(restored.pending || null);
+  const [loadedCitation, setLoadedCitation] = useState(restored.loaded || null);
+  const bodyRef = useRef(null);
   // Verdict form state
-  const [claimSource, setClaimSource] = useState({ input_source: 'manual_input' });
+  const [claimSource, setClaimSource] = useState(restored.source || { input_source: 'manual_input' });
   const [modelResult, setModelResult] = useState(null);
   const [modelQuestion, setModelQuestion] = useState('Cite the recorded write for this observation.');
-  const [verdictKind, setVerdictKind] = useState('confirmed_rtl_bug');
-  const [verdictSummary, setVerdictSummary] = useState('');
+  const [verdictKind, setVerdictKind] = useState(restored.kind || '');
+  const [verdictSummary, setVerdictSummary] = useState(restored.summary || '');
   const [verdictBusy, setVerdictBusy] = useState(false);
   const [verdictError, setVerdictError] = useState('');
   const [verdictSaved, setVerdictSaved] = useState(null);
-  const [claimText, setClaimText] = useState('');
-  const [claimResult, setClaimResult] = useState(null);
+  const [claimText, setClaimText] = useState(restored.text ?? null);
+  const [claimResult, setClaimResult] = useState(restored.validation || null);
   const [claimBusy, setClaimBusy] = useState(false);
 
   const diagramRef = useRef(null);
@@ -95,10 +112,10 @@ export function RtlDesk({
   }, [workflowInboxRows, selectedBugId]);
 
   useEffect(() => {
-    if (activeBug && activeBug.id !== selectedBugId) {
+    if (step !== 'verdict' && activeBug && activeBug.id !== selectedBugId) {
       onSelectBugId?.(activeBug.id);
     }
-  }, [activeBug, selectedBugId, onSelectBugId]);
+  }, [step, activeBug, selectedBugId, onSelectBugId]);
 
   // Run named Cypher query on Inbox / Report and poll every 3s for cross-browser DV filings (E2.2, E2.4, E3.2)
   useEffect(() => {
@@ -132,7 +149,6 @@ export function RtlDesk({
     }
   }, [step, activeBug?.id, bugObservations, sel, failByN, selectObs]);
 
-  const f = sel != null ? failByN.get(sel) : null;
   const originTarget = path.length ? path[path.length - 1] : null;
   const focusEv = byN.get(focus) || originTarget || null;
   const [recordedTrace, setRecordedTrace] = useState(null);
@@ -159,30 +175,62 @@ export function RtlDesk({
     value,
   });
 
-  useEffect(() => {
-    setClaimText('');
-    setClaimSource({ input_source: 'manual_input' });
-    setModelResult(null);
-    setClaimResult(null);
-    setVerdictSaved(null);
-  }, [activeCase?.id]);
+  const matchingBugs = matchingVerdictBugs(workflowState, activeCase?.id, f?.id);
+  const currentRTLState = workflowState?.case_id === activeCase?.id && store.workflowStateRole === 'RTL';
+  const targetBug = matchingBugs.find(row => row.id === verdictTarget);
+  const filingCluster = store.dvClusters?.find(row => row.obs_ids?.includes(f?.id));
+  const localRTL = Boolean(agent?.local && agent.workflowRole !== 'DV' && !activeCase?.embedded);
+  const drafted = Boolean(verdictKind || verdictSummary || claimText != null || hypothesis);
 
-  const loadModelClaim = (proposal, validation, hypothesis) => {
-    const { claim, ...source } = proposal;
+  useEffect(() => {
+    if (verdictSaved || (!drafted && !verdictTarget)) drafts.delete(draftKey);
+    else drafts.set(draftKey, {
+      drafted, target: verdictTarget, kind: verdictKind, summary: verdictSummary,
+      text: claimText, source: claimSource, hypothesis, validation: claimResult,
+      pending: pendingClaim, loaded: loadedCitation,
+    });
+  }, [drafts, draftKey, drafted, verdictTarget, verdictKind, verdictSummary, claimText, claimSource, hypothesis, claimResult, verdictSaved, pendingClaim, loadedCitation]);
+
+  useEffect(() => {
+    if (step === 'verdict') bodyRef.current?.scrollTo({ top: 0 });
+  }, [step, f?.id]);
+
+  const applyModelClaim = ({ proposal, validation, hypothesis: answer }) => {
+    const { claim, input_source, model, provenance_token } = proposal;
+    const source = { input_source, model, provenance_token };
+    setLoadedCitation({ proposal: { claim, ...source }, validation, hypothesis: answer });
     setClaimText(JSON.stringify(claim, null, 2));
     setClaimSource(source);
     setClaimResult(validation);
-    if (hypothesis) setVerdictSummary(summary => summary || hypothesis);
+    setHypothesis(answer || '');
+    setVerdictSaved(null);
+    setVerdictError('');
+    setPendingClaim(null);
   };
-
+  const loadModelClaim = (proposal, validation, answer) => {
+    const candidate = { proposal, validation, hypothesis: answer };
+    const action = incomingCitationAction(
+      { text: claimText, hypothesis, edited: drafted }, candidate, activeCase?.id, f?.id,
+    );
+    if (action === 'wrong-scope') {
+      setVerdictError('This citation belongs to another case or observation. Open the cited observation before loading it.');
+      return;
+    }
+    if (action === 'review') {
+      setPendingClaim(candidate);
+    } else {
+      applyModelClaim(candidate);
+    }
+  };
   useEffect(() => {
     if (!incomingModelClaim) return;
-    if (incomingModelClaim.caseId === activeCase?.id) {
-      const { proposal, validation, hypothesis } = incomingModelClaim;
-      loadModelClaim(proposal, validation, hypothesis);
+    if (incomingModelClaim.caseId === activeCase?.id && incomingModelClaim.obsId === f?.id) {
+      loadModelClaim(incomingModelClaim.proposal, incomingModelClaim.validation, incomingModelClaim.hypothesis);
+    } else {
+      setVerdictError('The originating observation has changed. Reopen it before loading this citation.');
     }
     onConsumeModelClaim();
-  }, [incomingModelClaim, activeCase?.id, onConsumeModelClaim]);
+  }, [incomingModelClaim]);
 
   const askForClaim = async e => {
     e.preventDefault();
@@ -196,7 +244,23 @@ export function RtlDesk({
   };
 
   const defaultClaim = f && focusEv ? valueClaim(f.id, focusEv.n, focusEv.value) : null;
-  const editableClaim = claimText || (defaultClaim ? JSON.stringify(defaultClaim, null, 2) : '');
+  const editableClaim = claimText ?? (defaultClaim ? JSON.stringify(defaultClaim, null, 2) : '');
+  const parsedClaim = useMemo(() => {
+    try { return JSON.parse(editableClaim); } catch { return null; }
+  }, [editableClaim]);
+  const summaryLength = Array.from(verdictSummary).length;
+  const summaryLimit = 1500;
+  const reason = !localRTL ? 'Recording requires a local RTL server.'
+    : !currentRTLState ? 'Waiting for the RTL workspace for this case.'
+    : !targetBug ? 'Select a filed bug linked to this observation.'
+    : !verdictKind ? 'Choose your verdict classification.'
+    : summaryLength > summaryLimit ? 'Shorten your explanation before recording.'
+    : !actor?.trim() ? 'Enter the RTL actor name.'
+    : !parsedClaim ? 'Enter valid evidence JSON before recording.'
+    : !matchesVerdictScope(parsedClaim, activeCase?.id, f?.id) ? 'Cite evidence from this case and observation.'
+    : claimResult && claimResult.status !== 'supported' ? 'The citation needs a supported validation result.'
+    : pendingClaim ? 'Resolve the incoming citation before recording.'
+    : '';
 
   const handleCheckClaim = async () => {
     setClaimBusy(true);
@@ -353,7 +417,7 @@ export function RtlDesk({
   const handleRefreshInbox = async () => {
     setRefreshBusy(true);
     try {
-      await store.refreshWorkflowState({ force: true });
+      await store.refreshWorkflowState({ force: true, role: 'RTL' });
       store.queryWorkflowView('inbox');
     } finally {
       setRefreshBusy(false);
@@ -379,8 +443,8 @@ export function RtlDesk({
   };
 
   const handleSubmitVerdict = async () => {
-    if (!activeBug?.id) {
-      setVerdictError('Select a filed bug in the Inbox before recording a verdict.');
+    if (reason || verdictSaved || verdictBusy || claimBusy) {
+      setVerdictError(reason);
       return;
     }
     const cleanActor = String(actor || '').trim();
@@ -392,7 +456,7 @@ export function RtlDesk({
     setVerdictBusy(true);
     try {
       const res = await store.recordWorkflowVerdict({
-        bug_id: activeBug.id,
+        bug_id: targetBug.id,
         kind: verdictKind,
         actor: cleanActor,
         claim: JSON.parse(editableClaim),
@@ -451,7 +515,7 @@ export function RtlDesk({
         type="button"
         id="rtl-submit-verdict"
         className="btn sm primary"
-        disabled={verdictBusy || claimBusy || !editableClaim || !activeBug?.id || !agent?.local}
+        disabled={verdictBusy || claimBusy || Boolean(reason) || Boolean(verdictSaved)}
         onClick={handleSubmitVerdict}
       >
         <span>{verdictBusy ? 'Saving Verdict…' : 'Record RTL Verdict'}</span>
@@ -473,6 +537,7 @@ export function RtlDesk({
           {RTL_STEPS.map((s, idx) => (
             <li
               key={s.id}
+              title={s.label}
               className={`stepper-node${idx === stepIdx ? ' is-current' : idx < stepIdx ? ' is-done' : ''}`}
               aria-current={idx === stepIdx ? 'step' : undefined}
             >
@@ -483,7 +548,7 @@ export function RtlDesk({
         </ol>
       </div>
 
-      <div className={`desk-body${step === 'trace' ? ' is-trace' : ''}`}>
+      <div key={step} ref={bodyRef} className={`desk-body${step === 'trace' ? ' is-trace' : ''}`}>
         {/* STEP 1: RTL BUG INBOX (RENDERED FROM Q.workflowInbox!) */}
         {step === 'inbox' && (
           <section className="desk-panel" aria-labelledby="rtl-inbox-heading" id="rtl-inbox-panel">
@@ -840,9 +905,12 @@ export function RtlDesk({
               <div>
                 <h1 id="rtl-verdict-heading" className="desk-h1">Record RTL Verdict</h1>
                 <p className="desk-lead">
-                  Writes a <code className="mono">(:Verdict)-[:ON]-&gt;(:Bug)</code> node with your real RTL actor and role into the workspace Relate graph so DV sees it immediately.
+                  Review the observation and citation before recording your classification. DV can see the verdict status and classification. Your explanation stays in the RTL report.
                 </p>
               </div>
+              {onBackDebug && <button type="button" id="rtl-verdict-back-debug" className="btn sm" onClick={onBackDebug}>
+                <ArrowLeft size={13} aria-hidden="true" /> Back to Debug
+              </button>}
             </div>
 
             {verdictSaved && (
@@ -856,12 +924,49 @@ export function RtlDesk({
               </div>
             )}
 
-            <div className="desk-form-grid">
+            <div className="verdict-context">
+              <div><strong>Case</strong> <code>{activeCase?.id}</code></div>
+              <div><strong>Observation</strong> <code>{f?.id || 'No failing observation selected'}</code></div>
+              {matchingBugs.length ? (
+                <div className="desk-field">
+                  <label htmlFor="rtl-verdict-target" className="desk-field-label">Filed bug for this observation</label>
+                  <select id="rtl-verdict-target" className="desk-select" value={targetBug?.id || ''}
+                    disabled={verdictBusy} onChange={e => {
+                      const id = e.target.value;
+                      if (targetBug && drafted && id !== targetBug.id
+                          && !window.confirm('Use this draft for a different filed bug on the same observation?')) return;
+                      setVerdictTarget(id); onSelectBugId?.(id); setVerdictSaved(null);
+                    }}>
+                    <option value="">Choose a filed bug…</option>
+                    {matchingBugs.map(b => <option key={b.id} value={b.id}>{b.id} · {b.title} ({b.status})</option>)}
+                  </select>
+                </div>
+              ) : (
+                <div className="desk-notice info">
+                  <strong>{store.workflowLoading ? 'Checking filed bugs…' : 'No filed bug is linked to this observation.'}</strong>
+                  {localRTL && filingCluster && <p>Open the matching group in DV, review its observations and file a bug. Then switch back to RTL Desk to resume this draft.</p>}
+                  <div className="desk-inline-actions">
+                    {localRTL && filingCluster && <button type="button" className="btn sm" onClick={() => onFileForObservation(filingCluster.cluster_id, f.id)}>Open DV bug filing</button>}
+                    {localRTL && <button type="button" className="btn sm" disabled={refreshBusy} onClick={handleRefreshInbox}>Refresh filed bugs</button>}
+                  </div>
+                </div>
+              )}
+            </div>
+            {pendingClaim && <div className="desk-notice info" role="status">
+              Your draft has edits. Replacing the citation keeps your classification and explanation.
+              <div className="desk-inline-actions">
+                <button type="button" className="btn sm" onClick={() => applyModelClaim(pendingClaim)}>Use incoming citation</button>
+                <button type="button" className="btn sm" onClick={() => setPendingClaim(null)}>Keep current draft</button>
+              </div>
+            </div>}
+            {hypothesis && <section className="verdict-preview"><h2>Model hypothesis</h2><AnswerMarkdown text={hypothesis} /></section>}
+            <div className="desk-form-grid verdict-draft" onChange={() => setVerdictSaved(null)}>
               <div className="desk-form-row">
                 <div className="desk-field">
                   <label htmlFor="rtl-actor-input" className="desk-field-label">RTL Actor (recorded on Verdict node)</label>
                   <input
                     id="rtl-actor-input"
+                    disabled={verdictBusy}
                     type="text"
                     className="desk-input"
                     value={actor}
@@ -872,11 +977,13 @@ export function RtlDesk({
                 <div className="desk-field">
                   <label htmlFor="rtl-verdict-kind" className="desk-field-label">Verdict classification</label>
                   <select
+                    disabled={verdictBusy}
                     id="rtl-verdict-kind"
                     className="desk-select"
                     value={verdictKind}
                     onChange={e => setVerdictKind(e.target.value)}
                   >
+                    <option value="">Choose a classification…</option>
                     {VERDICT_OPTIONS.map(opt => (
                       <option key={opt.value} value={opt.value}>{opt.label}</option>
                     ))}
@@ -884,15 +991,21 @@ export function RtlDesk({
                 </div>
               </div>
               <div className="desk-field">
-                <label htmlFor="rtl-verdict-summary" className="desk-field-label">Verdict hypothesis</label>
+                <label htmlFor="rtl-verdict-summary" className="desk-field-label">Your verdict explanation</label>
                 <textarea
                   id="rtl-verdict-summary"
                   className="desk-textarea"
-                  rows={2}
+                  rows={5}
+                  aria-describedby="rtl-summary-count"
+                  aria-invalid={summaryLength > summaryLimit}
+                  disabled={verdictBusy}
                   value={verdictSummary}
                   onChange={e => setVerdictSummary(e.target.value)}
                   placeholder="Describe your explanation and proposed next step…"
                 />
+                <span id="rtl-summary-count" className="desk-hint">
+                  {summaryLength} / {summaryLimit} characters{summaryLength > summaryLimit && ' · Shorten the explanation to record it. Your full draft is retained.'}
+                </span>
               </div>
             </div>
 
@@ -903,30 +1016,38 @@ export function RtlDesk({
                 <button className="btn sm" disabled={agent.busy || !modelQuestion.trim()}>Ask for citation</button>
               </form>
             )}
-            {modelResult && <p><strong>Diagnostic hypothesis</strong> {modelResult.answer}</p>}
+            {modelResult && <section className="verdict-preview"><h2>Diagnostic hypothesis</h2><AnswerMarkdown text={modelResult.answer} /></section>}
             <ModelClaim proposal={modelResult?.proposedClaim} validation={modelResult?.claimValidation}
               hypothesis={modelResult?.answer} onLoad={loadModelClaim} />
             {!agent?.local && (
               <p className="desk-hint">Checking a workflow citation and recording a verdict require the local server.</p>
             )}
-            <div className="desk-field">
+            <div className="desk-field verdict-evidence">
+              <p className="desk-hint">A supported citation verifies a recorded fact. You decide how it bears on the cause.</p>
               <label htmlFor="rtl-claim" className="desk-field-label">Structured evidence citation · {claimSource.input_source}</label>
               <textarea
                 id="rtl-claim"
                 className="desk-textarea mono"
                 rows={11}
                 value={editableClaim}
-                onChange={e => { setClaimText(e.target.value); setClaimSource({ input_source: 'manual_input' }); setClaimResult(null); }}
+                disabled={claimBusy || verdictBusy}
+                onChange={e => { setVerdictSaved(null); setClaimText(e.target.value); setClaimSource({ input_source: 'manual_input' }); setClaimResult(null); }}
               />
             </div>
             <div className="desk-inline-actions">
               <button type="button" className="btn sm" onClick={handleCheckClaim}
-                disabled={!agent?.local || !editableClaim || claimBusy || verdictBusy}>
+                disabled={!localRTL || !editableClaim || claimBusy || verdictBusy}>
                 {claimBusy ? 'Checking citation…' : 'Check citation'}
               </button>
+              {loadedCitation && (claimSource.input_source !== loadedCitation.proposal.input_source
+                || claimText !== JSON.stringify(loadedCitation.proposal.claim, null, 2)) && (
+                <button type="button" id="rtl-restore-model-citation" className="btn sm" disabled={claimBusy || verdictBusy}
+                  onClick={() => applyModelClaim(loadedCitation)}>Restore loaded citation</button>
+              )}
               {activeCase?.id === 'picorv32-m06' && (
-                <button type="button" className="btn sm" disabled={!revisionSha || !archivedRunId || claimBusy}
+                <button type="button" className="btn sm" disabled={!localRTL || !revisionSha || !archivedRunId || claimBusy || verdictBusy}
                   onClick={() => {
+                    setVerdictSaved(null);
                     setClaimText(JSON.stringify(valueClaim('p03_branches:mem_addr:122', 1, '0x00000014'), null, 2));
                     setClaimSource({ input_source: 'manual_negative_control' });
                     setClaimResult(null);
@@ -935,15 +1056,22 @@ export function RtlDesk({
                 </button>
               )}
             </div>
-            {claimResult && <pre role="status" className="desk-notice">{JSON.stringify(claimResult, null, 2)}</pre>}
+            {claimResult && <div role="status" className={`desk-notice ${claimResult.status === 'supported' ? 'ok' : 'warn'}`}>
+              <strong>Citation {claimResult.status}</strong>
+              {claimResult.reason && <span>{claimResult.reason}</span>}
+              <details><summary>Validation receipt</summary><pre>{JSON.stringify(claimResult, null, 2)}</pre></details>
+            </div>}
 
-            {verdictError && <div className="desk-notice warn" role="alert">{verdictError}</div>}
-
-            {workflowState?.verdicts?.filter(v => v.bug_id === activeBug?.id && v.claim_receipt).map(v => (
-              <details key={v.id}>
-                <summary>{v.id} validated citation</summary>
-                <pre>{JSON.stringify(JSON.parse(v.claim_receipt), null, 2)}</pre>
-              </details>
+            {currentRTLState && targetBug && workflowState?.verdicts?.filter(v => v.bug_id === targetBug.id).map(v => (
+              <article key={v.id} className="desk-notice verdict-record">
+                <strong>{v.id} · {VERDICT_OPTIONS.find(opt => opt.value === v.kind)?.label || v.kind}</strong>
+                <div className="desk-hint">{v.bug_id} · {v.actor} ({v.role})</div>
+                {v.summary && <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{v.summary}</p>}
+                {v.claim_receipt && <details>
+                  <summary>Saved evidence receipt</summary>
+                  <pre>{typeof v.claim_receipt === 'string' ? v.claim_receipt : JSON.stringify(v.claim_receipt, null, 2)}</pre>
+                </details>}
+              </article>
             ))}
 
             <div className="desk-table-wrap" id="rtl-upstream-report">
@@ -958,7 +1086,7 @@ export function RtlDesk({
                   </tr>
                 </thead>
                 <tbody>
-                  {(workflowReportRows || []).map(r => (
+                  {(currentRTLState ? workflowReportRows || [] : []).map(r => (
                     <tr key={r.bug_id}>
                       <td className="mono"><strong>{r.bug_id}</strong> · {r.title}</td>
                       <td><span className={`status-pill ${r.status === 'verified' ? 'pass' : r.status === 'confirmed' ? 'info' : 'fail'}`}>{r.status}</span></td>
@@ -984,7 +1112,10 @@ export function RtlDesk({
           <span>{stepIdx <= 0 ? 'Role Choice' : `Back: ${RTL_STEPS[stepIdx - 1].label}`}</span>
         </button>
         <div className="desk-footer-meta">
-          <span>{activeBug ? `Active: ${activeBug.id} (${activeBug.status})` : 'No bug selected'}</span>
+          {step === 'verdict' && verdictError && <span role="alert" className="desk-error">{verdictError}</span>}
+          <span>{step === 'verdict'
+            ? (verdictSaved ? 'Verdict recorded' : reason || `Ready to record on ${targetBug.id}`)
+            : activeBug ? `Active: ${activeBug.id} (${activeBug.status})` : 'No bug selected'}</span>
         </div>
         {renderPrimaryAction()}
       </footer>

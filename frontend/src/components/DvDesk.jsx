@@ -71,6 +71,10 @@ export function DvDesk({
 
   const stepIdx = Math.max(0, DV_STEPS.findIndex(s => s.id === step));
   const activeStep = DV_STEPS[stepIdx] || DV_STEPS[0];
+  const verifyRunsByBug = useMemo(
+    () => new Map((workflowBoardRows || []).map(row => [row.id, row.verify_runs])),
+    [workflowBoardRows],
+  );
 
   const activeCluster = useMemo(() => {
     if (!dvClusters?.length) return null;
@@ -274,6 +278,7 @@ export function DvDesk({
           {DV_STEPS.map((s, idx) => (
             <li
               key={s.id}
+              title={s.label}
               className={`stepper-node${idx === stepIdx ? ' is-current' : idx < stepIdx ? ' is-done' : ''}`}
               aria-current={idx === stepIdx ? 'step' : undefined}
             >
@@ -284,7 +289,7 @@ export function DvDesk({
         </ol>
       </div>
 
-      <div className="desk-body">
+      <div className="desk-body" key={step}>
         {/* STEP 1: RUN & REVISION INTAKE */}
         {step === 'run' && (
           <section className="desk-panel" aria-labelledby="dv-run-heading">
@@ -582,7 +587,7 @@ export function DvDesk({
                 </h1>
                 <p className="desk-lead">
                   Rendered directly from live Relate Cypher query{' '}
-                  <code className="mono">{boardView === 'report' ? 'Workflow: Upstream Evidence Report' : 'Workflow: Bug & Verdict Status Board'}</code>.
+                  <code className="mono">{boardView === 'report' ? 'Workflow: Upstream Evidence Report' : 'Workflow: Bug & Verdict Status Board'}</code>.{' '}RTL explanations and supporting citations are available in the RTL verdict report.
                 </p>
               </div>
             </div>
@@ -643,7 +648,6 @@ export function DvDesk({
                         <th>Filed By</th>
                         <th>Checks</th>
                         <th>RTL Verdict</th>
-                        <th>Summary</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -651,7 +655,6 @@ export function DvDesk({
                         const verdicts = (row.verdicts || []).filter(Boolean);
                         const vActors = (row.verdict_actors || []).filter(Boolean);
                         const vRoles = (row.verdict_roles || []).filter(Boolean);
-                        const vSummaries = (row.verdict_summaries || []).filter(Boolean);
                         return (
                           <tr key={row.id} data-bug-id={row.id}>
                             <td className="mono">
@@ -668,7 +671,6 @@ export function DvDesk({
                             <td className="mono">
                               {verdicts.length ? `${verdicts.join(', ')} by ${vActors.join(', ')} (${vRoles.join(', ')})` : 'Pending RTL'}
                             </td>
-                            <td>{vSummaries.length ? vSummaries[vSummaries.length - 1] : row.question || '—'}</td>
                           </tr>
                         );
                       })}
@@ -687,7 +689,7 @@ export function DvDesk({
                         <th>Bug &amp; Revision</th>
                         <th>Status</th>
                         <th>Actor / Role</th>
-                        <th>Oracle &amp; Replay</th>
+                        <th>Oracle &amp; Sampling Phase</th>
                         <th>Evidenced Checks</th>
                         <th>Verdicts &amp; Verify Runs</th>
                       </tr>
@@ -697,7 +699,7 @@ export function DvDesk({
                         const vKinds = (row.verdict_kinds || []).filter(Boolean);
                         const vActors = (row.verdict_actors || []).filter(Boolean);
                         const vRoles = (row.verdict_roles || []).filter(Boolean);
-                        const vFailCounts = (row.verify_fail_counts || []).filter(x => x != null);
+                        const verifyRuns = verifyRunsByBug.get(row.bug_id);
                         return (
                           <tr key={row.bug_id} data-bug-id={row.bug_id}>
                             <td className="mono">
@@ -708,12 +710,12 @@ export function DvDesk({
                             <td className="mono">{row.filed_by} ({row.filed_role})</td>
                             <td>
                               <div>{row.oracle || 'Golden reference'}</div>
-                              {row.replay_command && <code className="mono desk-cell-sub">{row.replay_command}</code>}
+                              {row.sample_phase && <span className="desk-cell-sub">{row.sample_phase}</span>}
                             </td>
                             <td className="mono">{fmt(row.evidenced_obs)} ({(row.failing_pins || []).filter(Boolean).join(', ')})</td>
                             <td className="mono">
                               {vKinds.length ? `${vKinds.join(', ')} [${vActors.join(', ')}/${vRoles.join(', ')}]` : 'Pending'}
-                              {vFailCounts.length > 0 && ` · verify fails: ${vFailCounts.join(', ')}`}
+                              {verifyRuns > 0 && ` · ${plural(verifyRuns, 'verification run', 'verification runs')}`}
                             </td>
                           </tr>
                         );
