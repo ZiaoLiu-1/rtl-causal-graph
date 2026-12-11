@@ -501,9 +501,17 @@ export function useRelateStore(initialWorkflowRole = 'DV') {
     }
 
     const rootEv = rows.find(e => e.step === 0) || null;
-    const pArr = omitInternalPath
+    let pArr = omitInternalPath
       ? (rootEv ? [rootEv] : [])
       : computePathFrom(targetEventN, bMap, rows);
+    const end = pArr.at(-1);
+    if (!omitInternalPath && targetEventN == null && focusEventN == null && !windowRange && end?.line != null &&
+        rows.some(e => e.n !== end.n && e.line === end.line && e.signal === end.signal)) {
+      const [origin] = runRef.current('Resolve same-line timed writes', mods.Q.divergenceOrigin, { n: obsN });
+      if (origin?.line === end.line && origin.signal === end.signal && bMap.has(origin.n)) {
+        pArr = computePathFrom(origin.n, bMap, rows);
+      }
+    }
     const nextPathSource = omitInternalPath
       ? 'omitted_by_handoff'
       : (targetEventN != null ? 'user_selected' : 'auto_default');

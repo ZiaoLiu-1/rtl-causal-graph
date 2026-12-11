@@ -735,6 +735,12 @@ export function DebuggerView({
               <p data-testid="debug-explainer" className="debug-explainer">
                 A test failed: this output differs from a known-good reference run. The highlighted line on the right is the write the Relate graph traces the wrong value back to.
               </p>
+              {sameLineTimedWrites.length > 1 && focusEv?.n === originTarget?.n && focusEv.delta === 'different' &&
+                originInputs.length > 0 && originInputs.every(input => classifyEventDelta(input).kind === 'same') && (
+                  <p className="debug-explainer">
+                    <strong>{focusEv.signal} · E{focusEv.edge} · L{focusEv.line}</strong> — All recorded immediate inputs matched reference at their respective samples.
+                  </p>
+                )}
               <div data-testid="next-steps" className="debug-next-steps">
                 {activeCase?.has_planted_diff && !activeCase.custom && !activeCase.embedded && (
                   <button type="button" className="btn xs" aria-pressed={reveal}

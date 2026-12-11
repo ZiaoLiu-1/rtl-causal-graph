@@ -973,6 +973,7 @@ const eventPathColumns = `OPTIONAL MATCH (e)-[:AT]->(l:Line)
     ORDER BY depth, effect, event, rid`;
 
 export const Q = {
+  divergenceOrigin: `MATCH (:Obs {n: $n})-[:ROOT_EVENT]->(r:Event) MATCH p = ANY SHORTEST (r)-[:CAUSED_BY]->*(e:Event {delta: 'different'}) WHERE EXISTS { (e)-[:CAUSED_BY]->(:Event) } AND NOT EXISTS { MATCH (e)-[:CAUSED_BY]->(x:Event) WHERE x.delta <> 'same' } MATCH (e)-[:AT]->(l:Line) RETURN e.signal AS signal, e.edge AS edge, l.no AS line, e.value AS value, e.ref_value AS golden, COUNT { (e)-[:CAUSED_BY]->() } AS inputs, length(p) AS hops, e.n AS n ORDER BY hops, edge DESC`,
   graphPinGroups: `MATCH (o:Obs {fail: true})-[:ROOT_EVENT]->(r:Event)
     RETURN o.test AS test, o.out AS pin, count(DISTINCT o.n) AS fails,
            min(o.n) AS first_obs, min(o.start_edge) AS first_edge, min(r.n) AS sample_root
@@ -1325,7 +1326,7 @@ ORDER BY fail_edge ASC LIMIT 12`,
 
 export const EXAMPLES = [
   ['Divergence origin of the selected check (the query in the video)',
-   `MATCH (:Obs {n: $n})-[:ROOT_EVENT]->(r:Event) MATCH p = ANY SHORTEST (r)-[:CAUSED_BY]->*(e:Event {delta: 'different'}) WHERE EXISTS { (e)-[:CAUSED_BY]->(:Event) } AND NOT EXISTS { MATCH (e)-[:CAUSED_BY]->(x:Event) WHERE x.delta <> 'same' } MATCH (e)-[:AT]->(l:Line) RETURN e.signal AS signal, e.edge AS edge, l.no AS line, e.value AS value, e.ref_value AS golden, COUNT { (e)-[:CAUSED_BY]->() } AS inputs, length(p) AS hops, e.n AS n ORDER BY hops, edge DESC`],
+   Q.divergenceOrigin],
   ['One causal hop from a failed check', Q.causalTraversal],
   ['Recorded cone of the selected mismatch', Q.causalCone],
   ['Suite signal-to-line convergence', Q.graphConvergentLines],
