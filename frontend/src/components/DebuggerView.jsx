@@ -758,6 +758,58 @@ export function DebuggerView({
                   askInputRef.current?.focus({ preventScroll: true });
                 }}>3  Ask the AI agent</button>
               </div>
+              <section className="ask-bar" aria-label="Ask the graph agent">
+                <div className="ask-top">
+                  <span className={`agent-badge${agent.on ? ' live' : ''}`}>
+                    {agent.model === 'scripted test sequence' ? 'Scripted model' : agent.on ? `Live LLM (${agent.model})` : 'Relate Guided Mode'}
+                  </span>
+                  {(activeCase?.suggested_questions || [...PROMPT_LABELS.keys()]).map(q => (
+                    <button
+                      key={q}
+                      type="button"
+                      className="btn xs ghost"
+                      onClick={() => { setAskInput(q); handleAsk(q); }}
+                    >
+                      {PROMPT_LABELS.get(q) || q}
+                    </button>
+                  ))}
+                </div>
+                <form className="ask-form" onSubmit={e => { e.preventDefault(); handleAsk(askInput); }}>
+                  <input
+                    ref={askInputRef}
+                    data-testid="ask-input"
+                    type="text"
+                    value={askInput}
+                    onChange={e => setAskInput(e.target.value)}
+                    placeholder="Ask about this run, e.g. What is the data path of this error?"
+                    aria-label="Ask the graph agent about this run"
+                  />
+                  <button type="submit" className="btn sm primary" disabled={agent.busy}>
+                    <Send size={13} /> {agent.busy ? 'Running…' : 'Ask'}
+                  </button>
+                </form>
+                {askResult && guidedStep === 0 && (
+                  <div className="ask-answer-card" id="tour-panel" ref={answerRef}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <strong style={{ fontSize: 13 }}>{askResult.error ? 'Agent error' : 'Diagnostic hypothesis'} · {askResult.question}</strong>
+                      <button type="button" className="link-btn" onClick={() => setAskResult(null)}>Hide</button>
+                    </div>
+                    <div style={{ fontSize: 12.5, color: 'var(--ink-2)', display: 'grid', gap: 6 }}>
+                      {String(askResult.answer || '').split(/\n+/).map((line, i) => (
+                        <p key={i} style={{ margin: 0 }}>{renderInlineMarkdown(line)}</p>
+                      ))}
+                    </div>
+                    <ModelClaim proposal={askResult.proposedClaim} validation={askResult.claimValidation}
+                      hypothesis={askResult.answer} onLoad={onLoadModelClaim} />
+                    {!askResult.error && (
+                      <div style={{ fontSize: 11.5, color: 'var(--ink-3)', display: 'flex', gap: 10 }}>
+                        <span>{plural(askResult.queryCount, 'query', 'queries')} ({askResult.engine}) in {askResult.ms.toFixed(1)} ms</span>
+                        <button type="button" className="link-btn" onClick={() => onInspectQuery(askResult.firstQueryIndex)}>Inspect queries</button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </section>
               <h2>
                 <span className="mono">{f.out}</span> read <span className="val-bad">{hexv(f.actual)}</span> at Edge {f.edge}, expected{' '}
                 <span className="val-exp">{hexv(f.expected)}</span>
@@ -780,80 +832,55 @@ export function DebuggerView({
               </div>
             )}
 
-            {/* Guided 3-step Trace Panel OR Ask Answer */}
-            {(guidedStep > 0 || askResult) && (
-              <div className="ask-answer-card" id="tour-panel" ref={answerRef}>
-                {guidedStep > 0 ? (
-                  <>
-                    <div className="tour-steps-row">
-                      <div className="tour-pills">
-                        {['1 Mismatch & rank', '2 Follow input', '3 Cross-failure support'].map((lbl, idx) => (
-                          <button
-                            key={lbl}
-                            type="button"
-                            className="tour-pill-btn"
-                            aria-current={guidedStep === idx + 1 ? 'step' : undefined}
-                            onClick={() => goGuidedStep(idx + 1)}
-                          >
-                            {lbl}
-                          </button>
-                        ))}
-                      </div>
-                      <div style={{ display: 'flex', gap: 8 }}>
-                        <button type="button" className="link-btn" disabled={guidedStep === 1} onClick={() => goGuidedStep(guidedStep - 1)}>Back</button>
-                        <button type="button" className="link-btn" disabled={guidedStep === 3} onClick={() => goGuidedStep(guidedStep + 1)}>Next</button>
-                        <button type="button" className="link-btn" onClick={() => setGuidedStep(0)}>Exit</button>
-                      </div>
-                    </div>
-                    <p className="tour-finding">
-                      {guidedStep === 1 && (
-                        `${f.out} read ${hexv(f.actual)} at Edge ${f.edge}, expected ${hexv(f.expected)}. Spectrum hints show statistical correlation; follow CAUSED_BY edges in Step 2 to verify exact value flow.`
-                      )}
-                      {guidedStep === 2 && guidedTrace && (
-                        guidedTrace.rejectedSameInputs?.length
-                          ? `Stopped at ${guidedTrace.originEv?.signal} ${guidedTrace.originEv?.line != null ? `(L${guidedTrace.originEv.line})` : '(no source line recorded)'} = ${hexv(guidedTrace.originEv?.value)} (differs from reference ${hexv(guidedTrace.originEv?.ref_value ?? f.expected)}). Rejected equal-value input ${guidedTrace.rejectedSameInputs.map(i => `${i.signal} = ${hexv(i.value)}${i.line != null ? ` at L${i.line}` : ''}`).join(', ')} because it matched the reference run (delta = same), so it remains a matching recorded dependency.`
-                          : guidedTrace.latestCause
-                            ? `Direct ${guidedTrace.latestCause.relation} cause: ${guidedTrace.latestCause.signal} = ${hexv(guidedTrace.latestCause.value)} entering Edge ${guidedTrace.originEv?.edge}.`
-                            : `The recorded value on ${f.out} traces to ${guidedTrace.originEv?.signal} = ${hexv(guidedTrace.originEv?.value)} at Edge ${guidedTrace.originEv?.edge}${guidedTrace.originEv?.line ? ` (L${guidedTrace.originEv.line})` : ''}.`
-                      )}
-                      {guidedStep === 3 && (
-                        originMetrics && originTarget?.line != null
-                          ? `L${originTarget.line}: ${fmt(originMetrics.write_failures)} of ${fmt(meta?.fail_obs || 0)} failing checks (${originMetrics.write_tests} tests) write here, ${fmt(originMetrics.slice_touches)} slice touches, ${fmt(originMetrics.pass_reads)} passing reads.`
-                          : 'Select any write event on the path to inspect its cross-failure metrics.'
-                      )}
-                    </p>
-                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                      <button type="button" className="btn xs" onClick={() => onInspectQuery(guidedStep === 1 ? store.rankQueryIndex : store.qlog.length - 1)}>
-                        Inspect Cypher
+            {guidedStep > 0 && (
+              <div className="ask-answer-card" id="tour-panel">
+                <div className="tour-steps-row">
+                  <div className="tour-pills">
+                    {['1 Mismatch & rank', '2 Follow input', '3 Cross-failure support'].map((lbl, idx) => (
+                      <button
+                        key={lbl}
+                        type="button"
+                        className="tour-pill-btn"
+                        aria-current={guidedStep === idx + 1 ? 'step' : undefined}
+                        onClick={() => goGuidedStep(idx + 1)}
+                      >
+                        {lbl}
                       </button>
-                      {focusEv && (
-                        <button type="button" className="btn xs" onClick={() => onOpenGraphFocus(focusEv)}>
-                          Graph view →
-                        </button>
-                      )}
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <strong style={{ fontSize: 13 }}>{askResult.error ? 'Agent error' : 'Diagnostic hypothesis'} · {askResult.question}</strong>
-                      <button type="button" className="link-btn" onClick={() => setAskResult(null)}>Hide</button>
-                    </div>
-                    <div style={{ fontSize: 12.5, color: 'var(--ink-2)', display: 'grid', gap: 6 }}>
-                      {String(askResult.answer || '').split(/\n+/).map((line, i) => (
-                        <p key={i} style={{ margin: 0 }}>{renderInlineMarkdown(line)}</p>
-                      ))}
-                    </div>
-                    <ModelClaim proposal={askResult.proposedClaim} validation={askResult.claimValidation}
-                      hypothesis={askResult.answer} onLoad={onLoadModelClaim} />
-                    {!askResult.error && (
-                      <div style={{ fontSize: 11.5, color: 'var(--ink-3)', display: 'flex', gap: 10 }}>
-                        <span>{plural(askResult.queryCount, 'query', 'queries')} ({askResult.engine}) in {askResult.ms.toFixed(1)} ms</span>
-                        <button type="button" className="link-btn" onClick={() => onInspectQuery(askResult.firstQueryIndex)}>Inspect queries</button>
-                      </div>
-                    )}
-                  </>
-                )}
+                    ))}
+                  </div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button type="button" className="link-btn" disabled={guidedStep === 1} onClick={() => goGuidedStep(guidedStep - 1)}>Back</button>
+                    <button type="button" className="link-btn" disabled={guidedStep === 3} onClick={() => goGuidedStep(guidedStep + 1)}>Next</button>
+                    <button type="button" className="link-btn" onClick={() => setGuidedStep(0)}>Exit</button>
+                  </div>
+                </div>
+                <p className="tour-finding">
+                  {guidedStep === 1 && (
+                    `${f.out} read ${hexv(f.actual)} at Edge ${f.edge}, expected ${hexv(f.expected)}. Spectrum hints show statistical correlation; follow CAUSED_BY edges in Step 2 to verify exact value flow.`
+                  )}
+                  {guidedStep === 2 && guidedTrace && (
+                    guidedTrace.rejectedSameInputs?.length
+                      ? `Stopped at ${guidedTrace.originEv?.signal} ${guidedTrace.originEv?.line != null ? `(L${guidedTrace.originEv.line})` : '(no source line recorded)'} = ${hexv(guidedTrace.originEv?.value)} (differs from reference ${hexv(guidedTrace.originEv?.ref_value ?? f.expected)}). Rejected equal-value input ${guidedTrace.rejectedSameInputs.map(i => `${i.signal} = ${hexv(i.value)}${i.line != null ? ` at L${i.line}` : ''}`).join(', ')} because it matched the reference run (delta = same), so it remains a matching recorded dependency.`
+                      : guidedTrace.latestCause
+                        ? `Direct ${guidedTrace.latestCause.relation} cause: ${guidedTrace.latestCause.signal} = ${hexv(guidedTrace.latestCause.value)} entering Edge ${guidedTrace.originEv?.edge}.`
+                        : `The recorded value on ${f.out} traces to ${guidedTrace.originEv?.signal} = ${hexv(guidedTrace.originEv?.value)} at Edge ${guidedTrace.originEv?.edge}${guidedTrace.originEv?.line ? ` (L${guidedTrace.originEv.line})` : ''}.`
+                  )}
+                  {guidedStep === 3 && (
+                    originMetrics && originTarget?.line != null
+                      ? `L${originTarget.line}: ${fmt(originMetrics.write_failures)} of ${fmt(meta?.fail_obs || 0)} failing checks (${originMetrics.write_tests} tests) write here, ${fmt(originMetrics.slice_touches)} slice touches, ${fmt(originMetrics.pass_reads)} passing reads.`
+                      : 'Select any write event on the path to inspect its cross-failure metrics.'
+                  )}
+                </p>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button type="button" className="btn xs" onClick={() => onInspectQuery(guidedStep === 1 ? store.rankQueryIndex : store.qlog.length - 1)}>
+                    Inspect Cypher
+                  </button>
+                  {focusEv && (
+                    <button type="button" className="btn xs" onClick={() => onOpenGraphFocus(focusEv)}>
+                      Graph view →
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 
@@ -1559,38 +1586,6 @@ export function DebuggerView({
               </section>
             )}
 
-            {/* Ask Relate Agent Bar */}
-            <section className="ask-bar" aria-label="Ask the graph agent">
-              <div className="ask-top">
-                <span className={`agent-badge${agent.on ? ' live' : ''}`}>
-                  {agent.model === 'scripted test sequence' ? 'Scripted model' : agent.on ? `Live LLM (${agent.model})` : 'Relate Guided Mode'}
-                </span>
-                {(activeCase?.suggested_questions || [...PROMPT_LABELS.keys()]).map(q => (
-                  <button
-                    key={q}
-                    type="button"
-                    className="btn xs ghost"
-                    onClick={() => { setAskInput(q); handleAsk(q); }}
-                  >
-                    {PROMPT_LABELS.get(q) || q}
-                  </button>
-                ))}
-              </div>
-              <form className="ask-form" onSubmit={e => { e.preventDefault(); handleAsk(askInput); }}>
-                <input
-                  ref={askInputRef}
-                  data-testid="ask-input"
-                  type="text"
-                  value={askInput}
-                  onChange={e => setAskInput(e.target.value)}
-                  placeholder="Ask about this run, e.g. What is the data path of this error?"
-                  aria-label="Ask the graph agent about this run"
-                />
-                <button type="submit" className="btn sm primary" disabled={agent.busy}>
-                  <Send size={13} /> {agent.busy ? 'Running…' : 'Ask'}
-                </button>
-              </form>
-            </section>
           </>
         )}
       </section>

@@ -1171,9 +1171,8 @@ html[data-theme="dark"] .probe-pill {
 .cf-table tbody tr:last-child td { border-bottom: 0; }
 
 .ask-bar {
-  padding: 14px 16px; border-radius: var(--radius-lg);
-  background: var(--surface); border: 1px solid transparent; box-shadow: var(--elev-1);
-  display: grid; gap: 10px;
+  display: grid; gap: 10px; min-width: 0;
+  margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--rule);
 }
 .ask-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .agent-badge {
@@ -1183,7 +1182,7 @@ html[data-theme="dark"] .probe-pill {
 .agent-badge.live { background: var(--expected-tint); color: var(--expected-ink); }
 .ask-form { display: flex; gap: 8px; }
 .ask-form input {
-  flex: 1 1 auto; padding: 8px 12px; border-radius: var(--radius-sm);
+  min-width: 0; flex: 1 1 auto; padding: 8px 12px; border-radius: var(--radius-sm);
   background: var(--code-bg); border: 1px solid var(--rule-strong); color: var(--ink); font-size: 0.84rem;
 }
 
