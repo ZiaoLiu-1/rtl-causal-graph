@@ -117,6 +117,7 @@ export function DebuggerView({
   const [askInput, setAskInput] = useState('');
   const [askResult, setAskResult] = useState(null);
 
+  const answerRef = useRef(null);
   const diagramRef = useRef(null);
   const coneRef = useRef(null);
   const codeRef = useRef(null);
@@ -131,6 +132,10 @@ export function DebuggerView({
       setWinEndInput(String(waveWindow.end));
     }
   }, [waveWindow?.start, waveWindow?.end]);
+
+  useEffect(() => {
+    if (askResult) answerRef.current?.scrollIntoView({ block: 'start' });
+  }, [askResult]);
 
   // Reset per-case transient UI state
   useEffect(() => {
@@ -343,6 +348,7 @@ export function DebuggerView({
     const query = String(q ?? askInput).trim();
     if (!query || agent.busy) return;
     const originCaseId = activeCase?.id || null;
+    setAskResult(null);
     setGuidedStep(0);
     try {
       const res = await askQuestion(query);
@@ -747,7 +753,7 @@ export function DebuggerView({
 
             {/* Guided 3-step Trace Panel OR Ask Answer */}
             {(guidedStep > 0 || askResult) && (
-              <div className="ask-answer-card" id="tour-panel">
+              <div className="ask-answer-card" id="tour-panel" ref={answerRef}>
                 {guidedStep > 0 ? (
                   <>
                     <div className="tour-steps-row">
