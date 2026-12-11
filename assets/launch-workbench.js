@@ -100,7 +100,7 @@ function resolveDeepLinkTarget(params) {
   if (params.get('tour') === '1') return 'tour';
   if (params.has('view')) return params.get('view');
   if (params.has('obs') || params.has('obsId') || params.has('handoff') || params.has('sha')) return 'debug';
-  return 'role';
+  return 'debug';
 }
 
 function returnToLanding({ push = true } = {}) {
