@@ -97,6 +97,19 @@ export function RtlDesk({
   const [claimText, setClaimText] = useState(restored.text ?? null);
   const [claimResult, setClaimResult] = useState(restored.validation || null);
   const [claimBusy, setClaimBusy] = useState(false);
+  const checkedNotice = useRef(null);
+  const savedNotice = useRef(null);
+  const revealCheckResult = useRef(false);
+
+  useEffect(() => {
+    if (claimResult && revealCheckResult.current) {
+      revealCheckResult.current = false;
+      checkedNotice.current?.scrollIntoView({ block: 'center', behavior: 'instant' });
+    }
+  }, [claimResult]);
+  useEffect(() => {
+    if (verdictSaved) savedNotice.current?.scrollIntoView({ block: 'center', behavior: 'instant' });
+  }, [verdictSaved]);
 
   const diagramRef = useRef(null);
   const coneRef = useRef(null);
@@ -267,7 +280,9 @@ export function RtlDesk({
     setClaimResult(null);
     setVerdictError('');
     try {
-      setClaimResult(await store.validateWorkflowClaim(JSON.parse(editableClaim)));
+      const result = await store.validateWorkflowClaim(JSON.parse(editableClaim));
+      revealCheckResult.current = true;
+      setClaimResult(result);
     } catch (err) {
       setVerdictError(String(err?.message || err));
     } finally {
@@ -914,7 +929,7 @@ export function RtlDesk({
             </div>
 
             {verdictSaved && (
-              <div className="desk-notice ok" id="rtl-verdict-saved" role="status">
+              <div ref={savedNotice} className="desk-notice ok" id="rtl-verdict-saved" role="status">
                 <CheckCircle2 size={15} aria-hidden="true" />
                 <span>
                   Recorded <strong>{verdictSaved.verdict?.id}</strong> ({verdictSaved.verdict?.kind}) by{' '}
@@ -1056,9 +1071,9 @@ export function RtlDesk({
                 </button>
               )}
             </div>
-            {claimResult && <div role="status" className={`desk-notice ${claimResult.status === 'supported' ? 'ok' : 'warn'}`}>
-              <strong>Citation {claimResult.status}</strong>
-              {claimResult.reason && <span>{claimResult.reason}</span>}
+            {claimResult && <div ref={checkedNotice} role="status" className={`desk-notice ${claimResult.status === 'supported' ? 'ok' : 'warn'}`}>
+              <div><strong>Citation {claimResult.status}</strong>{claimResult.reason && <> · <code>{claimResult.reason}</code></>}</div>
+              {claimResult.reason === 'VALUE_MISMATCH' && <p>Compare the cited value with the recorded value in the receipt. Correct the citation, then check it again.</p>}
               <details><summary>Validation receipt</summary><pre>{JSON.stringify(claimResult, null, 2)}</pre></details>
             </div>}
 
