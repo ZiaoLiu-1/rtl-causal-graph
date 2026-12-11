@@ -272,6 +272,7 @@ export function Header({
         <button
           type="button"
           id="open-queries"
+          data-testid="open-queries"
           className="btn sm"
           disabled={!ready}
           aria-expanded={queriesOpen}

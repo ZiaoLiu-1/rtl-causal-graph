@@ -1632,7 +1632,9 @@ html[data-theme="dark"] .delta-unknown { color: #fb923c; }
 /* Header & pill fit polish at 1440px / 1280px */
 .status-pill { white-space: nowrap; }
 @media (max-width: 1560px) {
-  .bar { gap: 7px; padding: 0 12px; }
+  .app-shell { grid-template-rows: auto minmax(0, 1fr); }
+  .bar { flex-wrap: wrap; height: auto; min-height: 62px; gap: 6px 7px; padding: 7px 12px; }
+  .bar-tools { flex-wrap: wrap; max-width: 100%; }
   .brand-design { display: none; }
   .engine-prefix { display: none; }
   .engine-pill { padding: 4px 8px; font-size: 0.7rem; }
