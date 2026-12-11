@@ -182,6 +182,8 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
   const [rtlActor, setRtlActorState] = useState(() => readStoredActor('rtl-actor-rtl', 'rtl_designer'));
   const [view, setViewState] = useState(() => (['overview', 'debug', 'rtl', 'graph'].includes(initialView) ? initialView : initialViewFromUrl()));
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
+  const [modelPanelOpen, setModelPanelOpen] = useState(false);
+  const [queryPresetKey, setQueryPresetKey] = useState(0);
   const [queriesOpen, setQueriesOpen] = useState(false);
   const [highlightQueryIdx, setHighlightQueryIdx] = useState(null);
   const [testModalOpen, setTestModalOpen] = useState(false);
@@ -1331,7 +1333,7 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
           activeCase={store.activeCase}
           onBackHome={onBackHome}
           onOpenImportPacket={() => setHandoffModal({ open: true, mode: 'import', obs: null, includeInternalPath: true })}
-          modelControl={store.ready ? <ModelPanel agent={store.agent} onStatus={store.applyModelStatus} /> : null}
+          modelControl={store.ready ? <ModelPanel open={modelPanelOpen} setOpen={setModelPanelOpen} agent={store.agent} onStatus={store.applyModelStatus} /> : null}
         />
 
         {store.agent?.selftest && (store.agent.selftest.state === 'running' || store.agent.selftest.state === 'failed') && (
@@ -1485,6 +1487,11 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
                     onOpenRtlAtLine={openRtlAtLine}
                     onOpenGraphFocus={ev => { setGraphFocus(ev); setView('graph'); }}
                     onInspectQuery={idx => openQueriesAt(idx)}
+                    onOpenOriginQuery={() => {
+                      setQueryPresetKey(key => key + 1);
+                      openQueriesAt();
+                    }}
+                    onOpenModel={() => setModelPanelOpen(true)}
                     onOpenTestModal={() => setTestModalOpen(true)}
                     onOpenHandoff={(obsObj, opts = {}) => setHandoffModal({
                       open: true,
@@ -1537,6 +1544,7 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
         </AnimatePresence>
 
         <QueriesDrawer
+          key={queryPresetKey}
           open={queriesOpen}
           onClose={closeQueries}
           store={store}

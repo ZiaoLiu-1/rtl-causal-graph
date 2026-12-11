@@ -66,6 +66,8 @@ export function DebuggerView({
   onOpenRtlAtLine,
   onOpenGraphFocus,
   onInspectQuery,
+  onOpenOriginQuery,
+  onOpenModel,
   onOpenTestModal,
   onOpenHandoff,
   timingMode: externalTimingMode,
@@ -117,6 +119,7 @@ export function DebuggerView({
   const [askInput, setAskInput] = useState('');
   const [askResult, setAskResult] = useState(null);
 
+  const askInputRef = useRef(null);
   const answerRef = useRef(null);
   const diagramRef = useRef(null);
   const coneRef = useRef(null);
@@ -729,6 +732,26 @@ export function DebuggerView({
         ) : (
           <>
             <div id="failure" className="failure-card">
+              <p data-testid="debug-explainer" className="debug-explainer">
+                A test failed: this output differs from a known-good reference run. The highlighted line on the right is the write the Relate graph traces the wrong value back to.
+              </p>
+              <div data-testid="next-steps" className="debug-next-steps">
+                {activeCase?.has_planted_diff && !activeCase.custom && !activeCase.embedded && (
+                  <button type="button" className="btn xs" aria-pressed={reveal}
+                    onClick={() => store.setReveal(!reveal)}>
+                    1  Show the planted bug
+                  </button>
+                )}
+                <button type="button" className="btn xs" onClick={onOpenOriginQuery}>2  Run the Cypher behind this</button>
+                <button type="button" className="btn xs" onClick={() => {
+                  if (!agent.local) {
+                    onOpenModel();
+                    return;
+                  }
+                  askInputRef.current?.scrollIntoView({ block: 'center' });
+                  askInputRef.current?.focus({ preventScroll: true });
+                }}>3  Ask the AI agent</button>
+              </div>
               <h2>
                 <span className="mono">{f.out}</span> read <span className="val-bad">{hexv(f.actual)}</span> at Edge {f.edge}, expected{' '}
                 <span className="val-exp">{hexv(f.expected)}</span>
@@ -1549,6 +1572,8 @@ export function DebuggerView({
               </div>
               <form className="ask-form" onSubmit={e => { e.preventDefault(); handleAsk(askInput); }}>
                 <input
+                  ref={askInputRef}
+                  data-testid="ask-input"
                   type="text"
                   value={askInput}
                   onChange={e => setAskInput(e.target.value)}

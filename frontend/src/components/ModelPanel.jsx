@@ -32,8 +32,7 @@ export function modelLabel(agent) {
   return agent.model || 'no model';
 }
 
-export function ModelPanel({ agent, onStatus }) {
-  const [open, setOpen] = useState(false);
+export function ModelPanel({ open, setOpen, agent, onStatus }) {
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null); // { kind: 'ok' | 'error', text, note }

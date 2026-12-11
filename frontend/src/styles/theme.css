@@ -968,6 +968,8 @@ html[data-theme="dark"] .probe-pill {
   padding: 16px 20px; border-radius: var(--radius-lg);
   background: var(--surface); border: 1px solid transparent; box-shadow: var(--elev-1);
 }
+.debug-explainer { margin: 0 0 8px; font-size: 0.84rem; line-height: 1.45; }
+.debug-next-steps { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .failure-card h2 { margin: 0; font-size: 1.1rem; font-weight: 600; letter-spacing: -0.02em; color: var(--ink); }
 .failure-card .facts { margin: 5px 0 0; font-size: 0.78rem; color: var(--ink-3); }
 .plain-summary {
