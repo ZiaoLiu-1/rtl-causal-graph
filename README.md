@@ -32,6 +32,24 @@ It is for verification (DV) engineers, who find the failure, and RTL designers, 
    Open <http://127.0.0.1:8000/?app=1&case=picorv32-m06&view=debug&obsId=p03_branches%3Amem_addr%3A122> and type "What is the data path of this error?" in the **Ask** box under the three buttons. After about 30 seconds the answer shows **Model citation** next to **Server validation** with `"status": "supported"`: the server has checked the value the model cited against the graph. You can also start the server without a key and paste one under **Model** in the page.
 6. **Explore.** A second planted bug that the same query finds: [case m22](https://ziaoliu-1.github.io/rtl-causal-graph/?app=1&case=picorv32-m22&view=debug&obsId=p01_alu%3Amem_instr%3A103) (line 585). A case it does **not** solve: [m01](https://ziaoliu-1.github.io/rtl-causal-graph/?app=1&case=picorv32-m01&view=debug), where the query returns no row; see [What the evidence does and does not show](#what-the-evidence-does-and-does-not-show). The graph's schema is under [How Relate is used](#how-relate-is-used). `python3 tests/witness_gate.py quick` runs the quick checks in about a minute.
 
+## Check that Relate is really running
+
+Three ways to query the shipped graph yourself, from least to most setup:
+
+- **In the browser.** Open the [live demo](https://ziaoliu-1.github.io/rtl-causal-graph/?app=1&case=picorv32-m06&view=debug&obsId=p03_branches%3Amem_addr%3A122) and click **Queries**. Every statement listed there ran on Relate WASM in your tab; type your own read-only Cypher and click **Run Cypher**.
+- **In Python**, after `pip install -r requirements.txt` (the only core dependency is `relate-db`):
+  ```python
+  import relate
+  con = relate.connect('stores/picorv32-m06.rl', read_only=True)
+  print(list(con.execute('MATCH (n) RETURN labels(n)[0] AS label, count(*) AS n ORDER BY n DESC')))
+  ```
+  Expected: 23,838 `Event`, 3,050 `Line`, 911 `Obs`, 549 `WaveSample` and 1 `CaseMeta` nodes, 28,349 in total.
+- **With the Relate CLI**, if you have it installed (the Docker image includes it):
+  ```bash
+  relate --read-only -d stores/picorv32-m06.rl --markdown 'MATCH ()-[r]->() RETURN type(r) AS type, count(*) AS n ORDER BY n DESC'
+  ```
+  Expected: 154,202 `TOUCHES`, 38,045 `CAUSED_BY`, 22,012 `AT` and 68 `ROOT_EVENT` relationships.
+
 ## Try it
 
 **1. In the browser, no install.** The links above open the static GitHub Pages build. It runs Triage, Debug, Graph, Browse RTL, the Cypher console and Guided trace on an in-browser Relate WASM graph. It has no server, so bug filing, verdicts, live probes and the AI agent are unavailable there; those screens say they need the local server.
