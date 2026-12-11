@@ -2306,5 +2306,7 @@ html[data-theme="dark"] .delta-unknown { color: #fb923c; }
 .model-result.error { background: var(--wrong-tint); color: var(--wrong-ink); word-break: break-word; }
 .model-cmd {
   display: block; padding: 8px; border-radius: 6px; background: var(--code-bg);
-  font-size: 0.72rem; overflow-wrap: anywhere; user-select: all;
+  font-size: 0.72rem; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all;
 }
+
+.model-panel a { overflow-wrap: anywhere; }

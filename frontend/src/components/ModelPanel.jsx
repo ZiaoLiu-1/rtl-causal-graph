@@ -1,8 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Cpu } from 'lucide-react';
-import { resolveAsset } from '../engine/runtime.js';
+import { copyToClipboard, resolveAsset } from '../engine/runtime.js';
 
-const START_COMMAND = 'git clone https://github.com/ZiaoLiu-1/rtl-causal-graph.git && cd rtl-causal-graph && docker compose up --build';
+const START_COMMAND = `git clone https://github.com/ZiaoLiu-1/rtl-causal-graph.git && cd rtl-causal-graph
+python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
+python3 agent/server.py`;
+const LOCAL_DEBUG_URL = 'http://127.0.0.1:8000/?app=1&case=picorv32-m06&view=debug&obsId=p03_branches%3Amem_addr%3A122';
 const SCRIPTED = 'scripted test sequence';
 const CUSTOM = '__custom__';
 
@@ -31,6 +34,7 @@ export function modelLabel(agent) {
 
 export function ModelPanel({ agent, onStatus }) {
   const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null); // { kind: 'ok' | 'error', text, note }
   const [listed, setListed] = useState(null); // { available: [...], other: [...] } after a test
@@ -123,7 +127,7 @@ export function ModelPanel({ agent, onStatus }) {
         data-state={!agent.local ? 'hosted' : agent.keySource ? 'key' : 'nokey'}
         aria-expanded={open}
         aria-controls="model-panel"
-        onClick={() => setOpen(v => !v)}
+        onClick={() => { setCopied(false); setOpen(v => !v); }}
         title="Model for the Ask agent"
       >
         <Cpu size={13} strokeWidth={1.75} aria-hidden="true" />
@@ -134,9 +138,13 @@ export function ModelPanel({ agent, onStatus }) {
         <div id="model-panel" className="model-panel" role="dialog" aria-label="Model settings">
           {!agent.local && (
             <>
-              <p>Live Ask runs on the local server, not on this hosted page.</p>
-              <p>To use your own OpenAI key, start it on your computer and open http://127.0.0.1:8000:</p>
+              <p>The AI agent runs on a local server with your own OpenAI key. Start it in three lines:</p>
               <code className="model-cmd">{START_COMMAND}</code>
+              <button type="button" className="btn xs" onClick={async () => setCopied(await copyToClipboard(START_COMMAND))}>
+                {copied ? 'Copied' : 'Copy commands'}
+              </button>
+              <p>Then open <a href={LOCAL_DEBUG_URL}>{LOCAL_DEBUG_URL}</a> and click Model to paste your key.</p>
+              <p>With Docker instead: <code>docker compose up --build</code> (the first build takes several minutes).</p>
             </>
           )}
 
