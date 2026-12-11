@@ -1324,9 +1324,9 @@ ORDER BY fail_edge ASC LIMIT 12`,
 };
 
 export const EXAMPLES = [
+  ['Divergence origin of the selected check (the query in the video)',
+   `MATCH (:Obs {n: $n})-[:ROOT_EVENT]->(r:Event) MATCH p = ANY SHORTEST (r)-[:CAUSED_BY]->*(e:Event {delta: 'different'}) WHERE EXISTS { (e)-[:CAUSED_BY]->(:Event) } AND NOT EXISTS { MATCH (e)-[:CAUSED_BY]->(x:Event) WHERE x.delta <> 'same' } MATCH (e)-[:AT]->(l:Line) RETURN e.signal AS signal, e.edge AS edge, l.no AS line, e.value AS value, e.ref_value AS golden, COUNT { (e)-[:CAUSED_BY]->() } AS inputs, length(p) AS hops, e.n AS n ORDER BY hops, edge DESC`],
   ['One causal hop from a failed check', Q.causalTraversal],
-  ['m06: divergence origin of mem_addr @ E122 (the query in the video)',
-   `MATCH (:Obs {id: 'p03_branches:mem_addr:122'})-[:ROOT_EVENT]->(r:Event) MATCH p = ANY SHORTEST (r)-[:CAUSED_BY]->*(e:Event {delta: 'different'}) WHERE EXISTS { (e)-[:CAUSED_BY]->(:Event) } AND NOT EXISTS { MATCH (e)-[:CAUSED_BY]->(x:Event) WHERE x.delta <> 'same' } MATCH (e)-[:AT]->(l:Line) RETURN e.signal AS signal, e.edge AS edge, l.no AS line, e.value AS value, e.ref_value AS golden, COUNT { (e)-[:CAUSED_BY]->() } AS inputs, length(p) AS hops, e.n AS n ORDER BY hops, edge DESC`],
   ['Recorded cone of the selected mismatch', Q.causalCone],
   ['Suite signal-to-line convergence', Q.graphConvergentLines],
   ['Pass/fail summary by test',

@@ -2130,7 +2130,7 @@ export function useRelateStore(initialWorkflowRole = 'DV') {
     const q = String(cypher || '').trim();
     const mods = modsRef.current;
     if (!q || !dbRef.current || !mods) return { ok: false, error: 'Engine not ready' };
-    const params = q === mods.Q.causalCone ? { n: snapRef.current.sel } : undefined;
+    const params = /\$n\b/.test(q) ? { n: snapRef.current.sel } : undefined;
     const started = performance.now();
 
     // M4.2: Strictly reject write clauses (mixed case, after // or /* */ comments) before execution.
