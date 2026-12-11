@@ -970,6 +970,10 @@ html[data-theme="dark"] .probe-pill {
 }
 .debug-explainer { margin: 0 0 8px; font-size: 0.84rem; line-height: 1.45; }
 .debug-next-steps { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+@media (min-width: 1200px) and (max-width: 1360px) {
+  .debug-next-steps { margin-inline: -8px; column-gap: 4px; }
+  .debug-next-steps > .btn.xs { padding-inline: 4px; }
+}
 .failure-card h2 { margin: 0; font-size: 1.1rem; font-weight: 600; letter-spacing: -0.02em; color: var(--ink); }
 .failure-card .facts { margin: 5px 0 0; font-size: 0.78rem; color: var(--ink-3); }
 .plain-summary {
