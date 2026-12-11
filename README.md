@@ -1,12 +1,36 @@
 # RTL Causal Graph
 
-**Verification engineers and RTL designers can trace a failing Verilog simulation from a wrong output value to its recorded write. They can share the same Relate graph file with each other and with AI agents.**
+**A chip test fails: an output should be 20 and it is 4. The simulator shows what is wrong, not why. RTL Causal Graph stores the failing run as a Relate graph, and one Cypher query walks back from the wrong output to the line of code that wrote it.**
 
-**[Open the live demo on m06](https://ziaoliu-1.github.io/rtl-causal-graph/?app=1&case=picorv32-m06&view=debug&obsId=p03_branches%3Amem_addr%3A122)** (no install, read-only, Relate WASM in your browser) · [Open m01, the fastest case to load](https://ziaoliu-1.github.io/rtl-causal-graph/?app=1&case=picorv32-m01) · [Landing page](https://ziaoliu-1.github.io/rtl-causal-graph/) · [Command-line walkthrough](docs/WALKTHROUGH.md)
+**Why a graph.** Hardware has no stack trace: in this example 226 earlier values could be the cause. The cause is the nearest value that is wrong although everything it was computed from is right. That is a shortest-path question over `CAUSED_BY` relationships, so it is one Cypher statement on a graph of 28,349 nodes and 214,327 relationships. The same statement runs in the native store (Python, `relate-db`) and in the browser (Relate WASM).
+
+It is for verification (DV) engineers, who find the failure, and RTL designers, who fix the code. Both read the same graph file, and so can an AI agent whose citations the server checks against that graph.
+
+**[Open the live demo](https://ziaoliu-1.github.io/rtl-causal-graph/?app=1&case=picorv32-m06&view=debug&obsId=p03_branches%3Amem_addr%3A122)** (the view from the video: no install, read-only, Relate WASM in your browser) · [Watch the 2-minute video](https://youtu.be/nMIz0uzqjuE) · [Command-line walkthrough](docs/WALKTHROUGH.md)
 
 ![Debug view of m06: the failing mem_addr check at Edge 122, the selected reg_out write at Edge 121 by L1806 with its three recorded inputs matching the reference, and the Verilog source](docs/screenshot.png)
 
 *The Debug view on the live demo's m06 link, after choosing **E121** under "Multiple timed writes at L1806". The m06 graph is about eight times larger than m01, so it takes longer to open in the browser.*
+
+## Judge path (about 8 minutes)
+
+1. **Watch** the [2-minute video](https://youtu.be/nMIz0uzqjuE).
+2. **Open the same view in your browser** (no install; the graph takes 10 to 20 seconds to load): [live demo](https://ziaoliu-1.github.io/rtl-causal-graph/?app=1&case=picorv32-m06&view=debug&obsId=p03_branches%3Amem_addr%3A122). The line highlighted on the right, line 1806, is the write the graph traces the wrong value back to. Tick **Planted diff** in the top bar to see the bug that was planted there.
+3. **Run the query from the video**: click **Queries** in the top bar, load **the query in the video** from **Load example query…** if it is not already in the box, and click **Run Cypher**. One row comes back: `reg_out`, edge 121, line 1806. The graph is read-only, so edit the query and run your own.
+4. **Run it locally** (Python 3.11 or newer, about 10 seconds, no Docker, no API key):
+   ```bash
+   git clone https://github.com/ZiaoLiu-1/rtl-causal-graph.git && cd rtl-causal-graph
+   python3 -m venv .venv && source .venv/bin/activate
+   pip install -r requirements.txt
+   python3 onboard/query.py stores/picorv32-m06.rl onboard/queries/origin_for_check.cypher --param obs=p03_branches:mem_addr:122
+   ```
+   Expected: one row, `"signal": "reg_out", "edge": 121, "line": 1806`. It is the same query on the persistent store, `stores/picorv32-m06.rl`.
+5. **Ask the AI agent** (optional, needs your own OpenAI key):
+   ```bash
+   OPENAI_API_KEY=your-key python3 agent/server.py
+   ```
+   Open <http://127.0.0.1:8000/?app=1&case=picorv32-m06&view=debug&obsId=p03_branches%3Amem_addr%3A122> and type "What is the data path of this error?" in the **Ask** box at the bottom of the middle column. After about 30 seconds the answer shows **Model citation** next to **Server validation** with `"status": "supported"`: the server has checked the value the model cited against the graph. You can also start the server without a key and paste one under **Model** in the page.
+6. **Explore.** A second planted bug that the same query finds: [case m22](https://ziaoliu-1.github.io/rtl-causal-graph/?app=1&case=picorv32-m22&view=debug&obsId=p01_alu%3Amem_instr%3A103) (line 585). A case it does **not** solve: [m01](https://ziaoliu-1.github.io/rtl-causal-graph/?app=1&case=picorv32-m01&view=debug), where the query returns no row; see [What the evidence does and does not show](#what-the-evidence-does-and-does-not-show). The graph's schema is under [How Relate is used](#how-relate-is-used). `python3 tests/witness_gate.py quick` runs the quick checks in about a minute.
 
 ## Try it
 
@@ -17,11 +41,12 @@
 ```bash
 git clone https://github.com/ZiaoLiu-1/rtl-causal-graph.git
 cd rtl-causal-graph
+python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 python3 agent/server.py
 ```
 
-Open <http://127.0.0.1:8000/?app=1&case=picorv32-m06>. Add `&tour=1` for a guided tour. The local server adds the DV and RTL desks' bug and verdict workflow. Running new test programs (**+ Test**) needs Icarus Verilog and Yosys, which the Docker image includes.
+Open <http://127.0.0.1:8000/?app=1&case=picorv32-m06&view=debug&obsId=p03_branches%3Amem_addr%3A122>. This is the same Debug view as the live demo and the video; add `&tour=1` for a guided tour. The role-based desks are a second interface whose filing and verdict steps need the local server: [DV Desk](http://127.0.0.1:8000/?app=1&case=picorv32-m06&role=dv) files a bug, [RTL Desk](http://127.0.0.1:8000/?app=1&case=picorv32-m06&role=rtl) records a verdict. Running new test programs (**+ Test**) needs Icarus Verilog and Yosys, which the Docker image includes.
 
 **3. With Docker, everything included** (Icarus Verilog, Yosys, the Relate CLI and the self-tests):
 
@@ -75,21 +100,41 @@ python3 onboard/query.py stores/picorv32-m06.rl onboard/queries/lines_in_every_f
 
 The Docker image also includes the Relate CLI. If you have that CLI, you can run the same query with `relate --read-only -d stores/picorv32-m06.rl --markdown '<query>'`.
 
+The one-row result in the video is the origin query for a single failing check:
+
+```bash
+python3 onboard/query.py stores/picorv32-m06.rl onboard/queries/origin_for_check.cypher --param obs=p03_branches:mem_addr:122
+```
+
+```text
+# 1 rows
+{"signal": "reg_out", "edge": 121, "line": 1806, "value": "0x00000004", "golden": "0x00000014", "inputs": 3, "hops": 1, "n": 1}
+```
+
+In the live demo it is in **Queries** under **Load example query…**, marked as the query in the video.
+
 "Divergent" compares each recorded event with the same signal in the golden run, so it needs a golden reference. A line in this table is a place to look, not proof of cause: see [What the evidence does and does not show](#what-the-evidence-does-and-does-not-show).
 
 ## A two-minute tour
+
+The tour uses the workbench tabs in the top bar (**Triage**, **Graph**, **Debug**). Open the [live demo](https://ziaoliu-1.github.io/rtl-causal-graph/?app=1&case=picorv32-m06&view=debug&obsId=p03_branches%3Amem_addr%3A122), or the same address on `127.0.0.1:8000`.
 
 | Step | What you see |
 |---|---|
 | ![Triage view of m06](web/assets/img/step-counterfactual-640.webp) | **1. Triage.** In m06, 2 of the 7 programs fail, with 68 of 911 output checks mismatched. **Relate causal grouping** groups failing checks by the write sites they share, using Cypher on the in-browser graph. |
 | ![Suite convergence graph of m06](web/assets/img/step-dag-640.webp) | **2. Graph.** **Suite convergence** connects the failing programs, the `mem_addr` pin, the signals and the Verilog statements their failing checks pass through. **Event graph** shows one check's recorded dependencies within two `CAUSED_BY` hops of its failed pin. |
-| ![Debug view of m06 at the E121 write](web/assets/img/step-debugger-640.webp) | **3. Debug.** Pick `p03_branches · mem_addr @ E122`: `mem_addr` read `0x00000004`, expected `0x00000014`. The cone holds two recorded writes at L1806, at E120 and E121. Choose **E121**: its recorded inputs (`reg_pc`, `decoded_imm`, `cpu_state`) all match the reference while its value does not. The path and the Verilog source annotation follow the selection, and **Queries** lists the Cypher the views ran. |
+| ![Debug view of m06 at the E121 write](web/assets/img/step-debugger-640.webp) | **3. Debug.** Pick `p03_branches · mem_addr @ E122`: `mem_addr` read `0x00000004`, expected `0x00000014`. The cone holds two recorded writes at L1806, at E120 and E121. Choose **E121**: its recorded inputs (`reg_pc`, `decoded_imm`, `cpu_state`) all match the reference while its value does not. The path and the Verilog source annotation follow the selection, and **Queries** lists the Cypher the views ran. Tick **Planted diff** in the top bar to see the one-character change that was planted (`+` became `-`); the tool itself never reads it. |
 
 4. **Ask and hand off** (local server). RTL asks *"What is the data path of this error?"*. Without a key, Guided mode traces the same path in the browser. With a key, the agent calls graph tools and proposes a structured claim, which the Claim Validator re-reads against the store before it can enter a bug verdict. DV reads the result back without RTL internals.
 
 [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) runs the DV → RTL → DV flow from the command line, with every output recorded.
 
 ## How Relate is used
+
+- **Mode:** single file. Each case is one persistent Relate file.
+- **Why this mode:** a failing run is one self-contained piece of evidence, so one file is the natural unit. It can be attached to a bug, sent to a colleague, and opened read-only by the Relate CLI, by Python (`relate-db`), by Relate's MCP server and by an agent, with no database server. The browser demo loads an export of the same store into Relate WASM in memory.
+- **What the graph models:** every recorded value of the failing run is a node, what it was computed from is a `CAUSED_BY` relationship, and each value links to the line of Verilog behind it.
+- **Where the data lives:** `stores/picorv32-m06.rl` (the demo case), `stores/picorv32-m01.rl` and `stores/picorv32-m22.rl`. Bugs and verdicts go to a separate copy-on-write store under `workspace/`, so the shipped evidence never changes.
 
 Each failing check becomes a small causal graph:
 
@@ -140,7 +185,7 @@ One evidence file has several readers:
 
 The origin answer is one Cypher statement, [`onboard/queries/origin_with_comb.cypher`](onboard/queries/origin_with_comb.cypher): a quantified shortest path from the failing check's root event, `EXISTS` subqueries for the candidate test, a list `reduce` to keep the candidates with the fewest differing inputs, and an `OPTIONAL MATCH` over the `CombWrite` layer. The same file runs unchanged in the native reader and in the browser's WASM build: on the m06 export both `origin_for_check` and `origin_with_comb` return line 1806 in WASM ([docs/evidence/matrix/wasm_m06.txt](docs/evidence/matrix/wasm_m06.txt); the independent scorer ran the same check on an earlier version of the query). The agent's `find_origin` tool executes that file.
 
-The m06 store holds 28,349 nodes and 214,327 relationships. Bugs, verdicts and claim receipts go to a separate copy-on-write store under `workspace/`, so the shipped evidence stays unchanged. The full data model is in [docs/EVIDENCE.md](docs/EVIDENCE.md#data-model).
+The m06 store holds 28,349 nodes and 214,327 relationships: 38,045 `CAUSED_BY`, 22,012 `AT`, 68 `ROOT_EVENT` and 154,202 `TOUCHES`. The browser export keeps every `CAUSED_BY`, `AT` and `ROOT_EVENT` relationship and 18,941 of the `TOUCHES` links, so the live demo reports 79,066 relationships. Bugs, verdicts and claim receipts go to a separate copy-on-write store under `workspace/`, so the shipped evidence stays unchanged. The full data model is in [docs/EVIDENCE.md](docs/EVIDENCE.md#data-model).
 
 ## AI agent and Claim Validator
 
@@ -239,7 +284,7 @@ A build needs per-test Yosys replay artifacts (`word.json`, `pre.il`, `full.vcd`
 
 ## Tests
 
-Run the quick witness checks first. They use the Python dependencies from **Try it**, Node.js and Icarus Verilog. The MCP check also needs the Relate CLI on your PATH and is skipped if the CLI is missing. The Docker image includes all of these tools.
+Run the quick witness checks first (about a minute). They use the Python dependencies from **Try it** and Node.js. One check also needs Icarus Verilog (`brew install icarus-verilog` on macOS, `sudo apt-get install iverilog` on Debian or Ubuntu) and one needs the Relate CLI; each is skipped with a `SKIP` line if its tool is missing. The Docker image runs all of them.
 
 ```bash
 python3 tests/witness_gate.py quick
@@ -304,7 +349,7 @@ Vendor and paper results are the authors' own; none were reproduced here.
 
 ## Hackathon submission and credits
 
-Developed for the Relate by Neo4j Hackathon after November 11, 2026. The persistent stores in `stores/` and the debugger are available for judging. The public submission repository must carry the GitHub topic `relate`. The submission deadline is December 11, 2026 at 6 PM Pacific. [Contest rules](https://relate.devpost.com/rules)
+Built for the Relate by Neo4j Hackathon; all work started after November 11, 2026. The persistent Relate stores are in `stores/`. [Contest rules](https://relate.devpost.com/rules)
 
 - **Relate capabilities used:** single-file native stores read through `relate-db` and the Relate CLI, Relate WASM in the browser, Relate's read-only MCP server, and variable-length and shortest-path Cypher.
 - **Third-party tools:** Yosys and Icarus Verilog for simulation and replay, PicoRV32 as the example design, and the browser libraries listed below.
