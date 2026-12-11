@@ -13,6 +13,34 @@
   html[data-surface="workspace"] [data-landing-only] { display: none !important; }
   html[data-surface="workspace"] #root { display: block; height: 100%; }
 </style>
+<script id="case-manifest-loader">
+window.__rtlReadCaseManifest = async function () {
+  var params = new URLSearchParams(location.search);
+  var base = document.baseURI;
+  var response = await fetch(new URL('cases.json', base), { cache: 'no-store' });
+  if (!response.ok) throw new Error('Case manifest unavailable (' + response.status + ')');
+  var list = await response.json();
+  var bundle = {
+    list: list,
+    noStore: /(?:^|,)\s*no-store\s*(?:,|$)/i.test(response.headers.get('Cache-Control') || ''),
+  };
+  var wanted = params.get('case');
+  if (!Array.isArray(list) || params.has('sha') || (wanted && wanted !== 'picorv32-m06') ||
+      typeof DecompressionStream !== 'function') return bundle;
+  var target = wanted ? list.find(function (c) { return c && c.id === wanted; }) : list[0];
+  if (target && target.id === 'picorv32-m06' && target.file === 'data/picorv32-m06.json' &&
+      !target.custom && !target.embedded && !target.embeddedRawText) {
+    // Read only compressed bytes while WASM starts. The normal case loader verifies and parses the archive.
+    bundle.initialGzip = {
+      entry: target,
+      request: fetch(new URL(target.file + '.gz', base), { cache: 'no-store' })
+        .then(async function (r) { return r.ok ? new Response(await r.blob()) : null; })
+        .catch(function () { return null; }),
+    };
+  }
+  return bundle;
+};
+</script>
 <script>
 (function () {
   var p = new URLSearchParams(location.search);
@@ -79,8 +107,8 @@
   wbCss.dataset.workbenchCss = '1';
   document.head.appendChild(wbCss);
 
-  // E1.4: Kick off Relate WASM, runtime modules, manifest, status, and m01 data only when ?case=picorv32-m01 is explicit (the default case is m06, first in cases.json) at t~2ms in <head>,
-  // BEFORE body parse or initial font layout can block the main thread.
+  // Start the runtime and manifest before body parse. Only explicit m01 can prebuild a DB;
+  // built-in m06 overlaps its compressed archive transfer with WASM startup.
   var baseUrl = document.baseURI;
   var resUrl = function (rel) { return new URL(rel, baseUrl).href; };
   var wasmResp = fetch(resUrl('vendor/relate/relate_bg.wasm'));
@@ -91,11 +119,7 @@
   var coneMod = import(resUrl('js/cone.js'));
   var explorerMod = import(resUrl('js/explorer.js'));
   var workbenchMod = import(resUrl('app-bundle/workbench.js'));
-  var casesData = fetch(resUrl('cases.json'), { cache: 'no-store' }).then(function (r) {
-    if (!r.ok) throw new Error('Case manifest unavailable (' + r.status + ')');
-    var noStore = /(?:^|,)\s*no-store\s*(?:,|$)/i.test(r.headers.get('Cache-Control') || '');
-    return r.json().then(function (list) { return { list: list, noStore: noStore }; });
-  });
+  var casesData = window.__rtlReadCaseManifest();
   var statusData = casesData.then(function (c) {
     if (!c.noStore) return null;
     return fetch(resUrl('api/status'), { cache: 'no-store' })

@@ -1,7 +1,7 @@
 import { formatAuditedGuard, replayInputTrace, traceArchiveContext } from './traceEvidence.js';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
-  classifyEventDelta, fmt, hexv, isValidFullSha256, loadGeistFontsDeferred, loadRuntimeModules, normalizeAsm, plural, resolveAsset, sha256Hex, sha256HexSync, strip,
+  classifyEventDelta, fetchCaseDataWithDigest, fmt, hexv, isValidFullSha256, loadGeistFontsDeferred, loadRuntimeModules, normalizeAsm, plural, resolveAsset, sha256Hex, sha256HexSync, strip,
 } from './runtime.js';
 import { computeNamedQueryDigest, evidenceScopeKey } from './handoff.js';
 
@@ -56,30 +56,6 @@ function rankSuspects(rows) {
     i = j + 1;
   }
   return out;
-}
-
-async function fetchCaseDataWithDigest(c) {
-  if (typeof c.embeddedRawText === 'string' && c.embeddedRawText.length > 0) {
-    const exportSha256 = await sha256Hex(c.embeddedRawText);
-    return { raw: JSON.parse(c.embeddedRawText), rawText: c.embeddedRawText, exportSha256 };
-  }
-  const plainUrl = resolveAsset(c.file);
-  let text = null;
-  if ('DecompressionStream' in window) {
-    try {
-      const r = await fetch(resolveAsset(c.file + '.gz'), { cache: 'no-store' });
-      if (r.ok) {
-        text = await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).text();
-      }
-    } catch { /* fall back to plain JSON */ }
-  }
-  if (text == null) {
-    const res = await fetch(plainUrl, { cache: 'no-store' });
-    if (!res.ok) throw new Error(`Case data unavailable (${res.status})`);
-    text = await res.text();
-  }
-  const exportSha256 = await sha256Hex(text);
-  return { raw: JSON.parse(text), rawText: text, exportSha256 };
 }
 
 function groupSharedWrites(rows, fByN) {
@@ -1407,7 +1383,7 @@ export function useRelateStore(initialWorkflowRole = 'DV') {
     return { syncedCount, workingData, refreshed: lastRefreshed, workflowState: st };
   }, [commitDeltaToLiveDb]);
 
-  const openCase = useCallback(async (index, { initialObs = null, initialObsId = null, caseList = null, expectedSha = null, preserveHandoff = false, preloaded = null, checkWorkspace = true } = {}) => {
+  const openCase = useCallback(async (index, { initialObs = null, initialObsId = null, caseList = null, expectedSha = null, preserveHandoff = false, preloaded = null, gzipRequest = null, checkWorkspace = true } = {}) => {
     const list = caseList || snapRef.current.cases;
     const c = list[index];
     if (!c || !modsRef.current) return null;
@@ -1492,7 +1468,7 @@ export function useRelateStore(initialWorkflowRole = 'DV') {
           hostedCaseShaCacheRef.current.set(c.id, digest.toLowerCase());
         }
       } else {
-        const fetched = await fetchCaseDataWithDigest(c);
+        const fetched = await fetchCaseDataWithDigest(c, gzipRequest);
         if (token !== loadTokenRef.current) return null;
         raw = fetched.raw;
         rawText = fetched.rawText;
@@ -1720,9 +1696,8 @@ export function useRelateStore(initialWorkflowRole = 'DV') {
     try {
       const [mods, casesBundle] = await Promise.all([
         loadRuntimeModules(),
-        pre?.casesData
-          ? pre.casesData
-          : fetch(resolveAsset('cases.json'), { cache: 'no-store' }).then(async r => {
+        pre?.casesData || window.__rtlReadCaseManifest?.() ||
+          fetch(resolveAsset('cases.json'), { cache: 'no-store' }).then(async r => {
               if (!r.ok) throw new Error(`Case manifest unavailable (${r.status})`);
               return {
                 list: await r.json(),
@@ -1731,6 +1706,8 @@ export function useRelateStore(initialWorkflowRole = 'DV') {
             }),
       ]);
       modsRef.current = mods;
+      const initialGzip = casesBundle?.initialGzip;
+      if (initialGzip) delete casesBundle.initialGzip;
       const list = casesBundle?.list;
       if (!Array.isArray(list) || !list.length) throw new Error('Case manifest is empty');
       setCases(list);
@@ -1798,6 +1775,7 @@ export function useRelateStore(initialWorkflowRole = 'DV') {
         expectedSha: params.has('sha') ? params.get('sha') : null,
         caseList: list,
         preloaded,
+        gzipRequest: initialGzip && initialGzip.entry === targetCase && !params.has('sha') ? initialGzip.request : null,
         checkWorkspace: wsCases.has(targetCase?.id),
       });
     } catch (err) {

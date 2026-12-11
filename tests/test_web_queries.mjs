@@ -4,6 +4,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
+import { testCasePreload } from './test_case_preload.mjs';
 import { initSync, RelateDb } from '../web/vendor/relate/relate.js';
 import {
   loadCore, loadRest, appendTestcaseToGraph, syncWorkflowNodesToWasm, makeRunner, Q,
@@ -18,6 +19,8 @@ import { coneModel } from '../web/js/cone.js';
 import { computeLayout, eventModel, layout, suiteModel, neighborhood } from '../web/js/explorer.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+await testCasePreload();
 
 const wasmBytes = fs.readFileSync(path.join(ROOT, 'web', 'vendor', 'relate', 'relate_bg.wasm'));
 initSync({ module: wasmBytes });

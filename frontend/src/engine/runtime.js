@@ -35,6 +35,30 @@ export function loadGeistFontsDeferred() {
   }
 }
 
+export async function fetchCaseDataWithDigest(c, gzipRequest = null) {
+  if (typeof c.embeddedRawText === 'string' && c.embeddedRawText.length > 0) {
+    const exportSha256 = await sha256Hex(c.embeddedRawText);
+    return { raw: JSON.parse(c.embeddedRawText), rawText: c.embeddedRawText, exportSha256 };
+  }
+  const plainUrl = resolveAsset(c.file);
+  let text = null;
+  if (typeof DecompressionStream === 'function') {
+    try {
+      const r = await (gzipRequest || fetch(resolveAsset(c.file + '.gz'), { cache: 'no-store' }));
+      if (r?.ok && r.body) {
+        text = await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).text();
+      }
+    } catch { /* fall back to plain JSON */ }
+  }
+  if (text == null) {
+    const res = await fetch(plainUrl, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`Case data unavailable (${res.status})`);
+    text = await res.text();
+  }
+  const exportSha256 = await sha256Hex(text);
+  return { raw: JSON.parse(text), rawText: text, exportSha256 };
+}
+
 export async function loadRuntimeModules() {
   if (!modulesPromise) {
     modulesPromise = (async () => {
