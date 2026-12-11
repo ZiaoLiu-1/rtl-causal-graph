@@ -1,0 +1,110 @@
+/* A self-contained, read-only slice of the Debug workbench for the landing page. */
+.logic-scope {
+  --scope-ink:#102747; --scope-muted:#526981; --scope-blue:#245cff; --scope-line:#d7e1ee;
+  --scope-red:#b13d3c; --scope-green:#087760; --scope-surface:#f6f9fd;
+  --scope-mono:"Geist Mono",ui-monospace,monospace;
+  container: analyzer / inline-size; min-width:0; color:var(--scope-ink); color-scheme:light;
+  font-family:"Geist",Arial,sans-serif; text-align:left;
+}
+.logic-scope .scope-frame { width:100%; margin:0; overflow:hidden; border:1px solid #cad8e7; border-radius:16px; background:#fff; box-shadow:0 16px 42px -22px #335b9555,0 3px 8px -4px #335b9522; }
+.logic-scope .scope-toolbar,.logic-scope .scope-heading,.logic-scope .scope-record,.logic-scope .scope-device,
+.logic-scope .scope-key,.logic-scope .scope-path,.logic-scope .scope-source-row,.logic-scope .scope-open {display:flex;align-items:center}
+.logic-scope .scope-toolbar { min-height:54px; padding:0 21px; justify-content:space-between; gap:12px; background:linear-gradient(180deg,#fff,#f7faff); border-bottom:1px solid var(--scope-line); }
+.logic-scope .scope-heading {gap:9px}
+.logic-scope .scope-icon {display:block;flex:none}
+.logic-scope h2#scope-title {margin:0; color:var(--scope-ink); font:600 17px/1.15 "Geist",Arial,sans-serif;letter-spacing:-.045em}
+.logic-scope .scope-record {gap:6px;color:var(--scope-muted);font:500 10px/1.2 var(--scope-mono)}
+.logic-scope .scope-record i {width:6px;height:6px;border-radius:50%;background:#6896ff;box-shadow:0 0 0 3px #e3edff}
+.logic-scope .scope-console {padding:17px 21px 18px}
+.logic-scope .scope-device {gap:10px;flex-wrap:wrap;font:500 11px/1.35 var(--scope-mono)}
+.logic-scope .scope-device strong {color:var(--scope-ink);font:inherit}
+.logic-scope .scope-device strong span {color:#98a9bb}
+.logic-scope .scope-test {padding-left:10px;border-left:1px solid #c6d2de;color:var(--scope-muted)}
+.logic-scope .scope-inspector {display:flex;align-items:center;gap:26px;margin:15px 0 12px}
+.logic-scope .scope-reading {display:grid;gap:4px}
+.logic-scope .scope-key {gap:5px;color:var(--scope-muted);font:500 11px/1.15 "Geist",Arial,sans-serif}
+.logic-scope .scope-key i {width:13px;height:2px;background:var(--scope-red)}
+.logic-scope .scope-reading+.scope-reading .scope-key i {background:var(--scope-green)}
+.logic-scope .scope-reading strong {font:500 29px/1 var(--scope-mono);color:var(--scope-red);letter-spacing:-.085em}
+.logic-scope .scope-reading+.scope-reading strong {color:var(--scope-green)}
+.logic-scope .scope-mask {display:none}
+.logic-scope .scope-mask .scope-key {font:500 10px/1.15 var(--scope-mono)}
+.logic-scope .scope-bits {display:flex;gap:2px}
+.logic-scope .scope-bits i {display:grid;place-items:center;width:15px;height:20px;border:1px solid #dce5ef;border-radius:3px;background:#f6f9fc;color:#5d728a;font:500 10px/1 var(--scope-mono)}
+.logic-scope .scope-bits i.scope-set {background:#ffedea;border-color:#e8a49c;color:#a7322b}
+@container analyzer (min-width:520px) {
+  .logic-scope .scope-mask {display:grid;gap:5px;padding-inline-start:10px;border-left:1px solid var(--scope-line)}
+}
+.logic-scope .scope-inspector-right {margin-left:auto;display:grid;justify-items:end;gap:7px}
+.logic-scope .scope-status {display:inline-flex;align-items:center;gap:5px;background:#fff0ed;border:1px solid #f2c9c3;border-radius:4px;color:#a7332e;font:600 10px/1.2 var(--scope-mono);padding:3px 6px}
+.logic-scope .scope-status::before {content:"";width:4px;height:4px;border-radius:50%;background:currentColor}
+.logic-scope .scope-status.is-match {background:#edf7f2;border-color:#bee3d2;color:#087454}
+.logic-scope .scope-time {color:var(--scope-muted);font:500 10px/1.2 var(--scope-mono)}
+.logic-scope .scope-raster {display:grid;grid-template-columns:82px minmax(0,1fr);overflow:hidden;border:1px solid var(--scope-line);border-radius:7px;background:var(--scope-surface);font-family:var(--scope-mono)}
+.logic-scope .scope-channels {display:grid;grid-template-rows:repeat(3,1fr);align-items:center;padding-top:25px;border-right:1px solid var(--scope-line);background:#f1f5fa;color:#435875;font-size:10px;font-weight:500}
+.logic-scope .scope-channels span {padding-left:8px}
+.logic-scope .scope-actual-ink {color:var(--scope-red)}
+.logic-scope .scope-ref-ink {color:var(--scope-green)}
+.logic-scope .scope-plot {min-width:0;position:relative;cursor:ew-resize}
+.logic-scope .scope-raster:focus-within {outline:2px solid var(--scope-blue);outline-offset:2px}
+.logic-scope .scope-scale {position:relative;z-index:1;display:grid;grid-template-columns:repeat(5,1fr);height:25px;align-items:center;background:#f1f5fa;border-bottom:1px solid var(--scope-line);color:#536983;text-align:center;font-size:10px;font-weight:500;letter-spacing:.015em;line-height:1}
+.logic-scope .scope-scale .is-current {justify-self:center;background:var(--scope-blue);color:white;padding:3px 5px;border-radius:3px}
+.logic-scope .scope-traces {position:relative;height:104px;background-color:#fbfdff;background-image:repeating-linear-gradient(90deg,transparent 0,transparent calc(5% - 1px),#e9eff5 calc(5% - 1px),#e9eff5 5%)}
+.logic-scope #m06-waveform {display:block;width:100%;height:100%;overflow:visible}
+.logic-scope #m06-waveform path {fill:none;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+.logic-scope .scope-guides path {stroke:#d1deeb;stroke-width:.8px}
+.logic-scope .scope-valid-line {stroke:#536f91;stroke-width:1.5px}
+.logic-scope .scope-actual-line {stroke:#c34b47;stroke-width:1.65px}
+.logic-scope .scope-ref-line {stroke:#148670;stroke-width:1.65px}
+.logic-scope .scope-bus-labels span {position:absolute;transform:translate(-50%,-50%);padding:0 4px;background:#fbfdff;white-space:nowrap;font:500 10px/1.1 var(--scope-mono)}
+.logic-scope .scope-a-before,.logic-scope .scope-a-after {top:50%;color:var(--scope-red)}
+.logic-scope .scope-r-before,.logic-scope .scope-r-after {top:84%;color:var(--scope-green)}
+.logic-scope .scope-a-before,.logic-scope .scope-r-before {left:29%}
+.logic-scope .scope-a-after,.logic-scope .scope-r-after {left:82%}
+.logic-scope .scope-cursor {position:absolute;left:70%;top:21px;bottom:0;z-index:2;width:0;border-left:1px dashed var(--scope-blue);pointer-events:none}
+.logic-scope .scope-cursor::before {content:"";position:absolute;top:-2px;left:-4px;border:3px solid transparent;border-top:4px solid var(--scope-blue)}
+.logic-scope .scope-slider {position:absolute;inset:0;z-index:3;width:100%;height:100%;margin:0;padding:0;border:0;opacity:0;cursor:ew-resize;appearance:none;touch-action:pan-y pinch-zoom}
+.logic-scope .scope-slider::-webkit-slider-thumb {appearance:none;width:1px;height:35px}
+.logic-scope .scope-slider::-moz-range-thumb {width:1px;height:35px;border:0}
+.logic-scope .scope-detail {display:flex;justify-content:space-between;gap:7px;margin:7px 1px 13px;color:var(--scope-muted);font:400 10px/1.3 var(--scope-mono)}
+.logic-scope .scope-detail b {font-weight:500;color:#416596}
+.logic-scope a.scope-write {display:block;overflow:hidden;border:1px solid #cbdaf3;border-radius:7px;background:#f6f9ff;color:var(--scope-ink);text-decoration:none}
+.logic-scope .scope-path {gap:6px;min-height:32px;padding:4px 10px;border-bottom:1px solid #dbe6f7;font:500 10px/1.3 var(--scope-mono)}
+.logic-scope .scope-node {white-space:nowrap;color:#234c99}
+.logic-scope .scope-node b {font-weight:500;color:#647b9e}
+.logic-scope .scope-wire {position:relative;width:clamp(16px,5cqw,35px);min-width:12px;margin-inline:1px 3px;border-top:1px solid #6a91ec}
+.logic-scope .scope-wire::after {content:"";position:absolute;right:0;top:-3px;width:4px;height:4px;border-right:1px solid #4778e2;border-top:1px solid #4778e2;transform:rotate(45deg)}
+.logic-scope .scope-open {gap:4px;margin-left:auto;font:600 10px/1.3 "Geist",Arial,sans-serif;color:#1849c8;white-space:nowrap}
+.logic-scope .scope-open span {font:13px/1 Arial,sans-serif}
+.logic-scope .scope-source-row {gap:10px;padding:7px 10px;background:#fff;font:500 11px/1.3 var(--scope-mono)}
+.logic-scope .scope-line-no {padding-right:10px;border-right:1px solid #d5e1ef;color:#63758a;font-size:10px}
+.logic-scope #m06-source {font:inherit;color:#344862;white-space:nowrap}
+.logic-scope #m06-source span {color:#2054cd}
+.logic-scope #m06-source em {font-style:normal;color:#7942ab}
+.logic-scope .scope-write:hover,.logic-scope .scope-write:focus-visible {border-color:var(--scope-blue)}
+.logic-scope .scope-write:hover .scope-open,.logic-scope .scope-write:focus-visible .scope-open {text-decoration:underline;text-underline-offset:2px}
+.logic-scope .scope-write:focus-visible {outline:2px solid var(--scope-blue);outline-offset:2px}
+@container analyzer (min-width:540px) {
+  .logic-scope .scope-toolbar {min-height:58px;padding-inline:24px}
+  .logic-scope .scope-console {padding:21px 24px}
+  .logic-scope .scope-inspector {margin-block:18px 15px}
+  .logic-scope .scope-raster {grid-template-columns:95px minmax(0,1fr)}
+  .logic-scope .scope-channels,.logic-scope .scope-bus-labels span,.logic-scope .scope-device,.logic-scope .scope-path {font-size:12px}
+  .logic-scope .scope-plot .scope-scale {font-size:11px}
+  .logic-scope .scope-traces {height:117px}
+  .logic-scope .scope-detail {margin:8px 1px 15px}
+  .logic-scope .scope-source-row {font-size:12px;padding:9px 12px}
+  .logic-scope .scope-path {padding-inline:12px}
+}
+@container analyzer (max-width:365px) {
+  .logic-scope .scope-toolbar {padding-inline:12px}
+  .logic-scope .scope-console {padding:13px 12px}
+  .logic-scope .scope-raster {grid-template-columns:67px minmax(0,1fr)}
+  .logic-scope .scope-channels span {padding-left:5px}
+  .logic-scope .scope-inspector {gap:17px}
+  .logic-scope .scope-key,.logic-scope .scope-raster,.logic-scope .scope-bus-labels span {font-size:10px}
+  .logic-scope .scope-time,.logic-scope .scope-detail,.logic-scope .scope-path,.logic-scope .scope-line-no {font-size:9px}
+  .logic-scope .scope-open {font-size:9px}
+  .logic-scope .scope-wire {width:12px}
+  .logic-scope .scope-source-row {gap:7px;font-size:10px}
+}

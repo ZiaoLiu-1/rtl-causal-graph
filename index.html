@@ -13,6 +13,34 @@
   html[data-surface="workspace"] [data-landing-only] { display: none !important; }
   html[data-surface="workspace"] #root { display: block; height: 100%; }
 </style>
+<script id="case-manifest-loader">
+window.__rtlReadCaseManifest = async function () {
+  var params = new URLSearchParams(location.search);
+  var base = document.baseURI;
+  var response = await fetch(new URL('cases.json', base), { cache: 'no-store' });
+  if (!response.ok) throw new Error('Case manifest unavailable (' + response.status + ')');
+  var list = await response.json();
+  var bundle = {
+    list: list,
+    noStore: /(?:^|,)\s*no-store\s*(?:,|$)/i.test(response.headers.get('Cache-Control') || ''),
+  };
+  var wanted = params.get('case');
+  if (!Array.isArray(list) || params.has('sha') || (wanted && wanted !== 'picorv32-m06') ||
+      typeof DecompressionStream !== 'function') return bundle;
+  var target = wanted ? list.find(function (c) { return c && c.id === wanted; }) : list[0];
+  if (target && target.id === 'picorv32-m06' && target.file === 'data/picorv32-m06.json' &&
+      !target.custom && !target.embedded && !target.embeddedRawText) {
+    // Read only compressed bytes while WASM starts. The normal case loader verifies and parses the archive.
+    bundle.initialGzip = {
+      entry: target,
+      request: fetch(new URL(target.file + '.gz', base), { cache: 'no-store' })
+        .then(async function (r) { return r.ok ? new Response(await r.blob()) : null; })
+        .catch(function () { return null; }),
+    };
+  }
+  return bundle;
+};
+</script>
 <script>
 (function () {
   var p = new URLSearchParams(location.search);
@@ -23,6 +51,23 @@
     if (landingLoaded) return;
     landingLoaded = true;
     var head = document.head;
+    // Warm the landing type as soon as this surface is selected.
+    // Direct workbench links take their own asset path below.
+    [
+      ['fonts/geist-sans-latin-400-normal.woff2', 'font'],
+      ['fonts/geist-sans-latin-500-normal.woff2', 'font'],
+      ['fonts/geist-mono-latin-500-normal.woff2', 'font'],
+    ].forEach(function (asset) {
+      var hint = document.createElement('link');
+      hint.rel = 'preload';
+      hint.href = asset[0];
+      hint.as = asset[1];
+      if (hint.as === 'font') {
+        hint.type = 'font/woff2';
+        hint.crossOrigin = 'anonymous';
+      }
+      head.appendChild(hint);
+    });
     var fontCss = document.createElement('style');
     fontCss.setAttribute('data-landing-css', '');
     fontCss.textContent = [
@@ -34,36 +79,46 @@
       "@font-face{font-family:'Geist Mono';src:url('fonts/geist-mono-latin-600-normal.woff2') format('woff2');font-weight:600;font-display:swap}",
     ].join('');
     head.appendChild(fontCss);
-    var cssFiles = [
-      'assets/system.css', 'assets/ui/cards.css', 'assets/motion/motion.css',
-      'assets/backgrounds/backgrounds.css', 'assets/layout/layout.css', 'assets/icons/icon.css',
-      'assets/ui/base.css', 'assets/ui/window/fragment.css', 'assets/ui/diff-review/fragment.css',
-      'assets/ui/terminal-run/fragment.css', 'assets/diagrams/diagram.css',
-    ];
-    for (var i = 0; i < cssFiles.length; i++) {
-      var ln = document.createElement('link');
-      ln.rel = 'stylesheet';
-      ln.href = cssFiles[i];
-      ln.setAttribute('data-landing-css', '');
-      head.appendChild(ln);
+    ['assets/landing.css', 'assets/scope.css'].forEach(function (file) {
+      var theme = document.createElement('link');
+      theme.rel = 'stylesheet';
+      theme.href = file;
+      theme.setAttribute('data-landing-css', '');
+      head.appendChild(theme);
+    });
+    function mountScopeScript() {
+      var script = document.createElement('script');
+      script.type = 'module';
+      script.src = 'assets/scope.js';
+      head.appendChild(script);
     }
-    var bg = document.createElement('script');
-    bg.src = 'assets/backgrounds/backgrounds.js';
-    head.appendChild(bg);
-    var mods = ['assets/system.js', 'assets/motion/motion.js', 'assets/layout/layout.js', 'assets/diagrams/mount.js'];
-    var appendMods = function () {
-      for (var j = 0; j < mods.length; j++) {
-        var s = document.createElement('script');
-        s.type = 'module';
-        s.src = mods[j];
-        document.body.appendChild(s);
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', mountScopeScript, { once: true });
+    } else {
+      // Home reattaches its saved DOM synchronously before the module executes.
+      setTimeout(mountScopeScript, 0);
+    }
+    document.addEventListener("click", function (event) {
+      var menu = document.querySelector(".mobile-menu[open]");
+      if (menu && (!menu.contains(event.target) || event.target.closest("a"))) menu.open = false;
+      var copy = event.target.closest(".copy-command");
+      if (copy && copy.closest('.command')) {
+        var code = copy.closest(".command").querySelector("pre code");
+        var selectCode = function () {
+          var range = document.createRange();
+          range.selectNodeContents(code);
+          var selection = window.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+          copy.textContent = "Commands selected";
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(code.textContent).then(function () {
+            copy.textContent = "Copied";
+          }, selectCode);
+        } else selectCode();
       }
-    };
-    if (document.body) appendMods();
-    else document.addEventListener('DOMContentLoaded', appendMods, { once: true });
-    document.documentElement.classList.add('m-enter', 'mo-js');
-    setTimeout(function () { document.documentElement.classList.add('m-enter-done'); }, 700);
-    setTimeout(function () { document.documentElement.classList.add('mo-safe'); }, 2500);
+    });
   };
 
   if (!isWs) {
@@ -79,8 +134,8 @@
   wbCss.dataset.workbenchCss = '1';
   document.head.appendChild(wbCss);
 
-  // E1.4: Kick off Relate WASM, runtime modules, manifest, status, and m01 data only when ?case=picorv32-m01 is explicit (the default case is m06, first in cases.json) at t~2ms in <head>,
-  // BEFORE body parse or initial font layout can block the main thread.
+  // Start the runtime and manifest before body parse. Only explicit m01 can prebuild a DB;
+  // built-in m06 overlaps its compressed archive transfer with WASM startup.
   var baseUrl = document.baseURI;
   var resUrl = function (rel) { return new URL(rel, baseUrl).href; };
   var wasmResp = fetch(resUrl('vendor/relate/relate_bg.wasm'));
@@ -91,11 +146,7 @@
   var coneMod = import(resUrl('js/cone.js'));
   var explorerMod = import(resUrl('js/explorer.js'));
   var workbenchMod = import(resUrl('app-bundle/workbench.js'));
-  var casesData = fetch(resUrl('cases.json'), { cache: 'no-store' }).then(function (r) {
-    if (!r.ok) throw new Error('Case manifest unavailable (' + r.status + ')');
-    var noStore = /(?:^|,)\s*no-store\s*(?:,|$)/i.test(r.headers.get('Cache-Control') || '');
-    return r.json().then(function (list) { return { list: list, noStore: noStore }; });
-  });
+  var casesData = window.__rtlReadCaseManifest();
   var statusData = casesData.then(function (c) {
     if (!c.noStore) return null;
     return fetch(resUrl('api/status'), { cache: 'no-store' })
@@ -162,579 +213,292 @@
 <!-- <link rel="canonical" href="https://rtl-causal-graph.local/"> -->
 <meta name="site-kind" content="software">
 <meta name="page-type" content="software">
-<style data-landing-css>
-:root {
-  --p-bg: #ffffff; --p-surface: #f4f7fb; --p-ink: #0a2540; --p-muted: #425466;
-  --p-accent: #2563eb; --p-accent-ink: #ffffff; --p-action: #2563eb; --p-action-ink: #ffffff;
-  --p-inv-bg: #0a2540; --p-inv-surface: #1a324c; --p-inv-ink: #ffffff; --p-inv-muted: #9aa6b3;
-  --p-inv-accent: #ffffff; --p-inv-accent-ink: #0a2540; --p-inv-action: #ffffff; --p-inv-action-ink: #0a2540;
-  --font-display: "Geist", system-ui, -apple-system, sans-serif;
-  --font-text: "Geist", system-ui, -apple-system, sans-serif;
-  --font-mono: "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
-  --display-weight: 400;
-  --display-tracking: -0.03em;
-  --display-tracking-xl: -0.04em;
-  --ly-scale: 0.98;
-}
-</style>
-<style data-landing-css>
-  /* Nav-cards panel height */
-  .menu-card .panel { --p-h: 196px; }
-
-  /* Collage hero visual: debugger window + witness card inside dealt hero__art frame */
-  .hero__art {
-    background:
-      radial-gradient(72% 62% at 18% 12%, color-mix(in oklab, var(--ground-surface) 84%, white), transparent 72%),
-      radial-gradient(62% 54% at 88% 96%, color-mix(in oklab, var(--ground-bg) 78%, var(--ground-accent)), transparent 72%),
-      var(--ground-bg);
-  }
-  .hero__proof { font-size: var(--t-small); color: var(--muted); }
-  .hero__art > .ly-piece--note { left: var(--s-6); bottom: var(--s-6); width: 312px; z-index: 2; }
-
-  .rtl-win {
-    background: #ffffff; color: #0a2540; border-radius: 12px; overflow: hidden;
-    font: 400 13.5px/1.4 var(--font-text); text-align: left;
-    box-shadow: 0 0 0 1px rgb(10 37 64 / .08), 0 24px 60px -28px rgb(10 37 64 / .42);
-  }
-  .rtl-win__bar {
-    display: flex; align-items: center; gap: 10px; height: 42px; padding: 0 14px;
-    border-bottom: 1px solid rgb(10 37 64 / .08); font-size: 12.5px; color: #425466;
-  }
-  .rtl-win__dots { display: flex; gap: 6px; }
-  .rtl-win__dots i { width: 10px; height: 10px; border-radius: 50%; background: #d8e0ea; }
-  .rtl-win__nav { display: flex; gap: 4px; margin-left: 6px; background: #f1f5f9; padding: 3px; border-radius: 7px; }
-  .rtl-win__nav span { padding: 3px 9px; border-radius: 5px; font-size: 12px; font-weight: 500; color: #425466; }
-  .rtl-win__nav span.is-on { background: #ffffff; color: #0a2540; box-shadow: 0 1px 2px rgb(10 37 64 / .08); }
-  .rtl-win__body { display: grid; grid-template-columns: 1fr; min-height: 438px; }
-  .rtl-main { padding: 16px calc(18px + var(--ly-cut-room)) 16px 18px; display: grid; align-content: start; gap: 12px; min-width: 0; }
-  .rtl-main__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-  .rtl-main__title { font: 600 15px/1.2 var(--font-text); letter-spacing: -0.01em; color: #0a2540; }
-  .rtl-badge { display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border-radius: 7px; background: #0a2540; color: #ffffff; font: 500 12px var(--font-mono); }
-  .rtl-tabs { display: flex; gap: 6px; font-size: 12.5px; }
-  .rtl-tabs span { padding: 4px 10px; border-radius: 99px; color: #425466; white-space: nowrap; }
-  .rtl-tabs span.is-on { background: rgb(10 37 64 / .07); color: #0a2540; font-weight: 500; }
-  .rtl-rows { display: grid; border-top: 1px solid rgb(10 37 64 / .08); }
-  .rtl-row {
-    display: grid; grid-template-columns: 34px minmax(0, 1fr) 72px 86px;
-    align-items: center; gap: 8px; padding: 9px 2px;
-    border-bottom: 1px solid rgb(10 37 64 / .08); font-size: 13px;
-  }
-  .rtl-tag {
-    width: 34px; height: 28px; border-radius: 7px; display: grid; place-items: center;
-    font: 600 11px var(--font-mono); background: #eff4fb; color: #1d4ed8;
-  }
-  .rtl-tag--bad { background: #fef2f2; color: #b91c1c; }
-  .rtl-tag--ok { background: #ecfdf5; color: #047857; }
-  .rtl-row b { display: block; font: 500 12.5px/1.3 var(--font-mono); color: #0a2540; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .rtl-row small { display: block; color: #637387; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .rtl-row .num { text-align: right; font: 500 11.5px var(--font-mono); color: #425466; font-variant-numeric: tabular-nums; }
-  .rtl-chip {
-    justify-self: end; display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px;
-    border-radius: 99px; font: 500 12px var(--font-text); background: #ecfdf5; color: #047857; white-space: nowrap;
-  }
-  .rtl-chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-  .rtl-chip--fail { background: #fef2f2; color: #b91c1c; }
-  .rtl-chip--cause { background: #eff6ff; color: #1d4ed8; }
-
-  .rtl-note {
-    background: #ffffff; color: #0a2540; border-radius: 12px; padding: 14px 16px;
-    font: 400 13.5px/1.4 var(--font-text); text-align: left;
-    box-shadow: 0 0 0 1px rgb(10 37 64 / .08), 0 18px 44px -20px rgb(10 37 64 / .42);
-  }
-  .rtl-note__row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
-  .rtl-note__title { font: 600 13px/1.3 var(--font-mono); color: #0a2540; }
-  .rtl-note__line { display: flex; align-items: center; gap: 10px; padding: 7px 0; font-size: 13px; color: #425466; border-top: 1px solid rgb(10 37 64 / .07); }
-  .rtl-note__line:first-of-type { border-top: 0; }
-  .rtl-note__line i {
-    width: 18px; height: 18px; border-radius: 50%; flex: none; display: grid; place-items: center;
-    background: #ecfdf5; color: #047857; font-style: normal; font-size: 12px; font-weight: 700;
-  }
-  .rtl-note__line i.warn { background: #fef2f2; color: #b91c1c; }
-  .rtl-note__line b { font-weight: 500; color: #0a2540; }
-
-  @media (max-width: 1180px) {
-    .rtl-win__body { grid-template-columns: 1fr; }
-    .rtl-side { display: none; }
-    .rtl-row { grid-template-columns: 34px minmax(0, 1fr) 86px; }
-    .rtl-row .num { display: none; }
-  }
-  @media (max-width: 1023px) {
-    .hero__art > .ly-piece--note { left: var(--s-4); bottom: var(--s-4); width: 276px; }
-  }
-  @media (max-width: 639px) {
-    .rtl-win__body { min-height: 0; }
-    .rtl-main { padding: 12px calc(16px + var(--ly-cut)) 12px 14px; gap: 8px; }
-    .rtl-row { padding: 6px 0; }
-    .rtl-row:nth-of-type(n+3) { display: none; }
-  }
-
-  /* Section 2: app-frame (exact recipe from references/sections-library.md) */
-  .app .ui-diff { --d-gut: 44px; }
-  .app.ui {
-    display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-    margin-top: var(--s-7); background: var(--u-bg);
-    border: 1px solid var(--u-border); border-radius: var(--u-r); box-shadow: var(--u-shadow);
-  }
-  .app > .app__pane { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
-  .app > .app__pane + .app__pane { border-left: 1px solid var(--u-line); }
-  .app > .app__pane > .ui-panel { width: 100%; border: 0; border-radius: 0; box-shadow: none; }
-  .app > .app__pane::after {
-    content: ""; position: absolute; inset: auto 0 0 0; height: 64px;
-    background: linear-gradient(transparent, var(--u-bg)); pointer-events: none;
-  }
-  @media (min-width: 1024px) and (max-width: 1279px) { .app.ui { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); } }
-  @media (max-width: 1023px) {
-    .app.ui { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-    .app > .app__pane--list { max-height: 252px; }
-    .app > .app__pane--list::after { display: none; }
-    .app .ui-win__side { display: none; }
-    .app .ui-win__body { grid-template-columns: minmax(0, 1fr); }
-    .app > .app__pane + .app__pane { border-left: 0; border-top: 1px solid var(--u-line); }
-  }
-  @media (max-width: 639px) {
-    .app.ui { grid-template-rows: minmax(0, 1fr); }
-    .app > .app__pane--list { display: none; }
-    .app > .app__pane + .app__pane { border-top: 0; }
-  }
-
-  /* Split facts list */
-  .fact-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-3); }
-  .fact-lines li {
-    padding-top: var(--s-3); border-top: 1px solid var(--line);
-    font-size: var(--t-body); line-height: 1.5; color: var(--ink);
-  }
-  .fact-lines li:first-child { padding-top: 0; border-top: 0; }
-  .fact-lines code { font-family: var(--font-mono); font-size: 0.88em; }
-
-  /* Diagram and terminal frames */
-  #mechanism .frame--split, #cli .frame--split { min-height: 440px; }
-  #mechanism .dg { width: 100%; height: 100%; }
-  #cli .frame--split { --ratio: 0px; min-height: 440px; }
-
-  /* Tablet static pinned-chapters fits cleanly in 1 exact screen (1024 / 1180) so later sections lock to whole screens */
-  @media (min-width: 640px) and (max-width: 1023px) {
-    main > #how[data-moment="pinned-chapters"]:not(.is-live) { height: 100svh; min-height: 100svh; overflow: hidden; }
-    #how .mo-pc__text { gap: var(--s-4); }
-    #how .mo-pc__steps { gap: var(--s-4); }
-    #how .mo-pc__step { padding-top: var(--s-4); }
-    #how .mo-pc__visual > img { max-height: 17svh; }
-    #mechanism .frame--split, #cli .frame--split { min-height: 360px; margin-top: var(--s-5); }
-  }
-
-  /* Phone exact whole-screen fit (min-height so 320x640 grows naturally without collision; balanced gaps at 390x844) */
-  @media (max-width: 639px) {
-    main > #how[data-moment="pinned-chapters"]:not(.is-live) { height: auto; min-height: 200lvh; }
-    #how .mo-pc__steps { gap: var(--s-7); }
-    #how .mo-pc__visual > img { aspect-ratio: 4 / 3; max-height: 34svh; }
-    #faq .grid { row-gap: var(--s-6); }
-    #faq .faq > .faq__item { padding: var(--s-7) 0; }
-    #mechanism .stack-5 > * + *, #cli .stack-5 > * + * { margin-top: var(--s-3); }
-    #mechanism .fact-lines li:nth-child(n+3), #cli .fact-lines li:nth-child(n+3) { display: none; }
-    #mechanism .frame--split { min-height: 210px; height: 210px; margin-top: var(--s-4); }
-    #cli .frame--split { min-height: 224px; height: 224px; margin-top: var(--s-4); }
-    #cli .ui-term__log:nth-of-type(n+5), #cli .ui-term__sum { display: none; }
-    #cli .ui-term__gap { display: none; }
-  }
-  /* Narrow phones (320-460px): move header primary button into the menu sheet and pin menu toggle flush to .wrap right edge */
-  @media (max-width: 460px) {
-    .nav:not(.is-open) .nav__actions { display: none; }
-    .nav:not(.is-open) .nav__actions + .nav__toggle { margin-left: auto; }
-  }
-
-  /* Hand-set close-word sizing so "RTL Causal Graph" stays edge-to-edge without ascender clipping */
-  .close__word { font-size: clamp(36px, 8.2vw, 128px); line-height: 1.08; }
-  @media (max-width: 639px) {
-    .close__word { font-size: clamp(32px, 9.6vw, 44px); line-height: 1.08; }
-  }
-</style>
 </head>
 <body>
-<!-- type: software
-     deal: hero collage, nav nav-cards, close close-word, footer footer-columns, rhythm surface-pairs, buttons tonal, mark initial, lit-ground sand, type funnel (calibrated for collage hero 48-char 3-line stress test after reddit/chivo/sora wrapped to 4 lines), effect gradient-mesh (hero__art), grounds flat surface-pairs
-     moments: pinned-chapters (#how, scroll-driven 2-screen workflow)
-     voice: technical-dry (exact not cold, product as subject, hard silicon figures, no invented proof) -->
-
-<header class="nav">
-  <div class="wrap nav__bar">
+  <div class="lab-site" data-landing-only>
     <a class="skip-link" href="#top">Skip to content</a>
-    <a class="nav__logo" href="#top"><span class="mark mark--initial" aria-hidden="true">R</span>RTL Causal Graph</a>
-    <nav class="nav__links" aria-label="Main">
-      <div class="nav__item">
-        <a class="nav__link" href="#workspace">Product <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
-        <div class="nav__menu">
-          <div class="wrap grid">
-            <a class="menu-card span-4" href="?app=1&view=debug" data-launch="debug">
-              <div class="panel"><img class="frame__img" src="assets/img/nav-debugger.webp" alt="Debug view of PicoRV32 m06: the failing mem_addr check at Edge 122, the selected reg_out write at Edge 121 by L1806, and the Verilog source" width="800" height="600" loading="lazy" decoding="async"></div>
-              <span class="t-card">Causal debugger</span>
-              <span class="t-small muted">Step backward from any failing output pin</span>
-            </a>
-            <a class="menu-card span-4" href="?app=1&view=graph" data-launch="graph">
-              <div class="panel"><img class="frame__img" src="assets/img/nav-graph.webp" alt="Relate suite convergence graph for PicoRV32 m06 connecting the two failing programs, the mem_addr pin, signals, and Verilog lines" width="800" height="600" loading="lazy" decoding="async"></div>
-              <span class="t-card">Suite graph</span>
-              <span class="t-small muted">Dagre, ELK, and custom layouts in browser WASM</span>
-            </a>
-            <a class="menu-card span-4" href="?app=1&view=rtl" data-launch="rtl">
-              <div class="panel"><img class="frame__img" src="assets/img/nav-rtl.webp" alt="Complete 3,049-line PicoRV32 Verilog source organized by hardware block" width="800" height="600" loading="lazy" decoding="async"></div>
-              <span class="t-card">Verilog source</span>
-              <span class="t-small muted">Inspect all 3,049 lines with live Cypher coverage</span>
-            </a>
+    <header class="lab-header">
+      <div class="lab-frame nav-row">
+        <a class="lab-brand" href="./" aria-label="RTL Causal Graph home"
+          ><img src="favicon.svg" width="36" height="36" alt="" />RTL Causal Graph</a
+        >
+        <nav class="nav-links" aria-label="Main navigation">
+          <a href="#example">Live example</a><a href="#how">Workflow</a><a href="#mechanism">Architecture</a
+          ><a href="#cli">Run locally</a>
+        </nav>
+        <a class="repo-link" href="https://github.com/ZiaoLiu-1/rtl-causal-graph"
+          >GitHub <i class="arr north" aria-hidden="true"></i
+        ></a>
+        <details class="mobile-menu">
+          <summary>Menu <span aria-hidden="true"></span></summary>
+          <div>
+            <a href="#example">Live example</a><a href="#how">Workflow</a><a href="#mechanism">Architecture</a
+            ><a href="#faq">Questions</a><a href="#cli">Run locally</a
+            ><a href="https://github.com/ZiaoLiu-1/rtl-causal-graph">GitHub</a>
           </div>
-        </div>
+        </details>
       </div>
-      <div class="nav__item"><a class="nav__link" href="#how">Workflow</a></div>
-      <div class="nav__item"><a class="nav__link" href="#mechanism">Architecture</a></div>
-      <div class="nav__item"><a class="nav__link" href="#faq">Questions</a></div>
-      <div class="nav__item"><a class="nav__link" href="#cli">Docker</a></div>
-    </nav>
-    <div class="nav__actions">
-      <a class="btn btn--primary" href="?app=1&view=debug" data-launch="debug">Open Workbench</a>
-    </div>
-    <button class="nav__toggle" type="button" aria-expanded="false" aria-label="Menu">
-      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 13h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-    </button>
-  </div>
-</header>
-
-<main id="top">
-  <!-- 1. HERO (1 screen, dealt collage + quiet gradient-mesh on sand lit ground) -->
-  <section class="hero hero--collage" data-enter aria-labelledby="hero-h">
-    <div class="wrap"><div class="hero-text grid hero__grid">
-      <div class="hero__text span-5">
-        <h1 id="hero-h">RTL causal debugger for Verilog silicon</h1>
-        <p class="hero__lead">Triage failing testbenches in browser Relate WASM, trace cross-cycle register writes, and hand off verifiable evidence to RTL owners.</p>
-        <div class="btn-row">
-          <a class="btn btn--primary" href="?app=1&view=debug" data-launch="debug">Open Workbench<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
-          <a class="btn btn--secondary" href="?app=1&view=rtl" data-launch="rtl">Browse RTL</a>
-        </div>
-        <p class="hero__proof">3 PicoRV32 cases shipped. Reference diffs and counterfactual receipts load only when you open them.</p>
-      </div>
-      <div class="hero__art span-6 start-7" data-fx="gradient-mesh" data-fx-seed="42" data-fx-params='{"drift":0}' role="img" aria-label="Example triage view using values from the shipped PicoRV32 m06 store: failing pin checks and a DV-to-RTL handoff card">
-        <div class="ly-piece ly-piece--main rtl-win" aria-hidden="true">
-          <div class="rtl-win__bar">
-            <span class="rtl-win__dots"><i></i><i></i><i></i></span>
-            <span class="rtl-win__nav"><span class="is-on">Triage</span><span>Debug</span><span>Graph</span></span>
-            <span style="margin-left:auto;font:500 11.5px var(--font-mono);color:#637387;">picorv32 · m06</span>
+    </header>
+    <main id="top">
+      <section class="lab-hero" aria-labelledby="hero-title">
+        <div class="lab-frame hero-grid">
+          <div class="hero-words">
+            <p class="lab-label">
+              <span class="tiny-pulse" aria-hidden="true"></span>Verilog debug workbench
+            </p>
+            <h1 id="hero-title">
+              <span>Trace a failure</span><span>back to the <em>RTL.</em></span>
+            </h1>
+            <p class="hero-desc">
+              At edge 122 the PicoRV32 address bus reads <code>0x04</code> instead of <code>0x14</code>.
+              Trace the mismatch to the write in <code>reg_out</code> at edge 121.
+            </p>
+            <div class="hero-actions">
+              <a class="lab-cta" href="?app=1&amp;view=debug" data-launch="debug"
+                >Open Workbench <i class="arr" aria-hidden="true"></i></a
+              ><a class="lab-watch" href="https://youtu.be/nMIz0uzqjuE"
+                ><i class="play" aria-hidden="true"></i>Watch demo</a
+              >
+            </div>
           </div>
-          <div class="rtl-win__body">
-            <div class="rtl-main">
-              <div class="rtl-main__head"><span class="rtl-main__title">DV regression triage</span><span class="rtl-badge">Relate WASM</span></div>
-              <div class="rtl-tabs"><span class="is-on">Failing tests 2</span><span>Passing 5</span><span>Oracle: golden RTL</span></div>
-              <div class="rtl-rows">
-                <div class="rtl-row"><span class="rtl-tag rtl-tag--bad">FAIL</span><div><b>p03_branches · mem_addr E122</b><small>35 / 171 fail · 0x00000004 vs exp 0x00000014</small></div><span class="num">1210 ns</span><span class="rtl-chip rtl-chip--fail">Mismatch</span></div>
-                <div class="rtl-row"><span class="rtl-tag rtl-tag--bad">FAIL</span><div><b>p07_loop · mem_addr E138</b><small>33 / 150 fail · 0x0000002c vs exp 0x0000000c</small></div><span class="num">1370 ns</span><span class="rtl-chip rtl-chip--fail">Mismatch</span></div>
-                <div class="rtl-row"><span class="rtl-tag">BIN</span><div><b>Shared upstream cause site A</b><small>68 failing checks across 2 programs</small></div><span class="num">Cypher</span><span class="rtl-chip rtl-chip--cause">Grouped</span></div>
-                <div class="rtl-row"><span class="rtl-tag rtl-tag--ok">PASS</span><div><b>p01_alu</b><small>118 / 118 checks matched reference</small></div><span class="num">All edges</span><span class="rtl-chip">Passed</span></div>
-                <div class="rtl-row"><span class="rtl-tag rtl-tag--ok">PASS</span><div><b>p02_immediate</b><small>101 / 101 checks matched reference</small></div><span class="num">All edges</span><span class="rtl-chip">Passed</span></div>
-                <div class="rtl-row"><span class="rtl-tag rtl-tag--ok">PASS</span><div><b>p04_memory</b><small>160 / 160 checks matched reference</small></div><span class="num">All edges</span><span class="rtl-chip">Passed</span></div>
+          <!-- SCOPE_START -->
+      <section id="workspace" class="logic-scope" aria-labelledby="scope-title">
+        <div id="example" class="scope-frame">
+          <header class="scope-toolbar">
+            <div class="scope-heading">
+              <svg class="scope-icon" width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="7" fill="#245cff"/><path d="M4.5 15.5h4V9h4v9h4v-6h5" fill="none" stroke="white" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <h2 id="scope-title">Logic analyzer</h2>
+            </div>
+            <span class="scope-record"><i aria-hidden="true"></i>Recorded trace</span>
+          </header>
+          <div class="scope-console">
+            <div class="scope-device"><strong>PicoRV32 <span>/</span> m06</strong><span class="scope-test">p03_branches</span></div>
+            <div class="scope-inspector">
+              <div class="scope-reading"><span class="scope-key"><i aria-hidden="true"></i>Actual</span><strong data-scope-actual>0x04</strong></div>
+              <div class="scope-reading"><span class="scope-key"><i aria-hidden="true"></i>Reference</span><strong data-scope-reference>0x14</strong></div>
+              <div class="scope-mask" role="img" aria-label="Actual XOR reference, bits 7 through 0: 00010000">
+                <span class="scope-key" aria-hidden="true">XOR [7:0]</span>
+                <span class="scope-bits" aria-hidden="true"><i>0</i><i>0</i><i>0</i><i class="scope-set">1</i><i>0</i><i>0</i><i>0</i><i>0</i></span>
               </div>
+              <div class="scope-inspector-right"><span class="scope-status" data-scope-status>Mismatch</span><span class="scope-time" data-scope-time>E122 · 1210 ns</span></div>
             </div>
-          </div>
-        </div>
-        <div class="ly-piece ly-piece--note rtl-note" aria-hidden="true" data-ly-steps="700">
-          <div class="rtl-note__row"><span class="rtl-note__title">DV → RTL Handoff</span></div>
-          <div class="rtl-note__line" data-step><i class="warn">!</i><span><b>mem_addr</b> @ E122: 0x00000004 vs exp 0x00000014</span></div>
-          <div class="rtl-note__line" data-step><i>✓</i><span>Export SHA-256, waveform window and oracle in the packet</span></div>
-          <div class="rtl-note__line" data-step><i>✓</i><span>Export link, JSON packet, or Markdown</span></div>
-        </div>
-      </div>
-    </div></div>
-  </section>
-
-  <!-- 2. APP-FRAME (1 screen, triage list from the shipped m06 store + synchronized RTL source & RTL investigation excerpt) -->
-  <section class="section" id="workspace" style="--h: 1" aria-labelledby="workspace-h">
-    <div class="wrap">
-      <div class="grid">
-        <h2 id="workspace-h" class="span-5">One shared evidence link from DV triage to RTL debug</h2>
-        <div class="span-6 start-7 stack-4">
-          <p class="t-body">DV engineers isolate a representative failing test, inspect the oracle policy, and send a fingerprinted handoff packet. RTL owners reopen the exact signal, cycle window, and Verilog line without guesswork.</p>
-          <a class="link" href="?app=1&view=debug" data-launch="debug">Open live Workbench</a>
-        </div>
-      </div>
-      <div class="ui app fill" role="img" aria-label="Example workbench using values from the shipped PicoRV32 m06 store: failing mem_addr checks beside the m06 Verilog source and an RTL investigation excerpt" data-ui-pause-host>
-        <div class="app__pane app__pane--list">
-          <div class="ui ui-panel ui-win" data-ui="window" data-open="Fail" data-work="Tracing" data-done="Grouped">
-            <div class="ui-win__bar">
-              <span class="ui-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-              <span class="ui-win__crumb">picorv32 <i>/</i> <b>m06 triage checks</b></span>
-              <span class="ui-spacer"></span>
-              <span class="ui-win__search" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg><span class="ui-win__ph">Filter</span><span class="ui-kbd">/</span></span>
-            </div>
-            <div class="ui-win__body">
-              <nav class="ui-win__side" aria-hidden="true">
-                <span class="ui-win__nav is-on"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M2.5 9h3l1 1.5h3l1-1.5h3"/><path d="M2.5 9 4 3.5h8L13.5 9v3.5h-11z"/></svg>Failing<em>68</em></span>
-                <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg>Passing<em>843</em></span>
-                <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/></svg>By edge</span>
-                <span class="ui-win__label">Programs</span>
-                <span class="ui-win__nav"><span class="ui-win__hash">#</span>p03_branches</span>
-                <span class="ui-win__nav"><span class="ui-win__hash">#</span>p07_loop</span>
-              </nav>
-              <div class="ui-win__main">
-                <div class="ui-win__cols" aria-hidden="true"><span>Signal</span><span>Observed vs ref</span><span>State</span><span>Edge</span></div>
-                <ul class="ui-win__rows">
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="2">03</span><span class="ui-win__who">mem_addr</span><span class="ui-win__sub">0x00000004 vs 0x00000014</span><span class="ui-win__st is-you" data-st>Fail</span><span class="ui-win__age">122</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="1">03</span><span class="ui-win__who">reg_out</span><span class="ui-win__sub">L1806 · inputs matched reference</span><span class="ui-win__st is-done" data-st>Grouped</span><span class="ui-win__age">121</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="2">03</span><span class="ui-win__who">mem_addr</span><span class="ui-win__sub">0x00000008 vs 0x00000018</span><span class="ui-win__st" data-st>Fail</span><span class="ui-win__age">126</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="2">03</span><span class="ui-win__who">mem_addr</span><span class="ui-win__sub">0x0000000c vs 0x0000001c</span><span class="ui-win__st" data-st>Fail</span><span class="ui-win__age">130</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="4">07</span><span class="ui-win__who">mem_addr</span><span class="ui-win__sub">0x0000002c vs 0x0000000c</span><span class="ui-win__st" data-st>Fail</span><span class="ui-win__age">138</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="4">07</span><span class="ui-win__who">mem_addr</span><span class="ui-win__sub">0x00000030 vs 0x00000010</span><span class="ui-win__st" data-st>Fail</span><span class="ui-win__age">142</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="3">01</span><span class="ui-win__who">p01_alu</span><span class="ui-win__sub">118 pin checks matched</span><span class="ui-win__st is-done" data-st>Pass</span><span class="ui-win__age">All</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="5">02</span><span class="ui-win__who">p02_immediate</span><span class="ui-win__sub">101 pin checks matched</span><span class="ui-win__st is-done" data-st>Pass</span><span class="ui-win__age">All</span></li>
-                </ul>
-              </div>
-            </div>
-          </div>
-        </div>
-        <div class="app__pane app__pane--open" data-ui-loop>
-          <div class="ui ui-panel ui-diff" data-ui="diff-review">
-            <div class="ui-diff__head">
-              <svg class="ui-icon ui-diff__fold" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.25 3.5 3.5 3.5-3.5"/></svg>
-              <span class="ui-diff__repo">picorv32</span><i class="ui-diff__slash" aria-hidden="true">/</i>
-              <span class="ui-diff__path"><span class="ui-diff__dir">cases/m06/</span><b>project.v</b></span>
-              <span class="ui-spacer"></span>
-              <span class="ui-diff__stat"><b class="is-add"><span class="ui-diff__was">L1806</span><span class="ui-diff__now">L1806</span></b></span>
-            </div>
-            <div class="ui-diff__hunk"><span>L1800–L1812</span> <em class="ui-diff__sig">cpu_state_exec · reg_out update</em></div>
-            <div class="ui-diff__lines">
-              <div class="ui-diff__ln"><i>1800</i><i>1800</i><span class="ui-diff__code" data-i="3"><span class="ui-diff__ind">      </span>cpu_state &lt;= cpu_state_exec;</span></div>
-              <div class="ui-diff__ln"><i>1801</i><i>1801</i><span class="ui-diff__code" data-i="2"><span class="ui-diff__ind">    </span><span class="k">end</span></span></div>
-              <div class="ui-diff__ln"><i>1802</i><i>1802</i><span class="ui-diff__code" data-i="1"><span class="ui-diff__ind">  </span><span class="k">endcase</span></span></div>
-              <div class="ui-diff__ln"><i>1803</i><i>1803</i><span class="ui-diff__code" data-i="0"><span class="k">end</span></span></div>
-              <div class="ui-diff__ln"><i>1804</i><i>1804</i><span class="ui-diff__code" data-i="0"></span></div>
-              <div class="ui-diff__ln"><i>1805</i><i>1805</i><span class="ui-diff__code" data-i="0">cpu_state_exec: <span class="k">begin</span></span></div>
-              <div class="ui-diff__ln is-target" data-diff-target><i>1806</i><i>1806</i><span class="ui-diff__code" data-i="1"><span class="ui-diff__ind">  </span>reg_out &lt;= reg_pc - decoded_imm;</span></div>
-              <div class="ui-diff__thread">
-                <div class="ui-diff__by">
-                  <span class="ui-avatar" data-tone="1">RTL</span>
-                  <span class="ui-diff__name">RTL investigation excerpt</span>
-                  <span class="ui-diff__time">Edge 121 → 122</span>
-                  <span class="ui-spacer"></span>
-                  <span class="ui-diff__act" data-diff-act>
-                    <button class="ui-btn ui-btn--sm ui-diff__apply" type="button" tabindex="-1" data-diff-apply><span class="ui-diff__lbl">Copy packet</span><i class="ui-diff__spin" aria-hidden="true"></i></button>
-                    <span class="ui-chip ui-diff__done"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 8.4 2.6 2.6L12 5.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>SHA bound</span>
-                  </span>
+            <div class="scope-screen">
+              <div class="scope-raster">
+                <div class="scope-channels" aria-hidden="true">
+                  <span>mem_valid</span>
+                  <span class="scope-actual-ink">mem_addr</span>
+                  <span class="scope-ref-ink">reference</span>
                 </div>
-                <div class="ui-diff__msg"><code>mem_addr</code> read <code>0x00000004</code> (ref <code>0x00000014</code>) at E122. The trace endpoint is event #1, the write to <code>reg_out</code> at E121 (L1806); its recorded inputs <code>reg_pc</code>, <code>decoded_imm</code> and <code>cpu_state</code> matched the reference.</div>
+                <div class="scope-plot">
+                  <div class="scope-scale" aria-hidden="true">
+                    <span>E119</span><span>E120</span><span>E121</span><span class="is-current">E122</span><span>E123</span>
+                  </div>
+                  <div class="scope-traces">
+                    <svg id="m06-waveform" viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-labelledby="scope-wave-title scope-wave-desc">
+                      <title id="scope-wave-title">Recorded address bus and valid signal</title>
+                      <desc id="scope-wave-desc">At rising edges 119 through 121 the recorded and reference addresses both read 0x10. At edges 122 and 123 they read 0x04 and 0x14. The valid signal is low only at edge 121.</desc>
+                      <g class="scope-guides"><path d="M100 0V100 M300 0V100 M500 0V100 M700 0V100 M900 0V100 M0 32H1000 M0 66H1000"/></g>
+                      <path class="scope-valid-line" d="M0 9H400V22H600V9H1000"/>
+                      <path class="scope-bus scope-actual-line" d="M0 41H590L610 59H1000 M0 59H590L610 41H1000"/>
+                      <path class="scope-bus scope-ref-line" d="M0 75H590L610 93H1000 M0 93H590L610 75H1000"/>
+                    </svg>
+                    <div class="scope-bus-labels" aria-hidden="true">
+                      <span class="scope-a-before">0x10</span><span class="scope-a-after">0x04</span>
+                      <span class="scope-r-before">0x10</span><span class="scope-r-after">0x14</span>
+                    </div>
+                  </div>
+                  <span class="scope-cursor" data-scope-cursor aria-hidden="true"></span>
+                  <input class="scope-slider" type="range" min="119" max="123" step="1" value="122" aria-label="Inspect a recorded rising edge" aria-valuetext="Edge 122 at 1210 nanoseconds. Actual 0x04, reference 0x14. Mismatch." disabled />
+                </div>
               </div>
-              <div class="ui-diff__ln"><i>1807</i><i>1807</i><span class="ui-diff__code" data-i="1"><span class="ui-diff__ind">  </span><span class="k">if</span> ((TWO_CYCLE_ALU || TWO_CYCLE_COMPARE) &amp;&amp; (alu_wait || alu_wait_2)) <span class="k">begin</span></span></div>
-              <div class="ui-diff__ln"><i>1808</i><i>1808</i><span class="ui-diff__code" data-i="2"><span class="ui-diff__ind">    </span>mem_do_rinst &lt;= mem_do_prefetch &amp;&amp; !alu_wait_2;</span></div>
-              <div class="ui-diff__ln"><i>1809</i><i>1809</i><span class="ui-diff__code" data-i="2"><span class="ui-diff__ind">    </span>alu_wait &lt;= alu_wait_2;</span></div>
-              <div class="ui-diff__ln"><i>1810</i><i>1810</i><span class="ui-diff__code" data-i="1"><span class="ui-diff__ind">  </span><span class="k">end</span> <span class="k">else</span></span></div>
-              <div class="ui-diff__ln"><i>1811</i><i>1811</i><span class="ui-diff__code" data-i="1"><span class="ui-diff__ind">  </span><span class="k">if</span> (is_beq_bne_blt_bge_bltu_bgeu) <span class="k">begin</span></span></div>
-              <div class="ui-diff__ln"><i>1812</i><i>1812</i><span class="ui-diff__code" data-i="2"><span class="ui-diff__ind">    </span>latched_rd &lt;= <span class="n">0</span>;</span></div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
 
-  <!-- 3. DEALT MOMENT: pinned-chapters (2 screens live, ground-surface) -->
-  <section class="section ground-surface" id="how" style="--h: 2" data-moment="pinned-chapters" aria-labelledby="how-h">
-    <div class="wrap mo-pc__grid">
-      <div class="mo-pc__text">
-        <h2 id="how-h">How DV and RTL share one Relate graph</h2>
-        <ol class="mo-pc__steps">
-          <li class="mo-pc__step">
-            <h3>1. Triage failing tests and check the oracle</h3>
-            <p>Start on failing programs pinned at the top. Inspect what reference produced expected values, examine archived stimulus, or fork a live probe on supported fixtures.</p>
-            <figure class="mo-pc__visual"><img src="assets/img/step-counterfactual.webp" srcset="assets/img/step-counterfactual-640.webp 640w, assets/img/step-counterfactual.webp 1200w" sizes="(max-width: 639px) 342px, 628px" alt="Triage view of PicoRV32 m06: 2 of 7 programs failed, 68 of 911 recorded checks mismatched, with the golden-RTL oracle and Relate causal grouping" width="1200" height="900" loading="lazy" decoding="async"></figure>
+              <div class="scope-detail"><span>Rising-edge samples</span><span>Drag or select an edge <b aria-hidden="true">← →</b></span></div>
+            </div>
+            <a class="scope-write" href="?app=1&amp;case=picorv32-m06&amp;view=debug&amp;obsId=p03_branches%3Amem_addr%3A122">
+              <span class="scope-path"><span class="scope-node">reg_out <b>E121</b></span><span class="scope-wire" aria-hidden="true"></span><span class="scope-node">mem_addr <b>E122</b></span><span class="scope-open">Open E122 failure <span aria-hidden="true">↗</span></span></span>
+              <span class="scope-source-row"><span class="scope-line-no">L1806</span><code id="m06-source"><span>reg_out</span> &lt;= reg_pc <em>-</em> decoded_imm;</code></span>
+            </a>
+          </div>
+          <script type="application/json" data-scope-samples>
+            [{"edge":119,"time_ns":1180,"mem_valid":1,"actual":"0x10","reference":"0x10"},{"edge":120,"time_ns":1190,"mem_valid":1,"actual":"0x10","reference":"0x10"},{"edge":121,"time_ns":1200,"mem_valid":0,"actual":"0x10","reference":"0x10"},{"edge":122,"time_ns":1210,"mem_valid":1,"actual":"0x04","reference":"0x14"},{"edge":123,"time_ns":1220,"mem_valid":1,"actual":"0x04","reference":"0x14"}]
+          </script>
+        </div>
+      </section>
+      <!-- SCOPE_END -->
+        </div>
+      </section>
+      <nav class="case-strip" aria-label="Open a recorded PicoRV32 case">
+        <div class="lab-frame case-row">
+          <span class="case-label">PicoRV32 cases</span>
+          <a href="?app=1&amp;case=picorv32-m06&amp;view=debug&amp;obsId=p03_branches%3Amem_addr%3A122"
+            ><code>m06</code><span>Jump target</span><i class="arr north" aria-hidden="true"></i
+          ></a>
+          <a href="?app=1&amp;case=picorv32-m22&amp;view=debug&amp;obsId=p01_alu%3Amem_instr%3A103"
+            ><code>m22</code><span>Fetch flag</span><i class="arr north" aria-hidden="true"></i
+          ></a>
+          <a href="?app=1&amp;case=picorv32-m01&amp;view=debug"
+            ><code>m01</code><span>Branch decode</span><i class="arr north" aria-hidden="true"></i
+          ></a>
+        </div>
+      </nav>
+      <section class="lab-frame workflow" id="how" aria-labelledby="how-title">
+        <div class="chapter-head">
+          <div>
+            <p class="lab-label">Workflow</p>
+            <h2 id="how-title">From mismatch to handoff.</h2>
+          </div>
+          <a class="text-link" href="?app=1&amp;view=overview&amp;tour=1" data-launch="tour"
+            >Take the guided tour <i class="arr" aria-hidden="true"></i
+          ></a>
+        </div>
+        <ol class="flow">
+          <li>
+            <span class="flow-stage"><i class="node" aria-hidden="true"></i>01 / Triage</span>
+            <h3>Isolate the check</h3>
+            <p>Pick a failed test, pin and clock edge. Compare the sampled value with the golden run.</p>
+            <a class="text-link" href="?app=1&amp;role=dv" data-launch="dv"
+              >Open DV Desk <i class="arr north" aria-hidden="true"></i
+            ></a>
           </li>
-          <li class="mo-pc__step">
-            <h3>2. Group failures across shared RTL write sites</h3>
-            <p>Query CAUSED_BY edges in browser Relate WASM to see which failing checks traverse the same assignment, inspect the bound Cypher, and jump straight to a single occurrence.</p>
-            <figure class="mo-pc__visual"><img src="assets/img/step-dag.webp" srcset="assets/img/step-dag-640.webp 640w, assets/img/step-dag.webp 1200w" sizes="(max-width: 639px) 342px, 628px" alt="Relate suite convergence graph for PicoRV32 m06 linking the failing programs, the mem_addr pin, signals, and Verilog statements" width="1200" height="900" loading="lazy" decoding="async"></figure>
+          <li>
+            <span class="flow-stage"><i class="node" aria-hidden="true"></i>02 / Trace</span>
+            <h3>Follow the write</h3>
+            <p>
+              Walk upstream through recorded writes and control decisions. Inspect each event beside its
+              source.
+            </p>
+            <a class="text-link" href="?app=1&amp;view=rtl" data-launch="rtl"
+              >Browse RTL <i class="arr north" aria-hidden="true"></i
+            ></a>
           </li>
-          <li class="mo-pc__step">
-            <h3>3. Debug chronologically and export a handoff packet</h3>
-            <p>Inspect cycle-windowed waveforms, chronological causal paths, all searchable causes, and synced Verilog source, then hand off a SHA-verified URL, JSON packet, or Markdown report.</p>
-            <figure class="mo-pc__visual"><img src="assets/img/step-debugger.webp" srcset="assets/img/step-debugger-640.webp 640w, assets/img/step-debugger.webp 1200w" sizes="(max-width: 639px) 342px, 628px" alt="Debug view of PicoRV32 m06 at p03_branches mem_addr Edge 122: the causal flow to the reg_out write at Edge 121 by L1806, its evidence, and the Verilog source" width="1200" height="900" loading="lazy" decoding="async"></figure>
+          <li>
+            <span class="flow-stage"><i class="node" aria-hidden="true"></i>03 / Review</span>
+            <h3>Share the evidence</h3>
+            <p>
+              Carry the check, clock window and source line into an RTL review. File reports and verdicts on
+              the local server.
+            </p>
+            <a class="text-link" href="?app=1&amp;role=rtl" data-launch="rtl-desk"
+              >Open RTL Desk <i class="arr north" aria-hidden="true"></i
+            ></a>
           </li>
         </ol>
-      </div>
-      <div class="mo-pc__visuals frame"></div>
-    </div>
-  </section>
-
-  <!-- 4. ARCHITECTURE (1 screen, split-text-left + Relate bowtie diagram, plays on hover) -->
-  <section class="section" id="mechanism" style="--h: 1" aria-labelledby="mechanism-h">
-    <div class="wrap">
-      <div class="grid">
-        <div class="span-5 stack-5">
-          <h2 id="mechanism-h">From simulation to Relate WASM and MCP</h2>
-          <p class="t-lead">Icarus Verilog dumps pin waveforms and Yosys extracts RTL dependencies into a typed causal graph, saved as a native Relate store for each case. Two artifacts come from that case: a compact export that the browser loads into an in-memory Relate WASM graph, and a temporary snapshot of the native store that <code>rtl-graph mcp</code> serves as read-only Cypher over stdio MCP.</p>
-          <ul class="fact-lines">
-            <li>28,349 nodes and 79,066 relationships queried client-side in Relate WASM.</li>
-            <li>Reference-delta flags reject equal-value upstream lines before false leads appear.</li>
-            <li>Mutation notes and planted diffs load only when you open the reference diff.</li>
-          </ul>
-          <div><a class="link" href="?app=1&view=graph" data-launch="graph">Open the causal graph</a></div>
+      </section>
+      <section class="engine" id="mechanism" aria-labelledby="engine-title">
+        <div class="lab-frame engine-grid">
+          <div class="engine-copy">
+            <p class="lab-label">Graph architecture</p>
+            <h2 id="engine-title">The trace is queryable.</h2>
+            <p>
+              Relate runs in your browser. Each recorded pin check links to signal events, their upstream
+              causes and the Verilog lines behind them.
+            </p>
+            <a class="text-link" href="?app=1&amp;view=graph" data-launch="graph"
+              >Explore the suite graph <i class="arr" aria-hidden="true"></i
+            ></a>
+          </div>
+          <figure class="query-sheet">
+            <figcaption><strong>Selected check</strong><span>Relate / Cypher</span></figcaption>
+            <pre><code><b>MATCH</b> (:Obs {n: <em>$n</em>})-[:ROOT_EVENT]-&gt;(e:Event)
+<b>RETURN</b> e.signal, e.edge, e.value</code></pre>
+            <table>
+              <caption>
+                m06 query result for the selected address check
+              </caption>
+              <thead>
+                <tr>
+                  <th>signal</th>
+                  <th>edge</th>
+                  <th>value</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>mem_addr</td>
+                  <td>122</td>
+                  <td>0x00000004</td>
+                </tr>
+              </tbody>
+            </table>
+          </figure>
         </div>
-        <div class="frame frame--split frame--lit span-6 start-7">
-          <div class="dg" data-diagram data-dg-still>
-            <script type="application/json">
-            {
-              "layout": "bowtie",
-              "motion": { "pulse": "none" },
-              "alt": "Icarus VCD traces, Yosys RTLIL, and the Docker stack feed Relate, powering browser WASM graphs, live Cypher logs, and read-only stdio MCP.",
-              "sources": [
-                { "label": "Icarus VCD", "icon": "ui:activity", "sub": "Pin traces" },
-                { "label": "Yosys RTLIL", "icon": "ui:cpu", "sub": "3,049 lines" },
-                { "label": "Docker", "icon": "docker", "sub": "1 image" }
-              ],
-              "core": { "label": "Relate", "icon": "ui:database" },
-              "targets": [
-                { "label": "WASM graph", "icon": "ui:git-branch", "sub": "28,349 nodes" },
-                { "label": "Cypher log", "icon": "ui:terminal", "sub": "Live queries" },
-                { "label": "Stdio MCP", "icon": "nodejs", "sub": "Read-only" }
-              ]
-            }
-            </script>
-          </div>
+      </section>
+      <section class="lab-frame faq" id="faq">
+        <div>
+          <p class="lab-label">Questions</p>
+          <h2>Reading the evidence.</h2>
         </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- 5. FAQ (1 screen desktop / 2 screens phone, calm middle section before closing Docker visual) -->
-  <section class="section ground-surface" id="faq" style="--h: 1; --hm: 2" aria-labelledby="faq-h">
-    <div class="wrap">
-      <div class="grid">
-        <div class="span-5 stack-4">
-          <h2 id="faq-h">Questions</h2>
-          <p class="t-lead">How the reference opt-in, local Docker builds, and custom Verilog designs work.</p>
-          <div><a class="link" href="?app=1&view=overview&tour=1" data-launch="tour">Try 6-step tour</a></div>
+        <div class="faq-list">
+          <details open>
+            <summary>Where does the expected value come from?</summary>
+            <p>
+              The unmodified, golden RTL runs the same test. At edge 122 of m06, its address bus reads
+              <code>0x14</code>. The modified RTL reads <code>0x04</code> at the same edge.
+            </p>
+          </details>
+          <details>
+            <summary>What if the origin query returns no rows?</summary>
+            <p>
+              Choose “Inspect recorded differences” on the empty origin receipt to see the differences and
+              inputs recorded for that observation.
+            </p>
+          </details>
+          <details>
+            <summary>When can I see the planted source change?</summary>
+            <p>
+              In Debug, choose “Show the planted bug” when you are ready to compare the recorded source
+              difference with your own investigation.
+            </p>
+          </details>
+          <details>
+            <summary>Can an agent use the same evidence?</summary>
+            <p>
+              The local stdio MCP server provides read-only graph tools.
+              <a href="https://github.com/ZiaoLiu-1/rtl-causal-graph/blob/main/docs/USAGE.md"
+                >Read the setup guide.</a
+              >
+            </p>
+          </details>
         </div>
-        <div class="faq span-6 start-7">
-          <div class="faq__item">
-            <h3>Does the Relate debugger load planted diffs on startup?</h3>
-            <p>No. Cold startup and the 6-step tour query only the public Relate graph. Counterfactual receipts and mutation diffs load only when you opt in.</p>
+      </section>
+      <section class="deploy" id="cli">
+        <div class="lab-frame deploy-grid">
+          <div>
+            <p class="lab-label">Run locally</p>
+            <h2>Bring up the workbench.</h2>
+            <p>
+              Run new test programs with Docker. The image includes Icarus Verilog, Yosys and the Relate CLI.
+            </p>
           </div>
-          <div class="faq__item">
-            <h3>How does reference-delta work in Relate?</h3>
-            <p>Each recorded event stores a word-level <code>delta</code>: <code>same</code> or <code>different</code> compares its whole recorded value with the golden trace at the same edge, <code>unknown</code> means X/Z on either side, and <code>no_ref</code> means no reference value. The stored bit mask is a separate field. The Debug view compares the differing bits with that mask and shows each event as a bit-level difference, a difference outside the mask, or a word-level difference when no mask is known.</p>
-          </div>
-          <div class="faq__item">
-            <h3>What runs in browser WASM versus Docker?</h3>
-            <p>All Relate WASM graph queries, waveforms, source views, and offline investigation imports run in the browser. Simulating new RV32I probes on the bundled PicoRV32 fixtures needs Icarus and Yosys, locally or in Docker. Building a store from existing traces needs Python and <code>relate-db</code>, not Icarus or Yosys.</p>
-          </div>
-          <div class="faq__item">
-            <h3>What inputs does custom design intake require?</h3>
-            <p>Open a compatible existing <code>.rl</code> store directly, or build one. From existing artifacts: a reviewed config, the DUT Verilog source, per-test <code>word.json</code> / <code>full.vcd</code> for DUT and reference, and the DUT <code>pre.il</code>, plus a <code>mutants.json</code> in the cases folder (a JSON array of planted-change records; <code>[]</code> for a design with none); this needs Python and <code>relate-db</code>, not Icarus or Yosys. By live simulation: Icarus and Yosys, both included in the Docker image. To draft a config, run <code>rtl-graph init</code>: with Yosys it proposes the top module, clock, reset and outputs for you to review; without Yosys the draft lists no outputs and you fill them in.</p>
-          </div>
-          <div class="faq__item">
-            <h3>Can external coding agents query the Relate MCP server?</h3>
-            <p>Yes. <code>rtl-graph mcp stores/picorv32-m06.rl</code> starts Relate's read-only stdio MCP server on a snapshot of the store, with Cypher tool calls. The snapshot drops three <code>CaseMeta</code> keys; <code>delta</code> stays queryable.</p>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- 6. DOCKER & BENCHMARKS (1 screen, closing main section with live terminal-run visual) -->
-  <section class="section" id="cli" style="--h: 1" aria-labelledby="cli-h">
-    <div class="wrap">
-      <div class="grid">
-        <div class="span-5 stack-5">
-          <h2 id="cli-h">Docker stack and three PicoRV32 cases</h2>
-          <p class="t-lead">Run <code>docker compose up</code> with zero host EDA setup. The container self-test runs the Relate WASM query checks, the Python unit tests and the counterfactual witness gate.</p>
-          <ul class="fact-lines">
-            <li>Jump target (m06): 2 of 7 programs fail across 68 of 911 recorded pin checks.</li>
-            <li>Fetch flag (m22): 7 of 7 programs fail across 53 of 911 recorded pin checks.</li>
-            <li>Branch decode (m01): 1 of 7 programs fails across 37 of 886 recorded pin checks.</li>
-          </ul>
-          <div><a class="link" href="?app=1&view=rtl" data-launch="rtl">Browse all 3,049 Verilog lines</a></div>
-        </div>
-        <div class="frame frame--split frame--lit span-6 start-7">
-          <div class="stage">
-            <div class="at-rise fit" style="--fit-max: 490px; --ax: max(24px, 50% - 245px); --ay: 44px; --ay-sm: 18px" data-ui-loop>
-              <div class="ui ui-panel ui-term" data-ui="terminal-run">
-                <div class="ui-term__head">
-                  <span class="ui-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-                  <span class="ui-term__title">rtl-causal-graph</span>
-                  <span class="ui-meta">docker</span>
-                  <span class="ui-spacer"></span>
-                  <span class="ui-chip ui-chip--plain ui-term__branch"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="3.5" r="1.5"/><circle cx="5" cy="12.5" r="1.5"/><circle cx="11" cy="5.5" r="1.5"/><path d="M5 5v6M11 7c0 2.6-6 1.8-6 4"/></svg>latest</span>
-                </div>
-                <div class="ui-term__screen" data-term-screen>
-                  <div class="ui-term__track" data-term-track>
-                    <div class="ui-term__ln ui-term__cmd"><span class="ui-term__cwd">~/rtl</span><span class="ui-term__sig">$</span><span class="ui-term__typed" data-term-cmd>docker compose up</span></div>
-                    <div class="ui-term__ln ui-term__meter" data-term-out data-term-meter><span class="ui-term__bar" style="--p:1"><i></i></span><span class="ui-term__count" data-term-count>3 of 3 stages</span></div>
-                    <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">tests/test_web_queries.mjs</span><span class="ui-term__n">14 checks</span><span class="ui-term__t">pass</span></div>
-                    <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">python3 -m unittest</span><span class="ui-term__n">59 tests</span><span class="ui-term__t">pass</span></div>
-                    <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">tests/witness_gate.py</span><span class="ui-term__n">6 checks</span><span class="ui-term__t">pass</span></div>
-                    <div class="ui-term__ln ui-term__gap" data-term-out aria-hidden="true"></div>
-                    <div class="ui-term__ln ui-term__sum" data-term-out><span class="ui-term__key">EDA stack</span><span class="ui-term__val">iverilog · yosys</span><span class="ui-term__dim">(ready)</span></div>
-                    <div class="ui-term__ln ui-term__sum" data-term-out><span class="ui-term__key">Reference diff</span><span class="ui-term__val">loads on opt-in</span><span class="ui-term__dim">(not at startup)</span></div>
-                    <div class="ui-term__ln ui-term__done" data-term-out data-term-done><span class="ui-term__ok"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.3 2.4 2.4 4.6-5"/></svg></span><b>Done</b><span class="ui-term__dim">all checks passed</span></div>
-                    <div class="ui-term__ln ui-term__cmd" data-term-next><span class="ui-term__cwd">~/rtl</span><span class="ui-term__sig">$</span><span class="ui-term__typed"></span><i class="ui-term__caret" aria-hidden="true"></i></div>
-                  </div>
-                </div>
-              </div>
+          <div class="command">
+            <div class="command-head">
+              <span>Docker Compose</span
+              ><button type="button" class="copy-command" aria-label="Copy Docker setup commands">
+                Copy commands
+              </button>
+            </div>
+            <pre><code>git clone https://github.com/ZiaoLiu-1/rtl-causal-graph.git
+cd rtl-causal-graph
+docker compose up --build</code></pre>
+            <div class="command-foot">
+              <span>Open <code>127.0.0.1:8000</code></span
+              ><a href="https://github.com/ZiaoLiu-1/rtl-causal-graph#try-it">Setup guide ↗</a>
             </div>
           </div>
         </div>
-      </div>
-    </div>
-  </section>
-</main>
-
-<!-- 7. CLOSE + FOOTER (1 screen desktop, 2 screens phone via .g2m; close-word + footer-columns) -->
-<footer class="footer closing g2m" aria-labelledby="close-h">
-  <div class="wrap">
-    <div class="closing__cta close--word">
-      <div class="section-head section-head--split">
-        <h2 id="close-h">Triage a failing suite and hand off verifiable proof</h2>
-        <a class="btn btn--primary" href="?app=1&view=debug" data-launch="debug">Open Workbench<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
-      </div>
-      <p class="close__word" aria-hidden="true">RTL Causal Graph</p>
-    </div>
-    <div class="closing__links">
-      <div class="grid">
-        <div class="span-4 stack-4">
-          <a class="nav__logo" href="#top">RTL Causal Graph</a>
-          <p class="footer__lede">Verilog causal debugger built on Relate WASM.</p>
-        </div>
-        <div class="span-2 footer__col">
-          <h3>Product</h3>
-          <ul>
-            <li><a href="?app=1&role=dv" data-launch="dv">DV Desk</a></li>
-            <li><a href="?app=1&role=rtl" data-launch="rtl-desk">RTL Desk</a></li>
-            <li><a href="?app=1&view=graph" data-launch="graph">Suite graph</a></li>
-            <li><a href="?app=1&view=rtl" data-launch="rtl">Browse RTL</a></li>
-          </ul>
-        </div>
-        <div class="span-2 footer__col">
-          <h3>Workflow</h3>
-          <ul>
-            <li><a href="#how">Three stages</a></li>
-            <li><a href="?app=1&view=overview&tour=1" data-launch="tour">6-step tour</a></li>
-            <li><a href="#mechanism">Relate graph</a></li>
-          </ul>
-        </div>
-        <div class="span-2 footer__col">
-          <h3>Questions</h3>
-          <ul>
-            <li><a href="#faq">Reference opt-in</a></li>
-            <li><a href="#faq">Reference delta</a></li>
-            <li><a href="#faq">Stdio MCP</a></li>
-          </ul>
-        </div>
-        <div class="span-2 footer__col">
-          <h3>Docker</h3>
-          <ul>
-            <li><a href="#cli">Jump target m06</a></li>
-            <li><a href="#cli">Fetch flag m22</a></li>
-            <li><a href="#cli">Branch decode m01</a></li>
-          </ul>
-        </div>
-      </div>
-      <div class="footer__legal">
-        <span>&copy; 2026 RTL Causal Graph · Product names and logos are trademarks of their owners.</span>
-      </div>
-    </div>
+      </section>
+    </main>
+    <footer class="lab-frame lab-footer">
+      <a class="lab-brand" href="#top"
+        ><img src="favicon.svg" width="30" height="30" alt="" />RTL Causal Graph</a
+      >
+      <p>Verilog debugging with Relate WASM.</p>
+      <nav aria-label="Footer">
+        <a href="?app=1&amp;view=debug" data-launch="debug">Open Workbench</a
+        ><a href="https://github.com/ZiaoLiu-1/rtl-causal-graph">GitHub</a><a href="#top">Back to top</a>
+      </nav>
+    </footer>
   </div>
-</footer>
-
-<script type="module" src="assets/launch-workbench.js"></script>
+  <script type="module" src="assets/launch-workbench.js"></script>
 </body>
 </html>

@@ -974,6 +974,34 @@ const eventPathColumns = `OPTIONAL MATCH (e)-[:AT]->(l:Line)
 
 export const Q = {
   divergenceOrigin: `MATCH (:Obs {n: $n})-[:ROOT_EVENT]->(r:Event) MATCH p = ANY SHORTEST (r)-[:CAUSED_BY]->*(e:Event {delta: 'different'}) WHERE EXISTS { (e)-[:CAUSED_BY]->(:Event) } AND NOT EXISTS { MATCH (e)-[:CAUSED_BY]->(x:Event) WHERE x.delta <> 'same' } MATCH (e)-[:AT]->(l:Line) RETURN e.signal AS signal, e.edge AS edge, l.no AS line, e.value AS value, e.ref_value AS golden, COUNT { (e)-[:CAUSED_BY]->() } AS inputs, length(p) AS hops, e.n AS n ORDER BY hops, edge DESC`,
+  recordedDifferences: `MATCH (:Obs {n: $n})-[:ROOT_EVENT]->(r:Event)
+MATCH p = ANY SHORTEST (r)-[:CAUSED_BY]->*(e:Event {delta: 'different'})
+OPTIONAL MATCH (e)-[:AT]->(l:Line)
+RETURN e.signal AS signal, e.edge AS edge, l.no AS line,
+       COUNT { (e)-[:CAUSED_BY]->(:Event) } AS inputs,
+       COUNT { (e)-[:CAUSED_BY]->(:Event {delta: 'same'}) } AS matching_inputs,
+       COUNT { (e)-[:CAUSED_BY]->(:Event {delta: 'different'}) } AS differing_inputs,
+       e.value AS actual, e.ref_value AS reference, length(p) AS hops, e.n AS event, e.kind AS kind
+ORDER BY hops, event`,
+
+  compareRecordedWrites: `MATCH (selected:Obs {n: $n, fail: true})-[:ROOT_EVENT]->(r:Event)
+MATCH p = ANY SHORTEST (r)-[:CAUSED_BY]->*(leaf:Event {kind: 'assign', delta: 'different'})
+WHERE leaf.obs = selected.n
+MATCH (leaf)-[:AT]->(l:Line)
+WITH selected, leaf, l, COUNT { (leaf)-[:CAUSED_BY]->(:Event) } AS inputs
+WHERE inputs = 0
+MATCH (l)<-[:AT]-(peer:Event {kind: 'assign', delta: 'different'})
+WHERE peer.obs <> leaf.obs AND peer.signal = leaf.signal
+  AND peer.edge = leaf.edge AND peer.time_ns = leaf.time_ns AND peer.bit_mask = leaf.bit_mask
+  AND peer.value = leaf.value AND peer.ref_value = leaf.ref_value AND peer.pre_value = leaf.pre_value
+MATCH (other:Obs {n: peer.obs, fail: true})
+WHERE other.test = selected.test AND other.subcase = selected.subcase
+WITH other, leaf, l, peer, inputs, COUNT { (peer)-[:CAUSED_BY]->(:Event) } AS peer_inputs
+WHERE peer_inputs > 0
+RETURN DISTINCT other.id AS other_check, leaf.signal AS signal, leaf.edge AS edge, l.no AS line,
+       inputs, peer_inputs, leaf.n AS selected_event, peer.n AS other_event
+ORDER BY peer_inputs DESC, other_check, selected_event, other_event, line`,
+
   graphPinGroups: `MATCH (o:Obs {fail: true})-[:ROOT_EVENT]->(r:Event)
     RETURN o.test AS test, o.out AS pin, count(DISTINCT o.n) AS fails,
            min(o.n) AS first_obs, min(o.start_edge) AS first_edge, min(r.n) AS sample_root
@@ -1348,4 +1376,6 @@ ORDER BY times DESC LIMIT 10`],
    `MATCH (o:Obs {fail: true})-[:ROOT_EVENT]->(:Event)-[:CAUSED_BY]->*(e:Event)-[:AT]->(l:Line)
 RETURN l.no AS line, l.text AS code, count(DISTINCT o) AS failures
 ORDER BY failures DESC, line ASC LIMIT 10`],
+  ['Recorded differences and inputs for the selected check', Q.recordedDifferences],
+  ['Other checks with inputs for a matching write', Q.compareRecordedWrites],
 ];
