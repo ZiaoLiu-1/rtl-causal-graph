@@ -21,6 +21,14 @@ const VERDICT_OPTIONS = [
   { value: 'spec_clarification', label: 'Spec clarification needed' },
 ];
 
+function centerVerdictNotice(notice) {
+  const body = notice?.closest('.desk-body');
+  if (!body) return;
+  const row = notice.getBoundingClientRect();
+  const viewport = body.getBoundingClientRect();
+  body.scrollTop += row.top + row.height / 2 - (viewport.top + viewport.height / 2);
+}
+
 const CompactSourceRow = React.memo(function CompactSourceRow({ line, onTrail, isOrigin, isFocus }) {
   const tokens = useMemo(() => tokenizeVerilog(line.text), [line.text]);
   const cls = 'ln'
@@ -104,11 +112,11 @@ export function RtlDesk({
   useEffect(() => {
     if (claimResult && revealCheckResult.current) {
       revealCheckResult.current = false;
-      checkedNotice.current?.scrollIntoView({ block: 'center', behavior: 'instant' });
+      centerVerdictNotice(checkedNotice.current);
     }
   }, [claimResult]);
   useEffect(() => {
-    if (verdictSaved) savedNotice.current?.scrollIntoView({ block: 'center', behavior: 'instant' });
+    if (verdictSaved) centerVerdictNotice(savedNotice.current);
   }, [verdictSaved]);
 
   const diagramRef = useRef(null);
@@ -1129,7 +1137,7 @@ export function RtlDesk({
         <div className="desk-footer-meta">
           {step === 'verdict' && verdictError && <span role="alert" className="desk-error">{verdictError}</span>}
           <span>{step === 'verdict'
-            ? (verdictSaved ? 'Verdict recorded' : reason || `Ready to record on ${targetBug.id}`)
+            ? (verdictSaved ? 'Verdict recorded' : claimBusy ? 'Checking citation…' : reason || `Ready to record on ${targetBug.id}`)
             : activeBug ? `Active: ${activeBug.id} (${activeBug.status})` : 'No bug selected'}</span>
         </div>
         {renderPrimaryAction()}
