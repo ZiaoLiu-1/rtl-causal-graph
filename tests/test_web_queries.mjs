@@ -32,6 +32,18 @@ const html = fs.readFileSync(path.join(ROOT, 'web', 'index.html'), 'utf8');
 assert.ok(html.includes("if (wantCase === 'picorv32-m01' && !p.has('sha')"), 'm01 preload must require an explicit ?case=picorv32-m01');
 assert.ok(!html.includes("(!wantCase || wantCase === 'picorv32-m01')"), 'default path must not preload m01');
 
+{
+  const db = new RelateDb();
+  const run = makeRunner(db);
+  const fixture = fs.readFileSync(path.join(ROOT, 'tests', 'comparable_writes_fixture.cypher'), 'utf8');
+  run('Create comparison fixture', fixture, { numeric_owner: true });
+  const peers = run('Compare recorded writes', Q.compareRecordedWrites, { n: 0 });
+  assert.deepEqual(peers.map(row => row.other_check), ['peer-a', 'peer-b']);
+  run('Remove previous samples', "MATCH (w:Event {kind:'assign'}) REMOVE w.pre_value");
+  assert.deepEqual(run('Require complete samples', Q.compareRecordedWrites, { n: 0 }), []);
+  db.free();
+}
+
 const EXPECTED = {
   'picorv32-m06': { tests: 7, failTests: 2, passTests: 5, failObs: 68, bugLine: 1806 },
   'picorv32-m22': { tests: 7, failTests: 7, passTests: 0, failObs: 53, bugLine: 585 },
@@ -271,6 +283,15 @@ for (const c of cases) {
     const rows = run('Recorded differences', Q.recordedDifferences, { n });
     const values = rows.map(row => differenceChecks.columns.map(column => row[column]));
     assert.deepEqual(values, expected, `Recorded input coverage for ${obs}`);
+  }
+  if (c.id === 'picorv32-m01') {
+    const source = failures.find(row => row.id === 'p03_branches:mem_addr:174');
+    const peer = failures.find(row => row.id === 'p03_branches:trap:172');
+    assert.deepEqual(run('Compare incomplete write', Q.compareRecordedWrites, { n: source.n }), [{
+      other_check: peer.id, signal: 'cpu_state', edge: 171, line: 1623,
+      inputs: 0, peer_inputs: 58, selected_event: 953, other_event: 1,
+    }]);
+    assert.deepEqual(run('Compare in reverse', Q.compareRecordedWrites, { n: peer.n }), []);
   }
   const source = new Map(run('source', Q.source).map(line => [line.no, line.text]));
   if (c.id === 'picorv32-m06') {

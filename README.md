@@ -141,6 +141,14 @@ python3 onboard/query.py stores/picorv32-m01.rl onboard/queries/recorded_differe
 
 Each row shows a divergent event and how many of its recorded inputs match or differ from the reference. A null line number means the graph has no source mapping for that event. Zero inputs means the trace stops there and the cause remains unresolved.
 
+In m01, first select the `p03_branches` failure on `mem_addr` at Edge 174. Open **Queries**, choose **Other checks with inputs for a matching write** from **Load example query…**, then click **Run Cypher**. For each divergent register write with a source mapping and no recorded inputs, it looks for another failing check that captured inputs for a matching sample. Run the same query locally with this command.
+
+```bash
+python3 onboard/query.py stores/picorv32-m01.rl onboard/queries/compare_recorded_writes.cypher --param obs=p03_branches:mem_addr:174
+```
+
+The `inputs` column counts recorded inputs in the selected check. `peer_inputs` counts them in `other_check`. Use that check ID as `obs` in the recorded-differences command above to inspect its evidence. The graph's `Event.obs` identifies the observation that owns each record. The comparison requires the same test and subcase, source line, signal, edge, time, bit mask, and previous, actual and reference values. Equal fields can describe distinct write instances. The recorded input edges belong only to the check that captured them.
+
 ## A two-minute tour
 
 The tour uses the workbench tabs in the top bar (**Triage**, **Graph**, **Debug**). Open the [live demo](https://ziaoliu-1.github.io/rtl-causal-graph/?app=1&case=picorv32-m06&view=debug&obsId=p03_branches%3Amem_addr%3A122), or the same address on `127.0.0.1:8000`.

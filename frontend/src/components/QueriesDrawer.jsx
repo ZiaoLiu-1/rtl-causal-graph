@@ -38,7 +38,7 @@ export function QueriesDrawer({
   const queries = store.modsRef.current?.Q;
   const canInspectInputs = !isDv && store.agent?.workflowRole !== 'DV';
   const allExamples = store.modsRef.current?.EXAMPLES || [];
-  const examples = isDv ? [] : canInspectInputs ? allExamples : allExamples.filter(([, q]) => q !== queries?.recordedDifferences);
+  const examples = isDv ? [] : canInspectInputs ? allExamples : allExamples.filter(([, q]) => q !== queries?.recordedDifferences && q !== queries?.compareRecordedWrites);
   const visibleLog = isDv ? store.qlog.filter(q => q.roleScope === 'dv') : store.qlog;
   const [input, setInput] = useState('');
   const [emptyOriginReceipt, setEmptyOriginReceipt] = useState(null);
