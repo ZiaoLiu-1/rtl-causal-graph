@@ -790,10 +790,10 @@ export function DebuggerView({
                   </button>
                 </form>
                 {canConfigureModel(agent) && !agent.keySource && (
-                  <p className="ask-key-note">
-                    The AI agent needs your OpenAI key.{' '}
-                    <button type="button" className="link-btn" onClick={onOpenModel}>Add it under Model.</button>
-                  </p>
+                  <div className="ask-key-note">
+                    <span>Guided answers work now. For free-form answers from the AI agent, add your OpenAI key.</span>
+                    <button type="button" className="btn sm primary" onClick={onOpenModel}>Add OpenAI key</button>
+                  </div>
                 )}
                 {askResult && guidedStep === 0 && (
                   <div className="ask-answer-card" id="tour-panel" ref={answerRef}>

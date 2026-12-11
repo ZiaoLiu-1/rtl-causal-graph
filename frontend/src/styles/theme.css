@@ -978,7 +978,7 @@ html[data-theme="dark"] .probe-pill {
   font-size: 0.8125rem; line-height: 1.55; text-wrap: pretty;
 }
 
-.reveal-note {
+.reveal-note, .ask-key-note {
   padding: 11px 15px; border-radius: var(--radius-md);
   background: var(--decision-tint); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--decision) 35%, transparent);
   font-size: 0.8rem; color: var(--ink);
@@ -1180,8 +1180,9 @@ html[data-theme="dark"] .probe-pill {
   background: var(--surface-2); font: 600 0.7rem var(--mono); color: var(--ink-2);
 }
 .agent-badge.live { background: var(--expected-tint); color: var(--expected-ink); }
-.ask-key-note { margin: 0; color: var(--ink-2); font-size: 0.8125rem; }
-.ask-key-note .link-btn { padding: 0; }
+.ask-key-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.ask-key-note > span { flex: 1 1 12rem; }
+.ask-key-note .btn { flex: none; margin-left: auto; }
 .ask-form { display: flex; gap: 8px; }
 .ask-form input {
   min-width: 0; flex: 1 1 auto; padding: 8px 12px; border-radius: var(--radius-sm);
