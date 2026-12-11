@@ -24,6 +24,10 @@ async function modelRequest(method, path, body) {
   return { ok: r.ok, status: r.status, res };
 }
 
+export function canConfigureModel(agent) {
+  return agent.local && agent.model !== SCRIPTED && agent.workflowRole !== 'DV';
+}
+
 export function modelLabel(agent) {
   if (!agent.local) return 'local server only';
   if (agent.model === SCRIPTED) return 'scripted';
@@ -55,7 +59,8 @@ export function ModelPanel({ open, setOpen, agent, onStatus }) {
   }, [open]);
 
   const label = modelLabel(agent);
-  const live = agent.local && agent.model !== SCRIPTED && agent.workflowRole !== 'DV';
+  const live = canConfigureModel(agent);
+  const needsKey = live && !agent.keySource;
   const suggested = agent.suggestedModels || [];
 
   const testConnection = async () => {
@@ -122,7 +127,7 @@ export function ModelPanel({ open, setOpen, agent, onStatus }) {
       <button
         type="button"
         id="model-control"
-        className="btn sm model-pill"
+        className={`btn sm model-pill${needsKey ? ' primary' : ''}`}
         data-state={!agent.local ? 'hosted' : agent.keySource ? 'key' : 'nokey'}
         aria-expanded={open}
         aria-controls="model-panel"
@@ -130,7 +135,9 @@ export function ModelPanel({ open, setOpen, agent, onStatus }) {
         title="Model for the Ask agent"
       >
         <Cpu size={13} strokeWidth={1.75} aria-hidden="true" />
-        <span>Model: <strong id="model-status">{label}</strong></span>
+        {needsKey
+          ? <strong id="model-status">Add OpenAI key</strong>
+          : <span>Model: <strong id="model-status">{label}</strong></span>}
       </button>
 
       {open && (

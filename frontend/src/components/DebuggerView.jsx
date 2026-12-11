@@ -1,3 +1,4 @@
+import { canConfigureModel } from './ModelPanel.jsx';
 import { ModelClaim } from './ModelClaim.jsx';
 import { auditedGuardReceipt, classifyTraceEndpoint, formatAuditedGuard, formatTraceUncertainty, traceArchiveContext } from '../engine/traceEvidence.js';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -788,6 +789,12 @@ export function DebuggerView({
                     <Send size={13} /> {agent.busy ? 'Running…' : 'Ask'}
                   </button>
                 </form>
+                {canConfigureModel(agent) && !agent.keySource && (
+                  <p className="ask-key-note">
+                    The AI agent needs your OpenAI key.{' '}
+                    <button type="button" className="link-btn" onClick={onOpenModel}>Add it under Model.</button>
+                  </p>
+                )}
                 {askResult && guidedStep === 0 && (
                   <div className="ask-answer-card" id="tour-panel" ref={answerRef}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>

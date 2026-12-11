@@ -1180,6 +1180,8 @@ html[data-theme="dark"] .probe-pill {
   background: var(--surface-2); font: 600 0.7rem var(--mono); color: var(--ink-2);
 }
 .agent-badge.live { background: var(--expected-tint); color: var(--expected-ink); }
+.ask-key-note { margin: 0; color: var(--ink-2); font-size: 0.8125rem; }
+.ask-key-note .link-btn { padding: 0; }
 .ask-form { display: flex; gap: 8px; }
 .ask-form input {
   min-width: 0; flex: 1 1 auto; padding: 8px 12px; border-radius: var(--radius-sm);
@@ -2285,7 +2287,7 @@ html[data-theme="dark"] .delta-unknown { color: #fb923c; }
 /* Model control: key, model and connection test for the local server's Ask agent */
 .model-control { position: relative; }
 .model-pill strong { font-weight: 600; }
-.model-pill[data-state="nokey"] strong { color: var(--decision-ink); }
+.model-pill[data-state="nokey"]:not(.primary) strong { color: var(--decision-ink); }
 .model-panel {
   position: fixed; top: 66px; right: 16px; z-index: 60;
   width: min(420px, calc(100vw - 32px)); max-height: calc(100vh - 90px); overflow: auto;
