@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowLeftRight, Compass, Database, FileCode2, FileJson, GitBranch, Layers, Moon, Sun, Terminal } from 'lucide-react';
+import { ArrowLeftRight, Compass, Database, FileCode2, FileJson, GitBranch, Layers, Terminal } from 'lucide-react';
 import { fmt } from '../engine/runtime.js';
 
 const SPRING_SNAPPY = { type: 'spring', stiffness: 420, damping: 36, mass: 0.85 };
@@ -23,16 +23,12 @@ export function Header({
   onSelectCase,
   reveal,
   onToggleReveal,
-  theme,
-  onToggleTheme,
   totalQueries,
   queryBump,
   queriesOpen,
   onToggleQueries,
   onStartTour,
   ready,
-  counts,
-  buildMs,
   activeCase,
   onBackHome,
   onOpenImportPacket,
@@ -136,18 +132,6 @@ export function Header({
               </motion.span>
             </button>
           )}
-
-          <span
-            className="engine-pill"
-            id="engine"
-            data-ready={ready ? '1' : undefined}
-            title={ready
-              ? `Relate WASM in-tab (${(buildMs / 1000).toFixed(1)} s)`
-              : 'Initializing Relate WASM'}
-          >
-            <span className="engine-dot" aria-hidden="true" />
-            <span>{ready ? <><span className="engine-prefix">Relate </span>WASM</> : 'Loading…'}</span>
-          </span>
         </div>
       </header>
     );
@@ -293,29 +277,6 @@ export function Header({
             {fmt(totalQueries)}
           </motion.span>
         </button>
-
-        <button
-          type="button"
-          id="theme-toggle"
-          className="btn icon-only"
-          onClick={onToggleTheme}
-          aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark oscilloscope theme'}
-          title={theme === 'dark' ? 'Switch to Daylight Light' : 'Switch to Oscilloscope Dark'}
-        >
-          {theme === 'dark' ? <Sun size={15} strokeWidth={1.75} /> : <Moon size={15} strokeWidth={1.75} />}
-        </button>
-
-        <span
-          className="engine-pill"
-          id="engine"
-          data-ready={ready ? '1' : undefined}
-          title={ready
-            ? `Relate WASM in-tab: ${fmt(counts.nodes)} nodes, ${fmt(counts.rels)} relationships (${(buildMs / 1000).toFixed(1)} s)`
-            : 'Initializing Relate WASM'}
-        >
-          <span className="engine-dot" aria-hidden="true" />
-          <span>{ready ? <><span className="engine-prefix">Relate </span>WASM</> : 'Loading…'}</span>
-        </span>
       </div>
     </header>
   );

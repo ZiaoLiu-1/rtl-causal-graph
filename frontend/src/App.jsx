@@ -1320,16 +1320,12 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
           }}
           reveal={store.reveal}
           onToggleReveal={store.setReveal}
-          theme={theme}
-          onToggleTheme={toggleTheme}
           totalQueries={store.totalQueries}
           queryBump={store.queryBump}
           queriesOpen={queriesOpen}
           onToggleQueries={() => setQueriesOpen(v => !v)}
           onStartTour={() => { setDesk('classic'); setTourOpen(true); }}
           ready={store.ready}
-          counts={store.counts}
-          buildMs={store.buildMs}
           activeCase={store.activeCase}
           onBackHome={onBackHome}
           onOpenImportPacket={() => setHandoffModal({ open: true, mode: 'import', obs: null, includeInternalPath: true })}
