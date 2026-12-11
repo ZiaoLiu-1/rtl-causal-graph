@@ -53,10 +53,9 @@ export function Header({
           title={onBackHome ? 'Return to Hero landing page' : undefined}
         >
           <span className="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 26 16" width="22" height="14">
-              <path d="M1 12H6V4H13V12H19V4H25" fill="none" stroke="currentColor" strokeOpacity="0.4" strokeWidth="1.5" />
-              <path d="M13 12C15 8.5 16.5 6 19 4" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
-              <circle cx="19" cy="4" r="2.2" fill="currentColor" />
+            <svg viewBox="0 0 28 22" width="27" height="22" fill="none">
+              <path d="M2 14h6V5h7v12h6V9h4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+              <circle cx="25" cy="9" r="2.25" fill="#ffae76" />
             </svg>
           </span>
           <span className="brand-names">
@@ -146,11 +145,10 @@ export function Header({
         title={onBackHome ? 'Return to Hero landing page' : undefined}
       >
         <span className="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 26 16" width="22" height="14">
-            <path d="M1 12H6V4H13V12H19V4H25" fill="none" stroke="currentColor" strokeOpacity="0.4" strokeWidth="1.5" />
-            <path d="M13 12C15 8.5 16.5 6 19 4" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
-            <circle cx="19" cy="4" r="2.2" fill="currentColor" />
-          </svg>
+          <svg viewBox="0 0 28 22" width="27" height="22" fill="none">
+              <path d="M2 14h6V5h7v12h6V9h4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+              <circle cx="25" cy="9" r="2.25" fill="#ffae76" />
+            </svg>
         </span>
         <span className="brand-names">
           <span className="brand-name">RTL Causal Graph</span>

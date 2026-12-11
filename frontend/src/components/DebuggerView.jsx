@@ -4,7 +4,7 @@ import { auditedGuardReceipt, classifyTraceEndpoint, formatAuditedGuard, formatT
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
-  BookmarkCheck, Check, Copy, FileCode2, FlaskConical, Maximize2, Pin, Plus,
+  Activity, BookmarkCheck, Check, ChevronRight, Copy, FolderOpen, FileCode2, FlaskConical, Maximize2, Pin, Plus,
   RotateCcw, Search, Send, Share2, ShieldAlert, Sparkles, X,
 } from 'lucide-react';
 import {
@@ -523,7 +523,7 @@ export function DebuggerView({
         <div className="rail-head">
           <div className="rail-top-row">
             <p className="rail-sum" id="fail-summary">
-              {failTestCount} of {testSummary.length} tests fail ({fmt(fails.length)} checks)
+              {failTestCount} of {testSummary.length} tests fail <span className="rail-summary-count">({fmt(fails.length)} checks)</span>
             </p>
             <button type="button" className="btn xs" onClick={onOpenTestModal} title="Add an RV32I test">
               <Plus size={12} /> Test
@@ -560,7 +560,7 @@ export function DebuggerView({
             return (
               <div key={g.key} className="rail-group">
                 <div className="rail-group-head">
-                  <span>{g.key}</span>
+                  <span className="tree-group-name"><FolderOpen size={14} aria-hidden="true" />{g.key}</span>
                   <span className="rail-group-cnt">{fmt(g.items.length)} failing</span>
                 </div>
                 {shown.map(item => (
@@ -568,9 +568,14 @@ export function DebuggerView({
                     key={item.n}
                     type="button"
                     className={`frow${item.n === sel ? ' is-selected' : ''}`}
-                    onClick={() => selectObs(item.n)}
+                    onClick={event => {
+                      selectObs(item.n);
+                      if (window.matchMedia('(max-width: 1119px)').matches) {
+                        event.currentTarget.closest('.debug-view')?.scrollTo({ top: 0 });
+                      }
+                    }}
                   >
-                    <span className="frow-pin">{item.out}</span>
+                    <span className="frow-pin"><ChevronRight size={11} aria-hidden="true" />{item.out}</span>
                     <span className="frow-edge">Edge {item.edge}</span>
                     <span className="frow-vals">
                       got <span className="val-bad">{bare(item.actual)}</span>, exp <span className="val-exp">{bare(item.expected)}</span>
@@ -733,6 +738,20 @@ export function DebuggerView({
         ) : (
           <>
             <div id="failure" className="failure-card">
+              <h2 className="observed-mismatch">
+                <span className="observed-pin"><Activity size={20} aria-hidden="true" /> <span className="mono">{f.out}</span></span>
+                <span className="observed-value"><span className="value-label">read</span> <span className="val-bad">{hexv(f.actual)}</span></span>
+                <span className="observed-edge">Edge {f.edge}</span>{' '}
+                <span className="observed-value expected-value"><span className="value-label">expected</span> <span className="val-exp">{hexv(f.expected)}</span></span>
+              </h2>
+              <p className="facts">
+                Test <code className="mono">{f.test}</code>
+                {f.rel_edge != null ? `, ${f.rel_edge} edges into ${f.subcase}` : ''} ·{' '}
+                <strong>{formatSamplePhase(f.time_ns)}</strong>.{' '}
+                {failBits.length
+                  ? `${failBits.length === 1 ? `Bit ${failBits[0]} differs` : `Bits ${failBits.join(', ')} differ`} (mask ${hexv(f.diff_mask)}).`
+                  : ''}
+              </p>
               <p data-testid="debug-explainer" className="debug-explainer">
                 A test failed: this output differs from a known-good reference run. The highlighted line on the right is the write the Relate graph traces the wrong value back to.
               </p>
@@ -746,10 +765,10 @@ export function DebuggerView({
                 {activeCase?.has_planted_diff && !activeCase.custom && !activeCase.embedded && (
                   <button type="button" className="btn xs" aria-pressed={reveal}
                     onClick={() => store.setReveal(!reveal)}>
-                    1  Show the planted bug
+                    <span className="step-index">1</span> Show the planted bug
                   </button>
                 )}
-                <button type="button" className="btn xs" onClick={onOpenOriginQuery}>2  Run the Cypher behind this</button>
+                <button type="button" className="btn xs" onClick={onOpenOriginQuery}><span className="step-index">2</span> Run the Cypher behind this</button>
                 <button type="button" className="btn xs" onClick={() => {
                   if (!agent.local) {
                     onOpenModel();
@@ -757,7 +776,7 @@ export function DebuggerView({
                   }
                   askInputRef.current?.scrollIntoView({ block: 'center' });
                   askInputRef.current?.focus({ preventScroll: true });
-                }}>3  Ask the AI agent</button>
+                }}><span className="step-index">3</span> Ask the AI agent</button>
               </div>
               <section className="ask-bar" aria-label="Ask the graph agent">
                 <div className="ask-top">
@@ -817,18 +836,7 @@ export function DebuggerView({
                   </div>
                 )}
               </section>
-              <h2>
-                <span className="mono">{f.out}</span> read <span className="val-bad">{hexv(f.actual)}</span> at Edge {f.edge}, expected{' '}
-                <span className="val-exp">{hexv(f.expected)}</span>
-              </h2>
-              <p className="facts">
-                Test <code className="mono">{f.test}</code>
-                {f.rel_edge != null ? `, ${f.rel_edge} edges into ${f.subcase}` : ''} ·{' '}
-                <strong>{formatSamplePhase(f.time_ns)}</strong>.{' '}
-                {failBits.length
-                  ? `${failBits.length === 1 ? `Bit ${failBits[0]} differs` : `Bits ${failBits.join(', ')} differ`} (mask ${hexv(f.diff_mask)}).`
-                  : ''}
-              </p>
+
               <p className="plain-summary">{plainEnglishFailure(f, failBits)}</p>
             </div>
 
@@ -909,11 +917,11 @@ export function DebuggerView({
                   <span className="control-key">control guard</span>
                 </div>
               </div>
+              <div ref={diagramRef} className="diagram-host" hidden={timingMode !== 'wave'} />
+              <div ref={coneRef} className="diagram-host" hidden={timingMode !== 'cone'} />
               <p className="wave-phase-caption">
                 Edge timestamps mark rising-edge start; offline output comparison samples 1 ps before the next rising edge (pre-posedge).
               </p>
-              <div ref={diagramRef} className="diagram-host" hidden={timingMode !== 'wave'} />
-              <div ref={coneRef} className="diagram-host" hidden={timingMode !== 'cone'} />
 
               {/* Editable Cycle Window over existing WaveSample rows (e.g. E169–E174) */}
               <div className="wave-window-box" id="wave-window-box">
@@ -1600,7 +1608,9 @@ export function DebuggerView({
       {/* RIGHT PANE: Synced Verilog Source Viewer */}
       <section className="source-pane" aria-label="Synced Verilog source">
         <div className="source-head">
-          <span className="source-file">project.v</span>
+          <span className="source-file"><FileCode2 size={15} aria-hidden="true" /> project.v
+            {focusEv?.line != null && <span className="source-location">L{focusEv.line}</span>}
+          </span>
           <div className="source-controls">
             <span><span style={{ color: 'var(--path)' }}>■</span> on path</span>
             <span><span style={{ color: 'var(--decision)' }}>▮</span> top 10</span>
