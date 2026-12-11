@@ -1676,7 +1676,7 @@ export function useRelateStore(initialWorkflowRole = 'DV') {
             : 'python3 agent/server.py',
           created_at: '',
         };
-        applyWorkflowStateToWasm({
+        const seeded = applyWorkflowStateToWasm({
           case_id: c.id,
           workspace_exists: false,
           default_revision: localRev,
@@ -1689,6 +1689,10 @@ export function useRelateStore(initialWorkflowRole = 'DV') {
           dv_clusters: localClusters,
           revisions: [], bugs: [], verdicts: [], counterfactuals: [], fixes: [], runs: [],
         }, { logViews: true, force: true });
+        // Static cases use this empty-workspace projection as their final DV/RTL view.
+        if (seeded && (c.embedded || !serverOnlineRef.current)) {
+          setWorkflowStateRole(workflowProjectionRoleRef.current);
+        }
       }
       snapRef.current.ready = true;
       setReady(true);
