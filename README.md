@@ -133,6 +133,14 @@ In the live demo it is in **Queries** under **Load example query…**, marked as
 
 "Divergent" compares each recorded event with the same signal in the golden run, so it needs a golden reference. A line in this table is a place to look, not proof of cause: see [What the evidence does and does not show](#what-the-evidence-does-and-does-not-show).
 
+If the origin query returns no rows, click **Inspect recorded differences** beside its receipt in **Queries**. The same diagnostic runs locally:
+
+```bash
+python3 onboard/query.py stores/picorv32-m01.rl onboard/queries/recorded_differences.cypher --param obs=p03_branches:trap:172
+```
+
+Each row shows a divergent event and how many of its recorded inputs match or differ from the reference. A null line number means the graph has no source mapping for that event. Zero inputs means the trace stops there and the cause remains unresolved.
+
 ## A two-minute tour
 
 The tour uses the workbench tabs in the top bar (**Triage**, **Graph**, **Debug**). Open the [live demo](https://ziaoliu-1.github.io/rtl-causal-graph/?app=1&case=picorv32-m06&view=debug&obsId=p03_branches%3Amem_addr%3A122), or the same address on `127.0.0.1:8000`.

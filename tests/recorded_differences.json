@@ -1,0 +1,30 @@
+{
+  "columns": ["signal", "edge", "line", "inputs", "matching_inputs", "differing_inputs"],
+  "cases": {
+    "picorv32-m01": {
+      "p03_branches:trap:172": [
+        ["trap", 172, null, 1, 0, 1],
+        ["cpu_state", 171, 1623, 58, 57, 1],
+        ["instr_blt", 170, 1042, 0, 0, 0]
+      ],
+      "p03_branches:mem_addr:174": [
+        ["mem_addr", 174, null, 1, 0, 1],
+        ["mem_addr", 174, null, 2, 1, 1],
+        ["trap", 173, null, 1, 0, 1],
+        ["cpu_state", 171, 1623, 0, 0, 0]
+      ]
+    },
+    "picorv32-m06": {
+      "p03_branches:mem_addr:122": [
+        ["mem_addr", 122, 575, 14, 13, 1],
+        ["reg_out", 121, 1806, 3, 3, 0],
+        ["reg_out", 120, 1806, 0, 0, 0]
+      ]
+    },
+    "picorv32-m22": {
+      "p01_alu:mem_instr:103": [
+        ["mem_instr", 103, 585, 3, 3, 0]
+      ]
+    }
+  }
+}

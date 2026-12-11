@@ -2173,7 +2173,7 @@ export function useRelateStore(initialWorkflowRole = 'DV') {
       const last = qlogRef.current[qlogRef.current.length - 1];
       if (last && last.cypher === q) last.table = rows.slice(0, 25);
       setQueryBump(n => n + 1);
-      return { ok: true, rows };
+      return { ok: true, rows, receipt: last };
     } catch (err) {
       const errMsg = String(err?.message || err);
       logQuery('Your query', q, performance.now() - started, 0, params);

@@ -23,6 +23,7 @@ const wasmBytes = fs.readFileSync(path.join(ROOT, 'web', 'vendor', 'relate', 're
 initSync({ module: wasmBytes });
 
 const cases = JSON.parse(fs.readFileSync(path.join(ROOT, 'web', 'cases.json'), 'utf8'));
+const differenceChecks = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests', 'recorded_differences.json'), 'utf8'));
 assert.equal(cases[0].id, 'picorv32-m06', 'Wrong-address case (m06) must be the default first case');
 const html = fs.readFileSync(path.join(ROOT, 'web', 'index.html'), 'utf8');
 assert.ok(html.includes("if (wantCase === 'picorv32-m01' && !p.has('sha')"), 'm01 preload must require an explicit ?case=picorv32-m01');
@@ -262,6 +263,12 @@ for (const c of cases) {
     queryLog.push({ name, params, sampleRows }));
 
   const failures = run('failures', Q.failures);
+  for (const [obs, expected] of Object.entries(differenceChecks.cases[c.id])) {
+    const { n } = failures.find(row => row.id === obs);
+    const rows = run('Recorded differences', Q.recordedDifferences, { n });
+    const values = rows.map(row => differenceChecks.columns.map(column => row[column]));
+    assert.deepEqual(values, expected, `Recorded input coverage for ${obs}`);
+  }
   const source = new Map(run('source', Q.source).map(line => [line.no, line.text]));
   if (c.id === 'picorv32-m06') {
     const observation = failures.find(row => row.id === 'p03_branches:mem_addr:122');

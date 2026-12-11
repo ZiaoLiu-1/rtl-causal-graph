@@ -35,9 +35,13 @@ export function QueriesDrawer({
 }) {
   const isDv = desk === 'dv';
   const isRtl = desk === 'rtl';
-  const examples = isDv ? [] : (store.modsRef.current?.EXAMPLES || []);
+  const queries = store.modsRef.current?.Q;
+  const canInspectInputs = !isDv && store.agent?.workflowRole !== 'DV';
+  const allExamples = store.modsRef.current?.EXAMPLES || [];
+  const examples = isDv ? [] : canInspectInputs ? allExamples : allExamples.filter(([, q]) => q !== queries?.recordedDifferences);
   const visibleLog = isDv ? store.qlog.filter(q => q.roleScope === 'dv') : store.qlog;
   const [input, setInput] = useState('');
+  const [emptyOriginReceipt, setEmptyOriginReceipt] = useState(null);
   const [copiedIdx, setCopiedIdx] = useState(null);
   const listRef = useRef(null);
 
@@ -61,6 +65,17 @@ export function QueriesDrawer({
       listRef.current.scrollTop = listRef.current.scrollHeight;
     }
   }, [open, highlightIndex, store.queryBump]);
+
+  useEffect(() => {
+    setEmptyOriginReceipt(null);
+  }, [store.activeCase?.id, store.sel, desk]);
+
+  const runConsoleQuery = cypher => {
+    const result = store.runCustomQuery(cypher);
+    const emptyOrigin = canInspectInputs && store.sel != null && cypher.trim() === queries?.divergenceOrigin
+      && result.ok && result.rows.length === 0;
+    setEmptyOriginReceipt(emptyOrigin ? result.receipt : null);
+  };
 
   const handleCopy = async (text, key) => {
     if (await copyToClipboard(text)) {
@@ -192,6 +207,17 @@ export function QueriesDrawer({
                       {plural(q.rows, 'row', 'rows')} returned in {q.ms < 10 ? q.ms.toFixed(1) : fmt(Math.round(q.ms))} ms
                     </div>
                   )}
+                  {q === emptyOriginReceipt && canInspectInputs && store.ready && store.sel != null &&
+                    q.caseId === store.activeCase?.id && q.params?.n === store.sel && (
+                      <div className="query-input-coverage">
+                        <p>The origin query needs at least one recorded input and all recorded inputs must match the reference.
+                          Missing inputs leave the cause unresolved.</p>
+                        <button type="button" className="btn xs" onClick={() => {
+                          setInput(queries.recordedDifferences);
+                          runConsoleQuery(queries.recordedDifferences);
+                        }}>Inspect recorded differences</button>
+                      </div>
+                    )}
                   {q.table && q.table.length > 0 && (
                     <div style={{ overflowX: 'auto', marginTop: 4 }}>
                       <table className="cf-table">
@@ -237,11 +263,11 @@ export function QueriesDrawer({
                   spellCheck={false}
                   value={input}
                   onChange={e => setInput(e.target.value)}
-                  onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); store.runCustomQuery(input); } }}
+                  onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); runConsoleQuery(input); } }}
                   placeholder="Type a read-only Cypher query (MATCH … RETURN …)…"
                 />
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <button type="button" className="btn sm primary" onClick={() => store.runCustomQuery(input)}>
+                  <button type="button" className="btn sm primary" onClick={() => runConsoleQuery(input)}>
                     <Play size={13} /> Run Cypher
                   </button>
                   <select

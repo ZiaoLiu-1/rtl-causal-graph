@@ -1272,7 +1272,7 @@ html[data-theme="dark"] .probe-pill {
   display: grid; gap: 10px; align-content: start;
 }
 .q-item {
-  padding: 11px 13px; border-radius: var(--radius-md);
+  min-width: 0; padding: 11px 13px; border-radius: var(--radius-md);
   background: var(--code-bg); box-shadow: inset 0 0 0 1px var(--rule); display: grid; gap: 6px;
 }
 .q-item.is-hi { box-shadow: inset 0 0 0 1.5px var(--path), 0 0 0 3px var(--path-tint); }
@@ -1283,6 +1283,7 @@ html[data-theme="dark"] .probe-pill {
 .cy-p { color: var(--cy-p); }
 .cy-c { color: var(--tok-c); }
 .q-meta { font: 400 0.7rem var(--mono); color: var(--ink-3); }
+.query-input-coverage p { margin: 0 0 6px; font-size: 0.8rem; color: var(--ink-2); }
 .q-err { font: 500 0.74rem var(--mono); color: var(--wrong-ink); }
 .q-console {
   padding: 14px 18px; border-top: 1px solid var(--rule); background: var(--ground); display: grid; gap: 9px;
