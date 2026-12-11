@@ -14,6 +14,47 @@ import {
 
 const SPRING_SNAPPY = { type: 'spring', stiffness: 420, damping: 36, mass: 0.85 };
 
+// Only render calibrated ticks for an explicitly sized, literal packed output in
+// the recorded top module. A hexadecimal digit alone gives no port width.
+function declaredPackedWidth(lines, top, signal) {
+  if (!top || !signal) return null;
+  let inTop = false;
+  for (const line of lines) {
+    const text = strip(line.text);
+    const module = /^module\s+(\w+)\b/.exec(text);
+    if (module) inTop = module[1] === top;
+    if (!inTop) continue;
+    if (/^endmodule\b/.test(text)) break;
+    const port = /^output\s+(?:(?:reg|wire|logic|signed|unsigned)\s+)*\[\s*(\d+)\s*:\s*0\s*\]\s*(\w+)\s*[,;)]$/.exec(text);
+    if (port && port[2] === signal) return Number(port[1]) + 1;
+  }
+  return null;
+}
+
+function SignalWord({ value, reference, label, width, expected = false }) {
+  const digits = bare(value);
+  const comparable = /^0x[0-9a-f]+$/i.test(String(value)) && /^0x[0-9a-f]+$/i.test(String(reference))
+    && digits.length === bare(reference).length && width === digits.length * 4 && width <= 64;
+  const peer = comparable ? bare(reference) : '';
+  return (
+    <span className={expected ? 'observed-value expected-value' : 'observed-value'}>
+      <span className="value-label">{label}</span>{' '}
+      <span className={expected ? 'val-exp' : 'val-bad'}>{hexv(value)}</span>
+      {comparable && (
+        <span className="bit-rail" aria-hidden="true">
+          {Array.from(digits, (digit, i) => {
+            const nibble = parseInt(digit, 16);
+            const delta = nibble ^ parseInt(peer[i], 16);
+            return <span className="bit-nibble" key={i}>
+              {[8, 4, 2, 1].map(mask => <i key={mask} className={[(nibble & mask) && 'high', (delta & mask) && 'different'].filter(Boolean).join(' ')} />)}
+            </span>;
+          })}
+        </span>
+      )}
+    </span>
+  );
+}
+
 const SourceLineRow = React.memo(function SourceLineRow({
   line, hot, heat, onTrail, isOrigin, isFocus, isPlanted, flashKey, notes,
 }) {
@@ -127,6 +168,10 @@ export function DebuggerView({
   const codeRef = useRef(null);
 
   const f = failByN.get(sel) || null;
+  const packedWidth = useMemo(
+    () => declaredPackedWidth(lines, meta?.top, f?.out),
+    [lines, meta?.top, f?.out],
+  );
   const originTarget = path.length ? path[path.length - 1] : null;
   const focusEv = byN.get(focus) || null;
 
@@ -740,9 +785,9 @@ export function DebuggerView({
             <div id="failure" className="failure-card">
               <h2 className="observed-mismatch">
                 <span className="observed-pin"><Activity size={20} aria-hidden="true" /> <span className="mono">{f.out}</span></span>
-                <span className="observed-value"><span className="value-label">read</span> <span className="val-bad">{hexv(f.actual)}</span></span>
+                <SignalWord width={packedWidth} value={f.actual} reference={f.expected} label="read" />
                 <span className="observed-edge">Edge {f.edge}</span>{' '}
-                <span className="observed-value expected-value"><span className="value-label">expected</span> <span className="val-exp">{hexv(f.expected)}</span></span>
+                <SignalWord width={packedWidth} value={f.expected} reference={f.actual} label="expected" expected />
               </h2>
               <p className="facts">
                 Test <code className="mono">{f.test}</code>

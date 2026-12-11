@@ -53,10 +53,7 @@ export function Header({
           title={onBackHome ? 'Return to Hero landing page' : undefined}
         >
           <span className="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 28 22" width="27" height="22" fill="none">
-              <path d="M2 14h6V5h7v12h6V9h4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-              <circle cx="25" cy="9" r="2.25" fill="#ffae76" />
-            </svg>
+            <img src="favicon.svg" width="36" height="32" alt="" />
           </span>
           <span className="brand-names">
             <span className="brand-name">RTL Causal Graph</span>
@@ -145,10 +142,7 @@ export function Header({
         title={onBackHome ? 'Return to Hero landing page' : undefined}
       >
         <span className="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 28 22" width="27" height="22" fill="none">
-              <path d="M2 14h6V5h7v12h6V9h4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-              <circle cx="25" cy="9" r="2.25" fill="#ffae76" />
-            </svg>
+          <img src="favicon.svg" width="36" height="32" alt="" />
         </span>
         <span className="brand-names">
           <span className="brand-name">RTL Causal Graph</span>

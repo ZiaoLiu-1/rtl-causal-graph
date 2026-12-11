@@ -52,20 +52,22 @@ class PagesTreeTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             for file in (
                 "index.html", "media/m06-live-claim-check.mp4", ".nojekyll", "LICENSE", "LICENSE.txt",
-                "assets/landing.css", "assets/rtl-chip.svg", "favicon.svg",
+                "assets/landing.css", "assets/scope.css", "assets/scope.js", "favicon.svg",
                 "vendor/relate/relate_bg.wasm", *NOTICE_FILES,
             ):
                 with self.subTest(file=file):
                     self.assertTrue((site / file).is_file())
             # Landing assets are served from the same tree under the Pages project subpath.
             index = (site / "index.html").read_text(encoding="utf-8")
-            stylesheet = site / "assets/landing.css"
-            self.assertIn("assets/landing.css", index)
-            css_urls = re.findall(r"""url\(\s*['"]?([^)'"]+)['"]?\s*\)""", stylesheet.read_text())
-            self.assertTrue(any(url.endswith("rtl-chip.svg") for url in css_urls))
-            for url in css_urls:
-                with self.subTest(landing_asset=url):
-                    self.assertTrue((stylesheet.parent / url).is_file())
+            for asset in ("landing.css", "scope.css", "scope.js"):
+                with self.subTest(landing_asset=asset):
+                    self.assertIn("assets/" + asset, index)
+            for filename in ("landing.css", "scope.css"):
+                stylesheet = site / "assets" / filename
+                css_urls = re.findall(r"""url\(\s*['"]?([^)'"\s]+)['"]?\s*\)""", stylesheet.read_text())
+                for url in css_urls:
+                    with self.subTest(stylesheet=filename, url=url):
+                        self.assertTrue((stylesheet.parent / url).is_file())
             for font in set(re.findall(r"fonts/[\w-]+\.woff2", index)):
                 with self.subTest(font=font):
                     self.assertTrue((site / font).is_file())
@@ -87,21 +89,54 @@ class PagesTreeTest(unittest.TestCase):
             table = case[name]
             return (dict(zip(table["cols"], values)) for values in table["rows"])
 
+        embedded = re.search(r"<script[^>]*data-scope-samples[^>]*>(.*?)</script>", index, re.DOTALL)
+        self.assertIsNotNone(embedded)
+        samples = json.loads(embedded.group(1))
+        edges = list(range(119, 124))
+        captured = {row["edge"]: row for row in rows("wave") if row["test"] == "p03_branches"}
+        expected = []
+        for edge in edges:
+            row = captured[edge]
+            expected.append({
+                "edge": edge,
+                "time_ns": row["time_ns"],
+                "mem_valid": int(row["mem_valid"], 16),
+                "actual": f"0x{int(row['mem_addr'], 16):02x}",
+                "reference": f"0x{int(row['exp_mem_addr'], 16):02x}",
+            })
+        self.assertEqual(samples, expected)
+
+        scale = re.search(r'<div class="scope-scale"[^>]*>(.*?)</div>', index, re.DOTALL)
+        self.assertIsNotNone(scale)
+        self.assertEqual(re.findall(r">E(\d+)<", scale.group(1)), [str(edge) for edge in edges])
+        self.assertIn('class="is-current">E122<', scale.group(1))
+        for name in ("actual", "reference"):
+            before, after = (samples[n][name] for n in (0, 3))
+            self.assertEqual([s[name] for s in samples], [before] * 3 + [after] * 2)
+            for suffix, value in (("before", before), ("after", after)):
+                self.assertIn(f'class="scope-{name[0]}-{suffix}">{value}<', index)
+            self.assertIn(f'data-scope-{name}>{after}<', index)
+        self.assertIn('data-scope-time>E122 · 1210 ns<', index)
+        self.assertRegex(index, r'<input[^>]*class="scope-slider"[^>]*min="119" max="123" step="1" value="122"')
         chart = re.search(r'<svg\b[^>]*\bid="m06-waveform".*?</svg>', index, re.DOTALL)
         self.assertIsNotNone(chart)
         svg = ElementTree.fromstring(chart.group())
-        # Each address-bus row labels two consecutive constant runs, across five samples.
-        axis = [int(node.text) for node in svg.findall(".//g[@class='axis-label']/text")]
-        labels = [node.text.strip() for node in svg.findall(".//g[@class='bus-values']/text")]
-        self.assertEqual(axis, list(range(119, 124)))
-        self.assertEqual(len(labels), 4)
-        samples = {row["edge"]: row for row in rows("wave") if row["test"] == "p03_branches"}
-        for signal, displayed in (("mem_addr", labels[:2]), ("exp_mem_addr", labels[2:])):
-            with self.subTest(signal=signal):
-                expected = [int(samples[edge][signal], 16) for edge in axis]
-                before, after = (int(value, 16) for value in displayed)
-                self.assertEqual([before] * 3 + [after] * 2, expected)
+        self.assertEqual([s["mem_valid"] for s in samples], [1, 1, 0, 1, 1])
+        self.assertEqual(svg.find(".//path[@class='scope-valid-line']").get("d"), "M0 9H400V22H600V9H1000")
 
+        failure = next(r for r in rows("obs") if r["id"] == "p03_branches:mem_addr:122")
+        write = next(r for r in rows("events") if r["obs"] == failure["n"] and
+                     r["signal"] == "reg_out" and r["edge"] == 121 and r["kind"] == "assign")
+        self.assertTrue(failure["fail"])
+        initial = samples[edges.index(failure["start_edge"])]
+        xor = int(initial["actual"], 16) ^ int(initial["reference"], 16)
+        self.assertEqual(xor, int(failure["diff_mask"], 16))
+        mask = re.search(r'<span class="scope-bits"[^>]*>(.*?)</span>', index)
+        self.assertIsNotNone(mask)
+        self.assertEqual("".join(re.findall(r"<i[^>]*>([01])</i>", mask.group(1))), f"{xor & 0xff:08b}")
+        self.assertEqual(int(write["value"], 16), int(failure["actual"], 16))
+        self.assertIn(1806, [r["l"] for r in rows("at") if r["e"] == write["n"]])
+        self.assertRegex(html.unescape(index), r'href="\?app=1&case=picorv32-m06&view=debug&obsId=p03_branches%3Amem_addr%3A122"')
         code = re.search(r'<code\b[^>]*\bid="m06-source"[^>]*>(.*?)</code>', index, re.DOTALL)
         self.assertIsNotNone(code)
         displayed_source = html.unescape(re.sub(r"<[^>]+>", "", code.group(1)))

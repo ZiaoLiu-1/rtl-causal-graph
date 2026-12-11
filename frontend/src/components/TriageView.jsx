@@ -323,7 +323,11 @@ export function TriageView({
               </div>
               <h1 className="triage-title">
                 {failPrograms > 0
-                  ? `${failPrograms} of ${totalPrograms} programs failed · ${fmt(failChecks)} of ${fmt(totalChecks)} recorded checks mismatched`
+                  ? <>
+                      <span className="triage-stat"><strong>{failPrograms} <small>of {totalPrograms}</small></strong>{' '}programs failed</span>
+                      <span className="sr-only"> · </span>
+                      <span className="triage-stat"><strong>{fmt(failChecks)} <small>of {fmt(totalChecks)}</small></strong>{' '}recorded checks mismatched</span>
+                    </>
                   : `0 of ${totalPrograms} programs failed · all ${fmt(totalChecks)} recorded checks matched`}
               </h1>
               <p className="triage-sub">
