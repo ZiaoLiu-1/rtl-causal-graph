@@ -381,7 +381,10 @@ def main():
         check_m22_soundness()
         check_m06_write_instance()
         check_diamond()
-        check_counterfactual_m06(write_receipt=args.write_receipt)
+        if shutil.which('iverilog'):
+            check_counterfactual_m06(write_receipt=args.write_receipt)
+        else:
+            print('SKIP counterfactual_m06: iverilog not on PATH (install Icarus Verilog or use the Docker image to run it)')
         check_mcp_stdio()
     elif args.cmd == 'counterfactual':
         check_counterfactual_m06(write_receipt=args.write_receipt)
