@@ -467,23 +467,44 @@ window.__rtlReadCaseManifest = async function () {
             <p class="lab-label">Run locally</p>
             <h2>Bring up the workbench.</h2>
             <p>
-              Run new test programs with Docker. The image includes Icarus Verilog, Yosys and the Relate CLI.
+              Start with Python 3.11 or newer. You can investigate recorded failures, file DV bugs and
+              save RTL verdicts without an API key. Use Docker for new simulations with Icarus Verilog and Yosys.
             </p>
+            <a class="text-link local-setup-guide" href="https://github.com/ZiaoLiu-1/rtl-causal-graph#try-it">
+              Setup guide <i class="arr north" aria-hidden="true"></i>
+            </a>
           </div>
-          <div class="command">
-            <div class="command-head">
-              <span>Docker Compose</span
-              ><button type="button" class="copy-command" aria-label="Copy Docker setup commands">
-                Copy commands
-              </button>
+          <div class="setup-options">
+            <div class="command">
+              <div class="command-head">
+                <span>Python 3.11+ · recommended</span>
+                <button type="button" class="copy-command" aria-label="Copy Python setup commands">Copy commands</button>
+              </div>
+              <pre><code>git clone https://github.com/ZiaoLiu-1/rtl-causal-graph.git
+cd rtl-causal-graph
+python3 -m venv .venv &amp;&amp; source .venv/bin/activate
+pip install -r requirements.txt
+python3 agent/server.py</code></pre>
+              <div class="command-foot">
+                <span>After startup</span>
+                <a href="http://127.0.0.1:8000/" target="_blank" rel="noopener">Open 127.0.0.1:8000 ↗</a>
+              </div>
             </div>
-            <pre><code>git clone https://github.com/ZiaoLiu-1/rtl-causal-graph.git
+            <details class="docker-option">
+              <summary>Docker with simulation tools</summary>
+              <div class="command">
+                <div class="command-head">
+                  <span>Docker Compose</span>
+                  <button type="button" class="copy-command" aria-label="Copy Docker setup commands">Copy commands</button>
+                </div>
+                <pre><code>git clone https://github.com/ZiaoLiu-1/rtl-causal-graph.git
 cd rtl-causal-graph
 docker compose up --build</code></pre>
-            <div class="command-foot">
-              <span>Open <code>127.0.0.1:8000</code></span
-              ><a href="https://github.com/ZiaoLiu-1/rtl-causal-graph#try-it">Setup guide ↗</a>
-            </div>
+                <div class="command-foot">
+                  <span>Includes Icarus Verilog, Yosys and the Relate CLI.</span>
+                </div>
+              </div>
+            </details>
           </div>
         </div>
       </section>

@@ -861,3 +861,52 @@ body {
     scroll-behavior: auto;
   }
 }
+
+/* Local setup pairs a ready-to-copy Python command block with the simulation toolchain. */
+.deploy .local-setup-guide {
+  margin-top: 18px;
+}
+.deploy .setup-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+}
+.deploy .docker-option {
+  min-width: 0;
+  background: #fff;
+  border: 1px solid var(--lab-line);
+  border-radius: 6px;
+}
+.deploy .docker-option summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  color: var(--lab-ink);
+  font-size: 13px;
+  font-weight: 500;
+  list-style: none;
+  cursor: pointer;
+}
+.deploy .docker-option summary::-webkit-details-marker {
+  display: none;
+}
+.deploy .docker-option summary::after {
+  content: "+";
+  color: var(--lab-blue);
+  font: 17px/1 var(--lab-mono);
+}
+.deploy .docker-option[open] summary::after {
+  content: "−";
+}
+.deploy .docker-option .command {
+  border: 0;
+  border-top: 1px solid var(--lab-line);
+  border-radius: 0 0 6px 6px;
+}
+.deploy .command-head {
+  flex-wrap: wrap;
+  gap: 6px;
+}
