@@ -16,7 +16,16 @@ import { DebuggerView } from './components/DebuggerView.jsx';
 import { QueriesDrawer } from './components/QueriesDrawer.jsx';
 import { TestcaseModal } from './components/TestcaseModal.jsx';
 import { HandoffModal } from './components/HandoffModal.jsx';
+import { CaseWalkthrough } from './components/CaseWalkthrough.jsx';
 import { SpotlightTour } from './components/SpotlightTour.jsx';
+
+const DEMO_OBSERVATION = 'p03_branches:mem_addr:122';
+function requestedDemo() {
+  const params = new URLSearchParams(location.search);
+  return params.get('demo') === '1' && !params.has('tour') && !params.has('role') &&
+    !params.has('handoff') && !params.has('sha') &&
+    params.get('case') === 'picorv32-m06' && params.get('view') === 'debug' && params.get('obsId') === DEMO_OBSERVATION;
+}
 
 const VIEW_TRANSITION = { duration: 0.16, ease: [0.22, 1, 0.36, 1] };
 const HANDOFF_ONLY_PARAMS = ['handoff', 'sha', 'path', 'focus', 'judgments', 'note', 'mode', 'ctx'];
@@ -202,6 +211,48 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
   const [testModalOpen, setTestModalOpen] = useState(false);
   const [handoffModal, setHandoffModal] = useState({ open: false, mode: 'export', obs: null, includeInternalPath: true });
   const [tourOpen, setTourOpen] = useState(false);
+  const [demoRequested, setDemoRequested] = useState(requestedDemo);
+  const [demoFromAnswer, setDemoFromAnswer] = useState(false);
+  const demoOwns = useRef({ queries: false, handoff: false });
+  const demoObservation = store.failByN.get(store.sel);
+  const demoAvailable = store.ready && desk === 'classic' && view === 'debug' && !store.handoffError &&
+    store.activeCase?.id === 'picorv32-m06' && !store.activeCase.custom && !store.activeCase.embedded &&
+    demoObservation?.id === DEMO_OBSERVATION;
+  const demoOpen = demoRequested && demoAvailable;
+  const startDemoFromAnswer = fromAnswer => {
+    // Preserve the in-memory answer, and opt in through the same URL as the landing link.
+    const url = new URL(location.href);
+    url.searchParams.delete('tour');
+    url.searchParams.set('demo', '1');
+    history.replaceState(history.state, '', url);
+    setDemoFromAnswer(fromAnswer);
+    setDemoRequested(requestedDemo());
+  };
+  const closeDemo = useCallback((restoreFocus = true) => {
+    setDemoRequested(false);
+    setDemoFromAnswer(false);
+    if (demoOwns.current.queries) setQueriesOpen(false);
+    if (demoOwns.current.handoff) setHandoffModal(previous => ({ ...previous, open: false }));
+    demoOwns.current = { queries: false, handoff: false };
+    const url = new URL(location.href);
+    if (url.searchParams.get('demo') === '1') {
+      url.searchParams.delete('demo');
+      history.replaceState(history.state, '', url);
+    }
+    if (restoreFocus) requestAnimationFrame(() => document.getElementById('open-guide')?.focus({ preventScroll: true }));
+  }, []);
+  useEffect(() => {
+    if (store.ready && demoRequested && !demoAvailable) closeDemo(false);
+  }, [store.ready, demoAvailable, demoRequested, closeDemo]);
+  useEffect(() => {
+    // The landing page hides the mounted workbench. A portal must close on Back, too.
+    const syncDemo = () => {
+      if (requestedDemo()) setDemoRequested(true);
+      else if (demoRequested) closeDemo(false);
+    };
+    window.addEventListener('popstate', syncDemo);
+    return () => window.removeEventListener('popstate', syncDemo);
+  }, [demoRequested, closeDemo]);
   const [pendingTourOpen, setPendingTourOpen] = useState(Boolean(startTour));
   const [rtlJumpLine, setRtlJumpLine] = useState(null);
   const [rtlSavedLine, setRtlSavedLine] = useState(null);
@@ -632,9 +683,20 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
   }, []);
 
   const openQueriesAt = useCallback((idx = null) => {
+    if (demoOpen && !queriesOpen) demoOwns.current.queries = true;
     setHighlightQueryIdx(idx);
     setQueriesOpen(true);
-  }, []);
+  }, [demoOpen, queriesOpen]);
+
+  const openDemoQueries = () => {
+    demoOwns.current.queries = demoOwns.current.queries || !queriesOpen;
+    setQueryPresetKey(key => key + 1);
+    openQueriesAt();
+  };
+  const openDemoHandoff = () => {
+    demoOwns.current.handoff = demoOwns.current.handoff || !handoffModal.open;
+    setHandoffModal({ open: true, mode: 'export', obs: demoObservation, includeInternalPath: true });
+  };
 
   const openFailureInDebugger = useCallback((target) => {
     store.setHandoffError(null);
@@ -1341,11 +1403,14 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
           totalQueries={store.totalQueries}
           queryBump={store.queryBump}
           queriesOpen={queriesOpen}
-          onToggleQueries={() => { if (desk !== 'dv' || dvStateReady) setQueriesOpen(v => !v); }}
-          onStartTour={() => { setDesk('classic'); setTourOpen(true); }}
+          onToggleQueries={() => {
+            if (demoOpen && !queriesOpen) return openDemoQueries();
+            if (desk !== 'dv' || dvStateReady) setQueriesOpen(v => !v);
+          }}
+          onStartTour={() => { if (demoOpen) closeDemo(false); setDesk('classic'); setTourOpen(true); }}
           ready={store.ready}
           activeCase={store.activeCase}
-          onBackHome={onBackHome}
+          onBackHome={demoRequested && onBackHome ? () => { closeDemo(false); onBackHome(); } : onBackHome}
           onOpenImportPacket={() => setHandoffModal({ open: true, mode: 'import', obs: null, includeInternalPath: true })}
           modelControl={store.ready ? <ModelPanel open={modelPanelOpen} setOpen={setModelPanelOpen} agent={store.agent} onStatus={store.applyModelStatus} /> : null}
         />
@@ -1525,13 +1590,16 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
                     onOpenRtlAtLine={openRtlAtLine}
                     onOpenGraphFocus={ev => { setGraphFocus(ev); setView('graph'); }}
                     onInspectQuery={idx => openQueriesAt(idx)}
+                    walkthroughActive={demoOpen}
+                    onStartDemo={demoAvailable && !demoOpen && !store.activeHandoffBrief ? startDemoFromAnswer : undefined}
                     onOpenOriginQuery={() => {
+                      if (demoOpen) return openDemoQueries();
                       setQueryPresetKey(key => key + 1);
                       openQueriesAt();
                     }}
                     onOpenModel={() => setModelPanelOpen(true)}
                     onOpenTestModal={() => setTestModalOpen(true)}
-                    onOpenHandoff={(obsObj, opts = {}) => setHandoffModal({
+                    onOpenHandoff={(obsObj, opts = {}) => demoOpen ? openDemoHandoff() : setHandoffModal({
                       open: true,
                       mode: 'export',
                       obs: obsObj,
@@ -1607,6 +1675,7 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
         />
 
         <HandoffModal
+          walkthroughActive={demoOpen}
           open={handoffModal.open}
           mode={handoffModal.mode}
           onClose={closeHandoffModal}
@@ -1622,6 +1691,10 @@ export function App({ initialView = null, startTour = false, onBackHome = null, 
           restrictToDv={desk === 'dv' || store.agent?.workflowRole === 'DV'}
         />
 
+        {demoOpen && <CaseWalkthrough store={store} onClose={closeDemo} startAtAnswer={demoFromAnswer}
+          onOpenQueries={openDemoQueries} onCloseQueries={closeQueries} queriesOpen={queriesOpen}
+          onOpenHandoff={openDemoHandoff} onCloseHandoff={closeHandoffModal} handoffOpen={handoffModal.open}
+          onReveal={(enabled = true) => store.setReveal(enabled)} />}
         <SpotlightTour
           open={tourOpen}
           onClose={closeTour}

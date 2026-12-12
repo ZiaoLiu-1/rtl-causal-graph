@@ -44,6 +44,15 @@ window.__rtlReadCaseManifest = async function () {
 <script>
 (function () {
   var p = new URLSearchParams(location.search);
+  // Expand the short demo URL before the loader selects the case and observation.
+  if (p.get('demo') === '1' && !['role', 'tour', 'handoff', 'sha', 'obs'].some(k => p.has(k)) &&
+      (!p.has('case') || p.get('case') === 'picorv32-m06') && (!p.has('view') || p.get('view') === 'debug')) {
+    p.set('app', '1');
+    p.set('case', 'picorv32-m06');
+    p.set('view', 'debug');
+    if (!p.has('obsId')) p.set('obsId', 'p03_branches:mem_addr:122');
+    history.replaceState(history.state, '', '?' + p.toString() + location.hash);
+  }
   var isWs = p.get('app') === '1' || p.has('role') || p.has('view') || p.has('obs') || p.has('obsId') || p.has('handoff') || p.has('case');
   var landingLoaded = false;
 
@@ -347,9 +356,12 @@ window.__rtlReadCaseManifest = async function () {
             <p class="lab-label">Workflow</p>
             <h2 id="how-title">From mismatch to handoff.</h2>
           </div>
-          <a class="text-link" href="?app=1&amp;view=overview&amp;tour=1" data-launch="tour"
-            >Take the guided tour <i class="arr" aria-hidden="true"></i
-          ></a>
+          <div class="workflow-links">
+            <a class="text-link guided-entry" href="?app=1&amp;case=picorv32-m06&amp;view=debug&amp;obsId=p03_branches%3Amem_addr%3A122&amp;demo=1"
+              >Start guided demo <i class="arr" aria-hidden="true"></i></a>
+            <a class="text-link" href="?app=1&amp;view=overview&amp;tour=1" data-launch="tour"
+              >Explore all views <i class="arr" aria-hidden="true"></i></a>
+          </div>
         </div>
         <ol class="flow">
           <li>

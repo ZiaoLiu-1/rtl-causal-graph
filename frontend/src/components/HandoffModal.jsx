@@ -25,6 +25,7 @@ export function HandoffModal({
   actingActor = '',
   selectedBugId = '',
   restrictToDv = false,
+  walkthroughActive = false,
 }) {
   const [tab, setTab] = useState(mode);
   const [includePath, setIncludePath] = useState(includeInternalPathDefault);
@@ -179,14 +180,26 @@ export function HandoffModal({
     const dlg = dialogRef.current;
     requestAnimationFrame(() => {
       const first = dlg?.querySelector('button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled])');
-      first?.focus();
+      if (walkthroughActive) first?.focus({ preventScroll: true });
+      else first?.focus();
     });
     const onKey = e => {
       if (e.key === 'Escape') {
         e.preventDefault();
         onCloseRef.current?.();
       } else if (e.key === 'Tab' && dlg) {
-        const focusables = [...dlg.querySelectorAll('button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])')];
+        const selectors = 'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+        const focusables = [...dlg.querySelectorAll(selectors)];
+        const coach = walkthroughActive && document.querySelector('[data-demo-coach]');
+        if (coach) {
+          const combined = [...focusables, ...coach.querySelectorAll(selectors)].filter(el => el.getClientRects().length > 0);
+          if (combined.length) {
+            const next = (combined.indexOf(document.activeElement) + (e.shiftKey ? -1 : 1) + combined.length) % combined.length;
+            e.preventDefault();
+            combined[next].focus();
+          }
+          return;
+        }
         if (!focusables.length) return;
         const first = focusables[0];
         const last = focusables[focusables.length - 1];
@@ -202,9 +215,12 @@ export function HandoffModal({
     window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('keydown', onKey);
-      if (prevFocus && typeof prevFocus.focus === 'function') prevFocus.focus();
+      if (prevFocus && typeof prevFocus.focus === 'function') {
+        if (walkthroughActive) prevFocus.focus({ preventScroll: true });
+        else prevFocus.focus();
+      }
     };
-  }, [open]);
+  }, [open, walkthroughActive]);
 
   const effectiveStimulusStatus = (wantStimulusKey && stimulusLoadedKey !== wantStimulusKey)
     ? 'loading'

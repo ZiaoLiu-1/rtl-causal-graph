@@ -1,6 +1,7 @@
 import { formatAuditedGuard } from '../engine/traceEvidence.js';
 import { AnswerMarkdown, ModelClaim } from './ModelClaim.jsx';
 import { draftStorageKey, incomingCitationAction, matchesVerdictScope, matchingVerdictBugs } from '../engine/verdictDraft.js';
+import { DeskStepHelp } from './DeskStepHelp.jsx';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, CheckCircle2, FlaskConical, RefreshCw, Sparkles } from 'lucide-react';
 import {
@@ -555,6 +556,11 @@ export function RtlDesk({
         <div className="desk-stepper-role">
           <span className="desk-pill rtl">RTL Desk</span>
           <span className="desk-stepper-title">Step {activeStep.num} of {RTL_STEPS.length} · {activeStep.label}</span>
+          <DeskStepHelp key={step} step={step} label={activeStep.label} local={localRTL} hasInboxBug={Boolean(workflowInboxRows?.length)}
+            hasTarget={Boolean(targetBug)} hasMatches={Boolean(matchingBugs.length)}
+            canFile={Boolean(filingCluster)} loading={store.workflowLoading}
+            modelCitation={pendingClaim ? '#rtl-pending-citation' : modelResult?.proposedClaim?.claim
+              ? '#rtl-desk .model-evidence-panel' : loadedCitation ? '#rtl-claim' : null} />
         </div>
         <ol className="stepper-track" aria-label="RTL steps">
           {RTL_STEPS.map((s, idx) => (
@@ -975,7 +981,7 @@ export function RtlDesk({
                 </div>
               )}
             </div>
-            {pendingClaim && <div className="desk-notice info" role="status">
+            {pendingClaim && <div id="rtl-pending-citation" className="desk-notice info" role="status">
               Your draft has edits. Replacing the citation keeps your classification and explanation.
               <div className="desk-inline-actions">
                 <button type="button" className="btn sm" onClick={() => applyModelClaim(pendingClaim)}>Use incoming citation</button>

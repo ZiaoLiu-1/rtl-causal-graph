@@ -85,6 +85,59 @@ const SourceLineRow = React.memo(function SourceLineRow({
   );
 });
 
+function AskControls({ active, sequence, children }) {
+  // Only the walkthrough needs a single highlight target around both controls.
+  if (!active) return children;
+  return <div data-demo="ask-controls" data-demo-ask-seq={sequence}
+    style={{ display: 'grid', gap: 'inherit', minWidth: 0 }}>{children}</div>;
+}
+
+function answerReading(result, chain) {
+  const kind = PROMPT_LABELS.get(result.question);
+  if (kind === 'Compare tests') {
+    return 'A test is one program; it can contain several failing pin checks. Compare each program’s first mismatching pin, edge and values with its testcase-summary row.';
+  }
+  if (kind === 'Shared writes') {
+    return 'The count ranks writes by how many failing checks contain them. Pick one check and follow its recorded inputs to see whether the shared write explains its mismatch.';
+  }
+  if (kind === 'Trace inputs') {
+    const citesWrite = String(result.answer || '').replace(/[`*]/g, '').split(/\n\s*\n|[.!?]\s+/).some(part =>
+      /\breg_out\b/i.test(part) && /\b(?:E|edge\s+)121\b/i.test(part) && /\b(?:L|line\s+)1806\b/i.test(part));
+    const hasWrite = chain.some(event => event.signal === 'reg_out' && Number(event.edge) === 121 && Number(event.line) === 1806);
+    if (result.answerContext?.shippedM06 && result.answerContext.observation === 'p03_branches:mem_addr:122' &&
+        citesWrite && hasWrite && result.claimValidation?.status !== 'contradicted') {
+      return 'The cited reg_out write at E121 comes one rising edge before mem_addr fails at E122. Compare both samples in the waveform, then inspect the assignment at L1806 in RTL.';
+    }
+    return 'Follow the named signal and edge in the waveform, then inspect the cited assignment and its recorded inputs in RTL.';
+  }
+  return result.queryCount > 0
+    ? 'Choose a signal, edge or value named in the response and compare it with the rows returned by its queries.'
+    : 'Choose a signal, edge or value named in the response and compare it with the active observation’s waveform and source.';
+}
+
+function citationReading(validation) {
+  switch (validation?.status) {
+    case 'supported': return 'The graph supports the submitted citation. Check the field or path named in Model citation against the evidence in Server validation.';
+    case 'contradicted': return 'The recorded graph contradicts the submitted citation. Compare the claimed field or path with the evidence in Server validation.';
+    case 'insufficient_evidence': return 'The server could not verify this citation. Read the reason below and inspect its evidence before using the claim.';
+    default: return 'This model answer has no verified citation. Check the reported values or paths against the recording.';
+  }
+}
+
+const explanationStyles = `
+  dialog[data-demo="answer-explanation"] { box-sizing:border-box; width:min(470px,calc(100vw - 32px)); max-height:82vh; overflow:auto; padding:0; color:var(--ink); background:var(--surface); border:1px solid var(--rule-strong); border-radius:12px; box-shadow:0 18px 64px rgba(14,34,62,.22); overflow-wrap:anywhere; }
+  dialog[data-demo="answer-explanation"]::backdrop { background:rgba(17,34,58,.29); backdrop-filter:blur(2px); }
+  .answer-explain-body { display:grid; gap:15px; padding:20px 22px 18px; }
+  .answer-explain-body h3 { margin:0 0 6px; color:var(--ink); font-size:19px; line-height:1.2; letter-spacing:-.025em; }
+  .answer-explain-body h4 { margin:0 0 5px; color:var(--ink); font-size:12px; }
+  .answer-explain-body p { margin:0; color:var(--ink-2); font-size:13px; line-height:1.55; }
+  .answer-explain-question { min-width:0; margin:0; padding:8px 11px; border-left:2px solid var(--path); background:var(--path-tint); color:var(--ink); font-size:12.5px; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .answer-explain-body .answer-engine { color:var(--ink-3); font:500 11px/1.35 var(--mono); }
+  .answer-explain-body .answer-validation { display:block; margin-top:5px; font:500 11px/1.45 var(--mono); color:var(--ink-3); }
+  .answer-explain-actions { display:flex; justify-content:flex-end; align-items:center; flex-wrap:wrap; gap:7px; padding:12px 16px; background:var(--surface-2); border-top:1px solid var(--rule); }
+  .answer-explain-actions .btn { max-width:100%; white-space:normal; text-align:center; }
+`;
+
 export function DebuggerView({
   store,
   onLoadModelClaim,
@@ -93,6 +146,8 @@ export function DebuggerView({
   onOpenGraphFocus,
   onInspectQuery,
   onOpenOriginQuery,
+  onStartDemo,
+  walkthroughActive = false,
   onOpenModel,
   onOpenTestModal,
   onOpenHandoff,
@@ -144,6 +199,9 @@ export function DebuggerView({
   const [guidedTrace, setGuidedTrace] = useState(null);
   const [askInput, setAskInput] = useState('');
   const [askResult, setAskResult] = useState(null);
+  const answerSequence = useRef(0);
+  const [askSequence, setAskSequence] = useState(0);
+  const explanationRef = useRef(null);
 
   const askInputRef = useRef(null);
   const answerRef = useRef(null);
@@ -223,7 +281,8 @@ export function DebuggerView({
   // Keyboard shortcuts j / k / ↑ / ↓ inside Debugger
   useEffect(() => {
     const onKey = e => {
-      if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)) return;
+      if (e.defaultPrevented || document.querySelector('[data-demo-coach]') || document.activeElement?.closest('[role="dialog"], dialog') ||
+          /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === 'j' || e.key === 'k') {
         const idx = fails.findIndex(x => x.n === sel);
@@ -381,16 +440,22 @@ export function DebuggerView({
     const query = String(q ?? askInput).trim();
     if (!query || agent.busy) return;
     const originCaseId = activeCase?.id || null;
+    const answerContext = {
+      sequence: ++answerSequence.current, observation: f?.id,
+      shippedM06: originCaseId === 'picorv32-m06' && !activeCase?.custom && !activeCase?.embedded,
+      engine: agent.on ? (agent.model === 'scripted test sequence' ? 'scripted' : 'model') : 'guided',
+    };
+    setAskSequence(answerContext.sequence);
     setAskResult(null);
     setGuidedStep(0);
     try {
       const res = await askQuestion(query);
       if (res?.stale || res?.deferredToCase) return;
       if (originCaseId && store.snapRef?.current?.cases?.[store.snapRef.current.ci]?.id !== originCaseId) return;
-      setAskResult(res);
+      if (res && answerSequence.current === answerContext.sequence) setAskResult({ ...res, answerContext });
     } catch (err) {
       if (originCaseId && store.snapRef?.current?.cases?.[store.snapRef.current.ci]?.id !== originCaseId) return;
-      setAskResult({ question: query, answer: String(err?.message || err), error: true });
+      if (answerSequence.current === answerContext.sequence) setAskResult({ question: query, answer: String(err?.message || err), error: true, answerContext });
     }
   };
 
@@ -808,6 +873,7 @@ export function DebuggerView({
                 }}><span className="step-index">3</span> Ask the AI agent</button>
               </div>
               <section className="ask-bar" aria-label="Ask the graph agent">
+                <AskControls active={walkthroughActive} sequence={askSequence}>
                 <div className="ask-top">
                   <span className={`agent-badge${agent.on ? ' live' : ''}`}>
                     {agent.model === 'scripted test sequence' ? 'Scripted model' : agent.on ? `Live LLM (${agent.model})` : 'Relate Guided Mode'}
@@ -815,6 +881,7 @@ export function DebuggerView({
                   {(activeCase?.suggested_questions || [...PROMPT_LABELS.keys()]).map(q => (
                     <button
                       key={q}
+                      data-demo={walkthroughActive && PROMPT_LABELS.get(q) === 'Trace inputs' ? 'trace-inputs' : undefined}
                       type="button"
                       className="btn xs ghost"
                       onClick={() => { setAskInput(q); handleAsk(q); }}
@@ -837,6 +904,7 @@ export function DebuggerView({
                     <Send size={13} /> {agent.busy ? 'Running…' : 'Ask'}
                   </button>
                 </form>
+                </AskControls>
                 {canConfigureModel(agent) && !agent.keySource && (
                   <div className="ask-key-note">
                     <span>Guided answers work now. For free-form answers from the AI agent, add your OpenAI key.</span>
@@ -844,7 +912,9 @@ export function DebuggerView({
                   </div>
                 )}
                 {askResult && guidedStep === 0 && (
-                  <div className="ask-answer-card ask-result" id="tour-panel" ref={answerRef}>
+                  <div className="ask-answer-card ask-result" id="tour-panel" ref={answerRef}
+                    data-demo-answer-seq={askResult.answerContext?.sequence} data-demo-answer-state={askResult.error ? 'error' : 'ok'}
+                    data-demo-answer-engine={askResult.answerContext?.engine} data-demo-answer-obs={askResult.answerContext?.observation}>
                     <div>
                       <div className="ask-result-heading">
                         <strong>{askResult.error ? 'Agent error' : 'Diagnostic hypothesis'}</strong>
@@ -853,14 +923,47 @@ export function DebuggerView({
                       <p className="ask-result-question">{askResult.question}</p>
                       {!askResult.error && (
                         <div className="ask-result-meta">
+                          <button type="button" className="link-btn" data-demo="explain-answer" aria-haspopup="dialog"
+                            onClick={() => explanationRef.current?.showModal()}>Explain this answer</button>
+                          <span>See where this answer came from and how to check it.</span>
+                        </div>
+                      )}
+                      {!askResult.error && (
+                        <div className="ask-result-meta">
                           <span>{plural(askResult.queryCount, 'query', 'queries')} ({askResult.engine}) in {askResult.ms.toFixed(1)} ms</span>
-                          <button type="button" className="link-btn" onClick={() => onInspectQuery(askResult.firstQueryIndex)}>Inspect queries</button>
+                          <button type="button" className="link-btn" data-demo="inspect-answer-queries" onClick={() => onInspectQuery(askResult.firstQueryIndex)}>Inspect queries</button>
                         </div>
                       )}
                     </div>
                     <ModelClaim proposal={askResult.proposedClaim} validation={askResult.claimValidation}
                       hypothesis={askResult.answer} onLoad={onLoadModelClaim} />
                     <AnswerMarkdown text={askResult.answer} />
+                    {!askResult.error && <dialog ref={explanationRef} aria-label="Explain this answer" data-demo="answer-explanation">
+                      <style>{explanationStyles}</style>
+                      <div className="answer-explain-body">
+                        <header>
+                          <h3>Explain this answer</h3>
+                          <p className="answer-engine">{askResult.answerContext?.engine === 'guided'
+                            ? 'Guided mode · Recorded graph in this browser'
+                            : askResult.answerContext?.engine === 'scripted' ? 'Scripted model · Local server' : 'Model response · Local server'}</p>
+                        </header>
+                        <blockquote className="answer-explain-question">{askResult.question}</blockquote>
+                        <section><h4>What to check</h4><p>{answerReading(askResult, chain)}</p></section>
+                        {askResult.answerContext?.engine !== 'guided' &&
+                          <section><h4>Citation check</h4><p>{citationReading(askResult.claimValidation)}</p>
+                            {askResult.claimValidation?.status && <code className="answer-validation">
+                              {[askResult.claimValidation.status, askResult.claimValidation.reason].filter(Boolean).join(' · ')}</code>}
+                          </section>}
+                      </div>
+                      <div className="answer-explain-actions">
+                        <button type="button" className="btn sm" onClick={() => explanationRef.current?.close()}>Close</button>
+                        {askResult.queryCount > 0 && <button type="button" className="btn sm"
+                          onClick={() => { explanationRef.current?.close(); onInspectQuery(askResult.firstQueryIndex); }}>Inspect answer queries</button>}
+                        {onStartDemo && askResult.answerContext?.observation === f?.id && <button type="button" className="btn sm primary"
+                          onClick={() => { explanationRef.current?.close(); onStartDemo(PROMPT_LABELS.get(askResult.question) === 'Trace inputs'); }}>
+                          {PROMPT_LABELS.get(askResult.question) === 'Trace inputs' ? 'Continue with this answer in the demo' : 'Start m06 guided demo'}</button>}
+                      </div>
+                    </dialog>}
                   </div>
                 )}
               </section>

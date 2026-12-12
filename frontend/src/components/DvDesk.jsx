@@ -1,3 +1,4 @@
+import { DeskStepHelp } from './DeskStepHelp.jsx';
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, Play, RefreshCw } from 'lucide-react';
 import { bare, fmt, hexv, plural } from '../engine/runtime.js';
@@ -273,6 +274,7 @@ export function DvDesk({
         <div className="desk-stepper-role">
           <span className="desk-pill dv">DV Desk</span>
           <span className="desk-stepper-title">Step {activeStep.num} of {DV_STEPS.length} · {activeStep.label}</span>
+          <DeskStepHelp key={step} step={step} label={activeStep.label} local={Boolean(agent?.local)} />
         </div>
         <ol className="stepper-track" aria-label="DV steps">
           {DV_STEPS.map((s, idx) => (

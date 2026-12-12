@@ -267,7 +267,7 @@ export function QueriesDrawer({
                   placeholder="Type a read-only Cypher query (MATCH … RETURN …)…"
                 />
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <button type="button" className="btn sm primary" onClick={() => runConsoleQuery(input)}>
+                  <button type="button" data-demo="run-cypher" className="btn sm primary" onClick={() => runConsoleQuery(input)}>
                     <Play size={13} /> Run Cypher
                   </button>
                   <select

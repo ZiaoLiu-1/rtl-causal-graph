@@ -318,6 +318,11 @@ body {
   justify-content: space-between;
   gap: 24px;
 }
+.workflow-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+}
 .chapter-head h2,
 .engine h2,
 .faq h2,
