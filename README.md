@@ -29,7 +29,7 @@ It is for verification (DV) engineers, who find the failure, and RTL designers, 
    ```bash
    OPENAI_API_KEY=your-key python3 agent/server.py
    ```
-   Open <http://127.0.0.1:8000/?app=1&case=picorv32-m06&view=debug&obsId=p03_branches%3Amem_addr%3A122> and type "What is the data path of this error?" in the **Ask** box under the three buttons. After about 30 seconds the answer shows **Model citation** next to **Server validation** with `"status": "supported"`: the server has checked the value the model cited against the graph. You can also start the server without a key and paste one under **Model** in the page.
+   Open <http://127.0.0.1:8000/?app=1&case=picorv32-m06&view=debug&obsId=p03_branches%3Amem_addr%3A122> and type "What is the data path of this error?" in the **Ask** box under the three buttons. After about 30 seconds the answer shows **Model citation** next to **Server validation** marked `supported`: the server has checked the value the model cited against the graph. You can also start the server without a key and paste one under **Model** in the page.
 6. **Explore.** A second planted bug that the same query finds: [case m22](https://ziaoliu-1.github.io/rtl-causal-graph/?app=1&case=picorv32-m22&view=debug&obsId=p01_alu%3Amem_instr%3A103) (line 585). A case it does **not** solve: [m01](https://ziaoliu-1.github.io/rtl-causal-graph/?app=1&case=picorv32-m01&view=debug), where the query returns no row; see [What the evidence does and does not show](#what-the-evidence-does-and-does-not-show). The graph's schema is under [How Relate is used](#how-relate-is-used). `python3 tests/witness_gate.py quick` runs the quick checks in about a minute.
 
 ## Check that Relate is really running
