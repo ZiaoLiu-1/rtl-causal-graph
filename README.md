@@ -15,7 +15,7 @@ It is for verification (DV) engineers, who find the failure, and RTL designers, 
 ## Judge path (about 8 minutes)
 
 1. **Watch** the [2-minute video](https://youtu.be/nMIz0uzqjuE).
-2. **Open the same view in your browser** (no install; the graph takes 10 to 20 seconds to load): [live demo](https://ziaoliu-1.github.io/rtl-causal-graph/?app=1&case=picorv32-m06&view=debug&obsId=p03_branches%3Amem_addr%3A122). The line highlighted on the right, line 1806, is the write the graph traces the wrong value back to. Tick **Planted diff** in the top bar to see the bug that was planted there.
+2. **Open the same view in your browser** (no install; the graph takes 10 to 20 seconds to load): [live demo](https://ziaoliu-1.github.io/rtl-causal-graph/?app=1&case=picorv32-m06&view=debug&obsId=p03_branches%3Amem_addr%3A122). The line highlighted on the right, line 1806, is the write the graph traces the wrong value back to. Tick **Planted diff** in the top bar to see the bug that was planted there. Prefer to be walked through it? Open the [guided demo](https://ziaoliu-1.github.io/rtl-causal-graph/?demo=1): nine steps over the same failing check.
 3. **Run the query from the video**: click **Queries** in the top bar, load **the query in the video** from **Load example query…** if it is not already in the box, and click **Run Cypher**. One row comes back: `reg_out`, edge 121, line 1806. The graph is read-only, so edit the query and run your own.
 4. **Run it locally** (Python 3.11 or newer, about 10 seconds, no Docker, no API key):
    ```bash
